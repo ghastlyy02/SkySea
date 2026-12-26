@@ -26,6 +26,8 @@ zoom = Vector2(0.92, 0.92)
 position_smoothing_enabled = true
 position_smoothing_speed = 7.0
 
+[node name="World" type="Node2D" parent="."]
+
 [node name="Entities" type="Node2D" parent="."]
 
 [node name="Fx" type="Node2D" parent="."]

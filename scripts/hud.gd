@@ -6,6 +6,7 @@ extends Control
 ## учитель, крутильщик плодов, портал, оружейник, магазин плодов, квесты).
 
 const MOUSE_POINTER := 1000
+const HUD_STATE_CHECK_INTERVAL := 0.1
 const FRUIT_PAGE_SIZE := 6
 const CELL_W := 118.0
 const STRIP_W := 1416.0
@@ -17,9 +18,9 @@ var game: SkySeaMain = null
 var modal_kind: String = ""
 var modal_island: String = ""
 var modal_npc: String = ""
-var modal_scale: float = 1.0
-var modal_scale_vel: float = 0.0
 var fruit_page: int = 0
+var _state_check_timer: float = 0.0
+var _last_state_sig: String = ""
 
 # --- Гача-барабан ---
 var spin_state: String = "idle"
@@ -53,8 +54,7 @@ func _ready() -> void:
 func bind_game(main_ref: SkySeaMain) -> void:
 	game = main_ref
 	fruit_page = 0
-	modal_scale = 1.0
-	modal_scale_vel = 0.0
+	_last_state_sig = ""
 	queue_redraw()
 
 
@@ -69,8 +69,6 @@ func open_modal(kind: String, island_id: String = "", npc_name: String = "") -> 
 	modal_kind = kind
 	modal_island = island_id
 	modal_npc = npc_name
-	modal_scale = 0.955
-	modal_scale_vel = 0.0
 	fruit_page = 0
 	spin_state = "idle"
 	spin_t = 0.0
@@ -100,8 +98,6 @@ func close_modal() -> void:
 	modal_kind = ""
 	modal_island = ""
 	modal_npc = ""
-	modal_scale = 1.0
-	modal_scale_vel = 0.0
 	spin_state = "idle"
 	spin_t = 0.0
 	spin_result = {}
@@ -120,6 +116,7 @@ func toast(text: String) -> void:
 	toasts.append({"text": text, "t": 0.0, "life": 2.8})
 	if toasts.size() > 4:
 		toasts.pop_front()
+	queue_redraw()
 
 
 func get_move_vector() -> Vector2:
@@ -179,6 +176,7 @@ func _pointer_down(index: int, pos: Vector2) -> void:
 		joy_knob = Vector2.ZERO
 		joy_vector = Vector2.ZERO
 		_update_joy(pos)
+	queue_redraw()
 
 
 func _pointer_move(index: int, pos: Vector2) -> void:
@@ -189,6 +187,7 @@ func _pointer_move(index: int, pos: Vector2) -> void:
 	pointers[index] = p
 	if bool(p.get("joy", false)) and index == joy_pointer:
 		_update_joy(pos)
+	queue_redraw()
 
 
 func _pointer_up(index: int) -> void:
@@ -200,6 +199,7 @@ func _pointer_up(index: int) -> void:
 		joy_vector = Vector2.ZERO
 		joy_knob = Vector2.ZERO
 	pointers.erase(index)
+	queue_redraw()
 
 
 func _reset_pointers() -> void:
@@ -222,6 +222,7 @@ func _update_joy(pos: Vector2) -> void:
 		joy_vector = Vector2.ZERO
 	else:
 		joy_vector = off / max_r
+	queue_redraw()
 
 
 func _joy_base() -> Vector2:
@@ -246,6 +247,7 @@ func _trigger(reg: Dictionary) -> void:
 	var id: String = String(reg.get("id", ""))
 	var meta: Dictionary = reg.get("meta", {}) as Dictionary
 	press_timers[id] = 0.16
+	queue_redraw()
 	_activate(id, meta)
 
 
@@ -291,12 +293,17 @@ func _activate(id: String, meta: Dictionary) -> void:
 		return
 	if id.begins_with("boat_"):
 		var boat_type: String = id.trim_prefix("boat_")
+		var was_owned: bool = p != null and p.owned_boats.has(boat_type)
 		var err_bt: String = game.request_boat(modal_island, boat_type)
 		if err_bt != "":
 			toast(err_bt)
 		else:
 			var info: Dictionary = Boat.type_info(boat_type)
-			toast("Лодка у причала: %s" % String(info.get("name", "")))
+			var bname: String = String(info.get("name", ""))
+			if was_owned:
+				toast("Лодка у причала: %s" % bname)
+			else:
+				toast("Куплено: %s · лодка у причала" % bname)
 		return
 	if id.begins_with("stat_"):
 		var stat_name: String = id.trim_prefix("stat_")
@@ -475,31 +482,83 @@ func _quest_action() -> void:
 # ---------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
-	if modal_kind != "":
-		var accel: float = (1.0 - modal_scale) * 320.0 - modal_scale_vel * 24.0
-		modal_scale_vel += accel * delta
-		modal_scale += modal_scale_vel * delta
-	else:
-		modal_scale = 1.0
-		modal_scale_vel = 0.0
-	var keys: Array = press_timers.keys()
-	for key in keys:
-		var t: float = float(press_timers[key]) - delta
-		if t <= 0.0:
-			press_timers.erase(key)
-		else:
-			press_timers[key] = t
-	var i: int = toasts.size() - 1
-	while i >= 0:
-		var item: Dictionary = toasts[i]
-		item["t"] = float(item["t"]) + delta
-		if float(item["t"]) >= float(item["life"]):
-			toasts.remove_at(i)
-		else:
-			toasts[i] = item
-		i -= 1
-	_update_spinner(delta)
-	queue_redraw()
+	var need_redraw: bool = false
+	if not press_timers.is_empty():
+		need_redraw = true
+		var keys: Array = press_timers.keys()
+		for key in keys:
+			var t: float = float(press_timers[key]) - delta
+			if t <= 0.0:
+				press_timers.erase(key)
+			else:
+				press_timers[key] = t
+	if not toasts.is_empty():
+		need_redraw = true
+		var i: int = toasts.size() - 1
+		while i >= 0:
+			var item: Dictionary = toasts[i]
+			item["t"] = float(item["t"]) + delta
+			if float(item["t"]) >= float(item["life"]):
+				toasts.remove_at(i)
+			else:
+				toasts[i] = item
+			i -= 1
+	if modal_kind == "spinner" and (spin_state == "spinning" or (spin_state == "result" and land_t < 1.0)):
+		_update_spinner(delta)
+		need_redraw = true
+	_state_check_timer -= delta
+	if _state_check_timer <= 0.0:
+		_state_check_timer = HUD_STATE_CHECK_INTERVAL
+		var sig: String = _hud_state_signature()
+		if sig != _last_state_sig:
+			_last_state_sig = sig
+			need_redraw = true
+	if need_redraw:
+		queue_redraw()
+
+
+func _hud_state_signature() -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	parts.append(modal_kind)
+	parts.append(modal_island)
+	parts.append(modal_npc)
+	parts.append(str(fruit_page))
+	parts.append(spin_state)
+	parts.append(str(spin_result.get("id", "")))
+	parts.append(str(joy_pointer != -1))
+	if game != null:
+		parts.append(str(game.dark_mode))
+		parts.append(str(game.game_started))
+		parts.append(game.interaction_hint)
+		parts.append(game.compass_island_id)
+		parts.append(str(game.quest_kills))
+		parts.append(str(game.completed_quests))
+		var p: Player = game.player
+		if p != null:
+			parts.append(str(p.level))
+			parts.append(str(int(ceil(p.hp))))
+			parts.append(str(int(round(p.max_hp))))
+			parts.append(str(p.coins))
+			parts.append(str(int(p.xp)))
+			parts.append(str(p.xp_to_next()))
+			parts.append(p.faction)
+			parts.append(str(p.stat_points))
+			parts.append(str(p.stats))
+			parts.append(p.current_fruit)
+			parts.append(str(p.fruit_mastery))
+			parts.append(str(p.fruit_inventory))
+			parts.append(str(p.owned_boats))
+			parts.append(str(p.active_boat_type))
+			parts.append(str(p.techniques))
+			parts.append(str(p.aura_active))
+			parts.append(str(p.instinct_active))
+			parts.append(str(p.weapon_level))
+			parts.append(p.active_quest)
+			parts.append(str(p.in_boat))
+			parts.append(str(p.dodge_charges))
+			parts.append(str(p.skill_cd))
+			parts.append(str(p.dead))
+	return "|".join(parts)
 
 
 func _update_spinner(delta: float) -> void:
@@ -843,17 +902,17 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 
 	# --- Кнопки действий ---
 	var hint: String = game.interaction_hint if interactive else ""
-	_draw_skill_button(sw - 470.0, sh - 196.0, 0, "Z", pal, interactive)
-	_draw_skill_button(sw - 386.0, sh - 196.0, 1, "X", pal, interactive)
-	_draw_skill_button(sw - 302.0, sh - 196.0, 2, "C", pal, interactive)
-	_draw_action_button(sw - 196.0, sh - 198.0, 40.0, "interact", "interact", "Действие", pal, interactive and hint != "", hint != "")
+	_draw_skill_button(sw - 448.0, sh - 280.0, 0, "Z", pal, interactive)
+	_draw_skill_button(sw - 420.0, sh - 196.0, 1, "X", pal, interactive)
+	_draw_skill_button(sw - 382.0, sh - 118.0, 2, "C", pal, interactive)
+	_draw_action_button(sw - 196.0, sh - 224.0, 40.0, "interact", "interact", "Действие", pal, interactive and hint != "", hint != "")
 	_draw_action_button(sw - 302.0, sh - 94.0, 36.0, "dash", "dash", "Рывок", pal, interactive)
 	_draw_action_button(sw - 206.0, sh - 104.0, 40.0, "jump", "jump", "Прыжок", pal, interactive)
 	_draw_action_button(sw - 96.0, sh - 100.0, 56.0, "attack", "attack", "Удар", pal, interactive)
 
 	# --- Подсказка взаимодействия ---
 	if hint != "":
-		_draw_hint(pal, hint, Vector2(sw - 196.0, sh - 256.0))
+		_draw_hint(pal, hint, Vector2(sw - 196.0, sh - 293.0))
 
 
 func _draw_buff_chips(pal: Dictionary, origin: Vector2) -> void:
@@ -921,8 +980,7 @@ func _draw_theme_button(pal: Dictionary, interactive: bool) -> void:
 func _compass_info() -> Dictionary:
 	if game == null or game.player == null:
 		return {}
-	var qid: String = game.quest_island_for_player()
-	var isl: Dictionary = WorldData.island_by_id(qid)
+	var isl: Dictionary = game.compass_target_info()
 	if isl.is_empty():
 		return {}
 	var target: Vector2 = isl.get("pos", Vector2.ZERO) as Vector2
@@ -930,7 +988,13 @@ func _compass_info() -> Dictionary:
 	var dir: Vector2 = Vector2.ZERO
 	if to_t.length() > 1.0:
 		dir = to_t.normalized()
-	return {"dir": dir, "dist": to_t.length(), "island_id": qid, "name": String(isl.get("name", ""))}
+	return {
+		"dir": dir,
+		"dist": to_t.length(),
+		"island_id": String(isl.get("id", "")),
+		"name": String(isl.get("name", "")),
+		"level_min": int(isl.get("level_min", 1)),
+	}
 
 
 func _draw_compass(pal: Dictionary) -> void:
@@ -958,8 +1022,11 @@ func _draw_compass(pal: Dictionary) -> void:
 		draw_colored_polygon(PackedVector2Array([tail, center + side, center - side]), muted)
 		draw_circle(center, 4.5, card)
 		draw_arc(center, 4.5, 0.0, TAU, 16, accent, 2.0, true)
-		var dist_m: int = int(float(info.get("dist", 0.0)) * 0.25)
-		_label(Vector2(center.x, center.y + r + 16.0), "%d м" % dist_m, 11, muted, HORIZONTAL_ALIGNMENT_CENTER)
+		var dist_m: int = int(round(float(info.get("dist", 0.0)) * 0.25))
+		var island_name: String = _fit_text(String(info.get("name", "")), 11, 168.0)
+		var lv_min: int = int(info.get("level_min", 1))
+		_label(Vector2(center.x, center.y + r + 17.0), "%s · Lv.%d+" % [island_name, lv_min], 11, pal["text"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+		_label(Vector2(center.x, center.y + r + 33.0), "%d м" % dist_m, 11, muted, HORIZONTAL_ALIGNMENT_CENTER)
 	if game.player != null and game.player.active_quest != "":
 		draw_circle(center + Vector2(-27.0, -27.0), 5.5, Color("#F2C14E"))
 
@@ -1116,8 +1183,10 @@ func _draw_skill_button(cx: float, cy: float, slot: int, key_label: String, pal:
 func _draw_hint(pal: Dictionary, text: String, center: Vector2) -> void:
 	var fs: int = 13
 	var tw: float = _tw(text, fs)
-	var bw: float = minf(tw + 36.0, maxf(220.0, size.x * 0.34))
-	var rect: Rect2 = Rect2(center.x - bw * 0.5, center.y - 17.0, bw, 34.0)
+	var bw: float = clampf(tw + 36.0, 220.0, 340.0)
+	var max_x: float = maxf(12.0, size.x - 12.0 - bw)
+	var hx: float = clampf(center.x - bw * 0.5, 12.0, max_x)
+	var rect: Rect2 = Rect2(hx, center.y - 17.0, bw, 34.0)
 	var bg: Color = pal["card"] as Color
 	bg.a = 0.96
 	_card(rect, bg, 17, pal["accent"] as Color, 1.5, pal["shadow"] as Color, 6, Vector2(0.0, 3.0))
@@ -1176,7 +1245,7 @@ func _draw_modal_layer(pal: Dictionary) -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), overlay)
 	var panel: Rect2 = _panel_for(modal_kind)
 	_base_center = panel.get_center()
-	_base_scale = clampf(modal_scale, 0.9, 1.06)
+	_base_scale = 1.0
 	_apply_base_tf()
 	var shadow: Color = pal["shadow"] as Color
 	var sh_a: float = minf(0.6, shadow.a * 1.7)
@@ -1568,18 +1637,16 @@ func _modal_boat_shop(panel: Rect2, pal: Dictionary) -> void:
 		_label(Vector2(cr.get_center().x, cr.position.y + 198.0), _fit_text(stats_txt, 12, cr.size.x - 24.0), 12, pal["accent"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
 		var br: Rect2 = Rect2(cr.position.x + 16.0, cr.end.y - 68.0, cr.size.x - 32.0, 44.0)
 		if owned:
-			if is_active:
-				_btn(br, "boat_" + tid, "Активна", "disabled", pal, {"type_id": tid}, 15)
-			else:
-				_btn(br, "boat_" + tid, "Выбрать", "primary", pal, {"type_id": tid}, 15)
+			_btn(br, "boat_" + tid, "Вызвать бесплатно", "primary", pal, {"type_id": tid}, 15)
 		else:
-			if price <= 0:
-				_btn(br, "boat_" + tid, "Получить бесплатно", "gold", pal, {"type_id": tid}, 14)
-			elif p.coins >= price:
-				_btn(br, "boat_" + tid, "Купить · %s" % _fmt(price), "gold", pal, {"type_id": tid}, 15)
+			var buy_label: String = "Купить за %d монет" % price
+			if price <= 0 or p.coins >= price:
+				_btn(br, "boat_" + tid, buy_label, "gold", pal, {"type_id": tid}, 14)
 			else:
-				_btn(br, "boat_" + tid, "Купить · %s" % _fmt(price), "secondary", pal, {"type_id": tid}, 15)
+				_btn(br, "boat_" + tid, buy_label, "secondary", pal, {"type_id": tid}, 14)
 		var status_txt: String = "Куплена" if owned else "Не куплена"
+		if owned and is_active:
+			status_txt = "Куплена · Активна"
 		_label(Vector2(cr.get_center().x, cr.end.y - 12.0), status_txt, 11, pal["muted"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
 	var foot: String = "Лодка появляется у причала этого острова. Активная: %s" % String(Boat.type_info(p.active_boat_type).get("name", ""))
 	_label(Vector2(panel.position.x + 28.0, panel.end.y - 16.0), _fit_text(foot, 12, panel.size.x - 56.0), 12, pal["muted"] as Color)

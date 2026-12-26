@@ -11,6 +11,9 @@ var is_boss: bool = false
 var island_id: String = ""
 var max_hp: float = 80.0
 var hp: float = 80.0
+var xp_reward: float = 0.0
+var coin_reward: int = 0
+var hp_show_timer: float = 0.0
 var move_speed: float = 120.0
 var damage: float = 12.0
 var attack_range: float = 62.0
@@ -33,15 +36,18 @@ func setup(main_ref: SkySeaMain, data: Dictionary, island: Dictionary, spawn_pos
 	game = main_ref
 	kind = String(data.get("kind", "bandit"))
 	display_name = String(data.get("name", "Враг"))
-	level = int(data.get("level", 1))
+	level = clampi(int(data.get("level", 5)), 5, 675)
 	is_boss = bool(data.get("boss", false)) or String(data.get("kind", "")).contains("_king") or String(data.get("kind", "")) in ["blade_captain", "yeti", "sawyer", "vice_admiral", "greybeard", "warden", "chief_warden", "swan", "magma_admiral", "depth_lord", "thunderer", "cyborg"]
 	island_id = String(island.get("id", ""))
 	global_position = spawn_pos
 	body_radius = 42.0 if is_boss else 26.0
-	max_hp = (52.0 + float(level) * 13.0) * (5.2 if is_boss else 1.0)
+	var lv_f: float = float(level)
+	max_hp = float(int((45.0 + pow(lv_f, 1.55) * 9.5) * (4.5 if is_boss else 1.0)))
 	hp = max_hp
-	move_speed = 96.0 + minf(float(level) * 0.22, 70.0) + (18.0 if is_boss else 0.0)
-	damage = (8.0 + float(level) * 0.62) * (1.65 if is_boss else 1.0)
+	xp_reward = float(int(28.0 + pow(lv_f, 1.38) * 5.2))
+	coin_reward = int(20.0 + lv_f * 11.0)
+	move_speed = 96.0 + minf(lv_f * 0.22, 70.0) + (18.0 if is_boss else 0.0)
+	damage = float(int((6.0 + pow(lv_f, 1.28) * 1.45) * (1.7 if is_boss else 1.0)))
 	attack_range = 78.0 if is_boss else 58.0
 	aggro_range = 620.0 if is_boss else 430.0
 	attack_cooldown = 1.75 if is_boss else 1.35
@@ -101,18 +107,21 @@ func _element_color(element: String) -> Color:
 func _physics_process(delta: float) -> void:
 	bob_time += delta
 	if flash_timer > 0.0:
-		flash_timer -= delta
+		flash_timer = maxf(0.0, flash_timer - delta)
+	if hp_show_timer > 0.0:
+		hp_show_timer = maxf(0.0, hp_show_timer - delta)
 	if stun_timer > 0.0:
-		stun_timer -= delta
+		stun_timer = maxf(0.0, stun_timer - delta)
 	if slow_timer > 0.0:
-		slow_timer -= delta
+		slow_timer = maxf(0.0, slow_timer - delta)
 	if attack_timer > 0.0:
-		attack_timer -= delta
+		attack_timer = maxf(0.0, attack_timer - delta)
 	if dead or game == null:
-		queue_redraw()
 		return
 	if game.is_modal_open():
-		queue_redraw()
+		return
+	if not is_hostile():
+		velocity = Vector2.ZERO
 		return
 	if attack_windup > 0.0:
 		attack_windup -= delta
@@ -130,7 +139,6 @@ func _physics_process(delta: float) -> void:
 	var pl: Player = game.player
 	if pl == null or pl.in_boat:
 		velocity = Vector2.ZERO
-		queue_redraw()
 		return
 	var to_player: Vector2 = pl.global_position - global_position
 	var dist: float = to_player.length()
@@ -162,8 +170,16 @@ func _physics_process(delta: float) -> void:
 	queue_redraw()
 
 
+func is_hostile() -> bool:
+	if game == null or game.player == null:
+		return true
+	return not WorldData.kind_aligned(kind, game.player.faction)
+
+
 func _perform_attack() -> void:
 	if game == null or dead:
+		return
+	if not is_hostile():
 		return
 	var pl: Player = game.player
 	if pl == null or pl.in_boat:
@@ -184,6 +200,7 @@ func take_damage(amount: float, element: String = "physical", knockback: Vector2
 	var dmg: float = maxf(1.0, amount)
 	hp -= dmg
 	flash_timer = 0.16
+	hp_show_timer = 2.6
 	if slow > 0.0:
 		slow_timer = maxf(slow_timer, slow)
 	if stun > 0.0:
@@ -278,18 +295,40 @@ func _draw() -> void:
 		for k in range(3):
 			var a2: float = bob_time * 5.0 + float(k) * 2.1
 			draw_circle(Vector2(cos(a2) * 24.0, -body_radius * 1.55 + sin(a2) * 7.0), 4.0, Color("#FFE680"))
-	# Полоска здоровья
-	if hp < max_hp or is_boss:
-		var w: float = 96.0 if is_boss else 58.0
-		var y: float = -body_radius * (2.05 if is_boss else 1.8) - 12.0
-		var bg: Color = pal["card"] as Color
-		bg.a = 0.9
-		draw_rect(Rect2(-w * 0.5, y, w, 8.0), bg)
-		var ratio: float = clampf(hp / max_hp, 0.0, 1.0)
-		var fill_col: Color = Color("#D95757") if is_boss else Color("#4FAE78")
-		draw_rect(Rect2(-w * 0.5 + 2.0, y + 2.0, (w - 4.0) * ratio, 4.0), fill_col)
+	# Компактная полоска здоровья (всегда над врагом)
+	var w: float = 104.0 if is_boss else 62.0
+	var bar_y: float = -body_radius * (2.05 if is_boss else 1.8) - 12.0
+	var bg: Color = pal["card"] as Color
+	bg.a = 0.92
+	draw_rect(Rect2(-w * 0.5 - 1.0, bar_y - 1.0, w + 2.0, 10.0), bg)
+	var ratio: float = clampf(hp / max_hp, 0.0, 1.0)
+	var fill_col: Color = Color("#D95757") if is_boss else Color("#4FAE78")
+	draw_rect(Rect2(-w * 0.5 + 1.5, bar_y + 1.5, (w - 3.0) * ratio, 5.0), fill_col)
+	# Плашка уровня: красная, если враг на 5+ уровней выше игрока
+	var over_level: bool = game != null and game.player != null and level >= game.player.level + 5
+	var plate_bg: Color = Color("#C62828") if over_level else (pal["active"] as Color)
+	var plate_fg: Color = Color("#FFFFFF") if over_level else (pal["on_active"] as Color)
+	var plate_rect: Rect2 = Rect2(-19.0, bar_y - 19.0, 38.0, 15.0)
+	draw_rect(plate_rect, plate_bg)
+	var f: Font = ThemeDB.fallback_font
+	var lv_txt: String = "Lv.%d" % level
+	draw_string(f, Vector2(plate_rect.position.x, plate_rect.position.y + 11.5), lv_txt, HORIZONTAL_ALIGNMENT_CENTER, plate_rect.size.x, 10, plate_fg)
+	# Число HP показывается после получения урона
+	if hp_show_timer > 0.0:
+		var hp_txt: String = format_hp(maxf(0.0, hp))
+		draw_string_outline(f, Vector2(-w * 0.5, bar_y + 21.0), hp_txt, HORIZONTAL_ALIGNMENT_CENTER, w, 10, 3, Color(0.0, 0.0, 0.0, 0.55))
+		draw_string(f, Vector2(-w * 0.5, bar_y + 21.0), hp_txt, HORIZONTAL_ALIGNMENT_CENTER, w, 10, pal["text"] as Color)
 	# Имя рядом с игроком или у босса
 	if is_boss or (game != null and game.player != null and game.player.global_position.distance_to(global_position) < 310.0):
-		var f: Font = ThemeDB.fallback_font
-		var label: String = "%s Lv.%d" % [display_name, level]
-		draw_string(f, Vector2(-120, -body_radius * 2.25 if is_boss else -body_radius * 1.95), label, HORIZONTAL_ALIGNMENT_CENTER, 240.0, 12, pal["text"] as Color)
+		draw_string_outline(f, Vector2(-120, bar_y - 25.0), display_name, HORIZONTAL_ALIGNMENT_CENTER, 240.0, 12, 3, Color(0.0, 0.0, 0.0, 0.5))
+		draw_string(f, Vector2(-120, bar_y - 25.0), display_name, HORIZONTAL_ALIGNMENT_CENTER, 240.0, 12, pal["text"] as Color)
+
+
+static func format_hp(v: float) -> String:
+	if v >= 1000000.0:
+		return "%.1fM" % (v / 1000000.0)
+	if v >= 100000.0:
+		return "%dk" % int(round(v / 1000.0))
+	if v >= 1000.0:
+		return "%.1fk" % (v / 1000.0)
+	return str(int(round(v)))

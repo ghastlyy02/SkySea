@@ -93,6 +93,43 @@ static func target_for_level(level: int, islands_list: Array[Dictionary], origin
 	return islands_list[islands_list.size() - 1]
 
 
+## Умный компас: первый остров в отсортированном по уровню списке,
+## чей диапазон [level_min; level_max] содержит уровень игрока.
+## Если игрок перерос все острова — возвращается последний остров списка.
+static func compass_target(level: int, islands_list: Array[Dictionary]) -> Dictionary:
+	if islands_list.is_empty():
+		return {}
+	var sorted_list: Array[Dictionary] = islands_list.duplicate()
+	sorted_list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var la: int = int(a.get("level_min", 1))
+		var lb: int = int(b.get("level_min", 1))
+		if la != lb:
+			return la < lb
+		return int(a.get("level_max", 700)) < int(b.get("level_max", 700))
+	)
+	var last_over: Dictionary = {}
+	for island in sorted_list:
+		var lo: int = int(island.get("level_min", 1))
+		var hi: int = int(island.get("level_max", 700))
+		if lo <= level and level <= hi:
+			return island
+		if lo <= level:
+			last_over = island
+	if not last_over.is_empty():
+		return last_over
+	return sorted_list[0]
+
+
+## Союзные игроку бойцы: с фракцией «Пират» не трогаем бандитов,
+## с фракцией «Дозорный» — новобранцев. Остальные виды врагов враждебны всем.
+static func kind_aligned(kind: String, faction: String) -> bool:
+	if faction == "Пират":
+		return kind == "bandit"
+	if faction == "Дозорный":
+		return kind == "recruit"
+	return false
+
+
 static func island_by_id(island_id: String) -> Dictionary:
 	for island in islands():
 		if String(island.get("id", "")) == island_id:
@@ -547,7 +584,7 @@ static func islands() -> Array[Dictionary]:
 			{"kind": "hydro_mage", "name": "Гидромаг", "level": 620, "count": 3}
 		],
 		"bosses": [
-			{"kind": "cyborg", "name": "Киборг", "level": 700, "count": 1}
+			{"kind": "cyborg", "name": "Киборг", "level": 675, "count": 1}
 		],
 		"quest": {"title": "Последний фонтан", "desc": "Город фонтанов хранит сильнейшего противника Первого моря — Киборга Lv. 700."}
 	})

@@ -52,6 +52,9 @@ var water_knockback: float = 0.0
 var ice_trail_timer: float = 0.0
 var bob_time: float = 0.0
 var hit_flash: float = 0.0
+var regen_timer: float = 4.0
+const HP_REGEN_DELAY := 4.0
+const HP_REGEN_RATE := 0.02
 
 
 func _ready() -> void:
@@ -68,7 +71,7 @@ func xp_to_next() -> float:
 
 func recalc_stats() -> void:
 	var old_max: float = max_hp
-	max_hp = 120.0 + float(level) * 18.0 + float(int(stats.get("defense", 1))) * 15.0
+	max_hp = 100.0 + float(level - 1) * 18.0 + float(int(stats.get("defense", 1))) * 25.0
 	if old_max <= 1.0:
 		hp = max_hp
 	else:
@@ -195,6 +198,14 @@ func _physics_process(delta: float) -> void:
 			dodge_recharge_timer = 1.9 if instinct_active else 2.8
 	else:
 		dodge_recharge_timer = 1.9 if instinct_active else 2.8
+	if dead:
+		regen_timer = 0.0
+	elif hp > 0.0 and hp < max_hp:
+		regen_timer += delta
+		if regen_timer >= HP_REGEN_DELAY:
+			hp = minf(max_hp, hp + max_hp * HP_REGEN_RATE * delta)
+	else:
+		regen_timer = HP_REGEN_DELAY
 	if game == null:
 		return
 	if in_boat:
@@ -435,6 +446,7 @@ func take_damage(amount: float, source_pos: Vector2 = Vector2.ZERO, ignore_invul
 	var dmg: float = maxf(1.0, amount * reduction)
 	hp -= dmg
 	hit_flash = 0.18
+	regen_timer = 0.0
 	if not ignore_invuln:
 		invuln_timer = 0.26
 	game.fx.spawn_damage(global_position + Vector2(0.0, -38.0), dmg, Color("#FF7B7B"), false)

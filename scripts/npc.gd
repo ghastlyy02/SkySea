@@ -20,6 +20,8 @@ func setup(main_ref: SkySeaMain, data: Dictionary, island: Dictionary) -> void:
 	island_id = String(island.get("id", ""))
 	base_color = _role_color()
 	z_index = 2
+	bob_time = 0.0
+	set_process(false)
 	queue_redraw()
 
 
@@ -41,11 +43,6 @@ func _role_color() -> Color:
 			return Color("#B35935")
 		_:
 			return Color("#4C7FA6")
-
-
-func _process(delta: float) -> void:
-	bob_time += delta
-	queue_redraw()
 
 
 func _ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:

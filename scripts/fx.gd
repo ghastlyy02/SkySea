@@ -17,9 +17,25 @@ var was_active: bool = false
 func setup(main_ref: SkySeaMain) -> void:
 	game = main_ref
 	rng.randomize()
+	# Слой спит, пока нет активных эффектов: не тратит кадры в _process и не рисуется.
+	set_process(false)
+	visible = false
+
+
+func _wake() -> void:
+	if not is_processing():
+		set_process(true)
+	if not visible:
+		visible = true
+	queue_redraw()
+
+
+func wake() -> void:
+	_wake()
 
 
 func spawn_burst(pos: Vector2, color: Color, count: int = 12, speed: float = 220.0, radius: float = 4.5) -> void:
+	_wake()
 	for i in range(count):
 		var ang: float = rng.randf_range(0.0, TAU)
 		var spd: float = rng.randf_range(speed * 0.35, speed)
@@ -35,10 +51,12 @@ func spawn_burst(pos: Vector2, color: Color, count: int = 12, speed: float = 220
 
 
 func spawn_ring(pos: Vector2, color: Color, radius: float = 130.0, life: float = 0.34) -> void:
+	_wake()
 	rings.append({"pos": pos, "color": color, "radius": radius, "life": life, "life_max": life})
 
 
 func spawn_slash(pos: Vector2, angle: float, color: Color, radius: float = 130.0, arc: float = 1.2, life: float = 0.22) -> void:
+	_wake()
 	slashes.append({
 		"pos": pos, "angle": angle, "color": color, "radius": radius,
 		"arc": arc, "life": life, "life_max": life
@@ -46,6 +64,7 @@ func spawn_slash(pos: Vector2, angle: float, color: Color, radius: float = 130.0
 
 
 func spawn_bolt(from: Vector2, to: Vector2, color: Color, life: float = 0.24) -> void:
+	_wake()
 	bolts.append({
 		"from": from, "to": to, "color": color, "life": life, "life_max": life,
 		"seed": rng.randf_range(0.0, 10.0)
@@ -53,6 +72,7 @@ func spawn_bolt(from: Vector2, to: Vector2, color: Color, life: float = 0.24) ->
 
 
 func spawn_damage(pos: Vector2, amount: float, color: Color = Color.WHITE, crit: bool = false) -> void:
+	_wake()
 	numbers.append({
 		"pos": pos + Vector2(rng.randf_range(-14.0, 14.0), -22.0),
 		"text": str(int(round(amount))),
@@ -75,6 +95,10 @@ func _process(delta: float) -> void:
 	if active or has_proj or was_active:
 		queue_redraw()
 	was_active = active or has_proj
+	if not was_active:
+		# Эффектов больше нет — засыпаем до следующего спавна.
+		set_process(false)
+		visible = false
 
 
 func _update_particles(delta: float) -> void:

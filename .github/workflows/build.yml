@@ -74,6 +74,32 @@ jobs:
           cp -R /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/4.3.stable/"
           test -f "$HOME/.local/share/godot/export_templates/4.3.stable/android_debug.apk"
 
+      - name: Validate GDScript syntax
+        run: |
+          set -e
+          godot --headless --path . --import
+          status=0
+          for f in scripts/*.gd; do
+            echo "== check $f =="
+            out="$(godot --headless --path . --check-only --script "res://$f" 2>&1)" || status=1
+            echo "$out"
+            if echo "$out" | grep -Eq "SCRIPT ERROR|Parse Error|Compile Error"; then
+              status=1
+            fi
+          done
+          exit $status
+
+      - name: Headless smoke test
+        run: |
+          set +e
+          out="$(timeout 25s godot --headless --path . --quit-after 60 2>&1)"
+          code=$?
+          echo "$out"
+          echo "smoke exit=$code"
+          if echo "$out" | grep -Eq "SCRIPT ERROR|Parse Error|Invalid call|Nonexistent function|Attempt to call"; then
+            exit 1
+          fi
+
       - name: Create debug keystore
         run: |
           mkdir -p "$HOME/.android"
