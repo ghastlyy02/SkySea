@@ -1,0 +1,555 @@
+class_name WorldData
+extends RefCounted
+
+## Единая data-driven карта Первого моря: 14 локаций, уровни 1–700.
+
+
+static func palette(dark: bool) -> Dictionary:
+	if dark:
+		return {
+			"ocean": Color("#0D151E"),
+			"ocean_deep": Color("#091018"),
+			"wave": Color("#8CCBFF"),
+			"foam": Color("#D2E9FF"),
+			"card": Color("#14202D"),
+			"active": Color("#1B3B5A"),
+			"on_active": Color("#D2E9FF"),
+			"text": Color("#E6F1FC"),
+			"muted": Color("#8DA4BA"),
+			"accent": Color("#8CCBFF"),
+			"on_accent": Color("#082740"),
+			"shadow": Color(0.0, 0.0, 0.0, 0.38),
+			"overlay": Color(0.02, 0.05, 0.08, 0.58),
+			"good": Color("#7DE2A8"),
+			"danger": Color("#FF8F8F"),
+			"xp": Color("#9D8CFF")
+		}
+	return {
+		"ocean": Color("#EBF4FD"),
+		"ocean_deep": Color("#D7EAFB"),
+		"wave": Color("#8CCBFF"),
+		"foam": Color("#FFFFFF"),
+		"card": Color("#FFFFFF"),
+		"active": Color("#CBE6FF"),
+		"on_active": Color("#063B61"),
+		"text": Color("#0E1C2A"),
+		"muted": Color("#486076"),
+		"accent": Color("#0B67A3"),
+		"on_accent": Color("#FFFFFF"),
+		"shadow": Color(0.07, 0.18, 0.28, 0.18),
+		"overlay": Color(0.04, 0.12, 0.19, 0.42),
+		"good": Color("#187A4A"),
+		"danger": Color("#B63C3C"),
+		"xp": Color("#5B4BC4")
+	}
+
+
+static func dock_direction(island: Dictionary) -> Vector2:
+	var raw: Vector2 = island.get("dock_dir", Vector2(1.0, 0.2))
+	if raw.length() < 0.01:
+		return Vector2.RIGHT
+	return raw.normalized()
+
+
+static func dock_start(island: Dictionary) -> Vector2:
+	var center: Vector2 = island.get("pos", Vector2.ZERO)
+	var radius: float = float(island.get("radius", 420.0))
+	return center + dock_direction(island) * radius * 0.80
+
+
+static func dock_end(island: Dictionary) -> Vector2:
+	var center: Vector2 = island.get("pos", Vector2.ZERO)
+	var radius: float = float(island.get("radius", 420.0))
+	return center + dock_direction(island) * (radius + 155.0)
+
+
+static func target_for_level(level: int, islands_list: Array[Dictionary], origin: Vector2) -> Dictionary:
+	var containing: Array[Dictionary] = []
+	for island in islands_list:
+		var lo: int = int(island.get("level_min", 1))
+		var hi: int = int(island.get("level_max", 700))
+		if level >= lo and level <= hi:
+			containing.append(island)
+	if not containing.is_empty():
+		var best: Dictionary = containing[0]
+		var best_dist: float = origin.distance_to(containing[0]["pos"] as Vector2)
+		for island in containing:
+			var d: float = origin.distance_to(island["pos"] as Vector2)
+			if d < best_dist:
+				best = island
+				best_dist = d
+		return best
+	var next_best: Dictionary = {}
+	var next_score: float = INF
+	for island in islands_list:
+		var lo2: int = int(island.get("level_min", 1))
+		if lo2 > level:
+			var score: float = float(lo2 - level) * 10000.0 + origin.distance_to(island["pos"] as Vector2) * 0.01
+			if score < next_score:
+				next_score = score
+				next_best = island
+	if not next_best.is_empty():
+		return next_best
+	return islands_list[islands_list.size() - 1]
+
+
+static func island_by_id(island_id: String) -> Dictionary:
+	for island in islands():
+		if String(island.get("id", "")) == island_id:
+			return island
+	return {}
+
+
+static func islands() -> Array[Dictionary]:
+	var list: Array[Dictionary] = []
+
+	list.append({
+		"id": "start", "name": "Стартовый остров", "level_min": 1, "level_max": 15,
+		"pos": Vector2(-2600, 1400), "radius": 470.0, "biome": "meadow", "seed": 11.3,
+		"ground": Color("#79C97D"), "ground_dark": Color("#5DAE68"), "ground_light": Color("#9AD99A"),
+		"sand": Color("#F4DFA8"), "sand_dark": Color("#DFC58C"), "accent": Color("#0B67A3"),
+		"roof": Color("#C95B4A"), "dock_dir": Vector2(1.0, 0.22),
+		"buildings": [
+			{"type": "house", "pos": Vector2(-170, -120), "size": Vector2(150, 105), "roof": Color("#C95B4A")},
+			{"type": "tavern", "pos": Vector2(125, -160), "size": Vector2(190, 125), "roof": Color("#D9824D")},
+			{"type": "tower", "pos": Vector2(-25, 175), "size": Vector2(95, 120), "roof": Color("#5A7FA5")}
+		],
+		"props": [
+			{"type": "palm", "pos": Vector2(-330, 60), "scale": 1.05},
+			{"type": "palm", "pos": Vector2(290, 120), "scale": 0.95},
+			{"type": "palm", "pos": Vector2(20, -260), "scale": 1.0},
+			{"type": "rock", "pos": Vector2(-250, 220), "scale": 0.9},
+			{"type": "rock", "pos": Vector2(230, 240), "scale": 0.75}
+		],
+		"npcs": [
+			{"id": "boat_start", "name": "Торговец лодок", "role": "boat", "pos": Vector2(350, 250)},
+			{"id": "quest_start", "name": "Капитан дозора", "role": "quest", "pos": Vector2(55, -40)}
+		],
+		"enemies": [
+			{"kind": "bandit", "name": "Бандит", "level": 5, "count": 3},
+			{"kind": "recruit", "name": "Новобранец", "level": 5, "count": 3}
+		],
+		"bosses": [],
+		"quest": {"title": "Первый шаг в Первом море", "desc": "Выберите фракцию, осмотрите причал и победите бандитов или новобранцев на стартовом острове."}
+	})
+
+	list.append({
+		"id": "monkey", "name": "Остров обезьян · Джунгли", "level_min": 15, "level_max": 30,
+		"pos": Vector2(-700, 2300), "radius": 440.0, "biome": "jungle", "seed": 23.7,
+		"ground": Color("#3F9E5B"), "ground_dark": Color("#2A7B48"), "ground_light": Color("#69B96E"),
+		"sand": Color("#DCCB8C"), "sand_dark": Color("#C4AF70"), "accent": Color("#F2A93B"),
+		"roof": Color("#B5652D"), "dock_dir": Vector2(-0.15, -1.0),
+		"buildings": [
+			{"type": "gazebo", "pos": Vector2(0, -20), "size": Vector2(250, 165), "roof": Color("#B5652D")},
+			{"type": "hut", "pos": Vector2(-205, 120), "size": Vector2(130, 95), "roof": Color("#8B5A2B")},
+			{"type": "totem", "pos": Vector2(195, 120), "size": Vector2(80, 120), "roof": Color("#E08B2E")}
+		],
+		"props": [
+			{"type": "palm", "pos": Vector2(-330, -80), "scale": 1.2},
+			{"type": "palm", "pos": Vector2(300, -130), "scale": 1.15},
+			{"type": "palm", "pos": Vector2(-270, 250), "scale": 1.0},
+			{"type": "palm", "pos": Vector2(280, 230), "scale": 1.05},
+			{"type": "palm", "pos": Vector2(-80, 285), "scale": 0.95},
+			{"type": "rock", "pos": Vector2(320, 40), "scale": 0.8},
+			{"type": "column", "pos": Vector2(-325, 130), "scale": 1.0}
+		],
+		"npcs": [
+			{"id": "boat_monkey", "name": "Торговец лодок", "role": "boat", "pos": Vector2(-340, 300)},
+			{"id": "quest_monkey", "name": "Смотритель джунглей", "role": "quest", "pos": Vector2(-55, 35)},
+			{"id": "spinner_monkey", "name": "Крутильщик плодов", "role": "fruit_spinner", "pos": Vector2(0, -15)}
+		],
+		"enemies": [
+			{"kind": "monkey", "name": "Обезьяна", "level": 14, "count": 4},
+			{"kind": "gorilla", "name": "Горилла", "level": 20, "count": 3}
+		],
+		"bosses": [
+			{"kind": "gorilla_king", "name": "Король Горилл", "level": 25, "count": 1}
+		],
+		"quest": {"title": "Джунгли шумят", "desc": "Проверьте беседку Крутильщика плодов и одолейте Короля Горилл в глубине джунглей."}
+	})
+
+	list.append({
+		"id": "pirate", "name": "Остров пиратов", "level_min": 30, "level_max": 60,
+		"pos": Vector2(1100, 2000), "radius": 460.0, "biome": "pirate", "seed": 31.1,
+		"ground": Color("#A88B6A"), "ground_dark": Color("#7E654B"), "ground_light": Color("#C4A780"),
+		"sand": Color("#E7CF9D"), "sand_dark": Color("#CEB27D"), "accent": Color("#C94C4C"),
+		"roof": Color("#5D3A32"), "dock_dir": Vector2(0.85, -0.55),
+		"buildings": [
+			{"type": "tavern", "pos": Vector2(-170, -130), "size": Vector2(205, 130), "roof": Color("#6D3F35")},
+			{"type": "house", "pos": Vector2(140, -145), "size": Vector2(150, 105), "roof": Color("#8A4B38")},
+			{"type": "tower", "pos": Vector2(-15, 170), "size": Vector2(105, 140), "roof": Color("#4A3A45")}
+		],
+		"props": [
+			{"type": "palm", "pos": Vector2(-320, 75), "scale": 1.1},
+			{"type": "palm", "pos": Vector2(300, 125), "scale": 1.0},
+			{"type": "rock", "pos": Vector2(-260, 230), "scale": 1.0},
+			{"type": "rock", "pos": Vector2(260, 260), "scale": 0.9},
+			{"type": "column", "pos": Vector2(315, -40), "scale": 1.0}
+		],
+		"npcs": [
+			{"id": "boat_pirate", "name": "Торговец лодок", "role": "boat", "pos": Vector2(365, 235)},
+			{"id": "quest_pirate", "name": "Боцман", "role": "quest", "pos": Vector2(0, 25)}
+		],
+		"enemies": [
+			{"kind": "pirate", "name": "Пират", "level": 35, "count": 4},
+			{"kind": "brute", "name": "Громила", "level": 45, "count": 3}
+		],
+		"bosses": [
+			{"kind": "blade_captain", "name": "Капитан-клинков", "level": 55, "count": 1}
+		],
+		"quest": {"title": "Чёрные паруса", "desc": "Разбейте пиратский отряд и бросьте вызов Капитану-клинков на восточном причале."}
+	})
+
+	list.append({
+		"id": "desert", "name": "Пустынный остров", "level_min": 60, "level_max": 90,
+		"pos": Vector2(2900, 1100), "radius": 470.0, "biome": "desert", "seed": 41.4,
+		"ground": Color("#E1B86A"), "ground_dark": Color("#C4944C"), "ground_light": Color("#F0D08B"),
+		"sand": Color("#F7D58A"), "sand_dark": Color("#DFB86C"), "accent": Color("#E58A2E"),
+		"roof": Color("#B56E35"), "dock_dir": Vector2(-0.55, -0.85),
+		"buildings": [
+			{"type": "temple", "pos": Vector2(0, -115), "size": Vector2(210, 140), "roof": Color("#C78A45")},
+			{"type": "house", "pos": Vector2(-205, 130), "size": Vector2(140, 100), "roof": Color("#AE6B39")},
+			{"type": "market", "pos": Vector2(200, 125), "size": Vector2(155, 110), "roof": Color("#D59A4D")}
+		],
+		"props": [
+			{"type": "palm", "pos": Vector2(-335, -20), "scale": 1.05},
+			{"type": "palm", "pos": Vector2(325, -10), "scale": 1.0},
+			{"type": "column", "pos": Vector2(-290, 245), "scale": 1.15},
+			{"type": "column", "pos": Vector2(-210, 280), "scale": 1.1},
+			{"type": "rock", "pos": Vector2(290, 250), "scale": 1.0},
+			{"type": "rock", "pos": Vector2(90, 290), "scale": 0.8}
+		],
+		"npcs": [
+			{"id": "boat_desert", "name": "Торговец лодок", "role": "boat", "pos": Vector2(-80, 380)},
+			{"id": "quest_desert", "name": "Караванщик", "role": "quest", "pos": Vector2(20, 30)}
+		],
+		"enemies": [
+			{"kind": "desert_bandit", "name": "Пустынный бандит", "level": 60, "count": 4},
+			{"kind": "desert_officer", "name": "Офицер пустыни", "level": 70, "count": 3}
+		],
+		"bosses": [],
+		"quest": {"title": "Песчаный след", "desc": "Очистите караванный путь от пустынных бандитов и их офицеров."}
+	})
+
+	list.append({
+		"id": "winter", "name": "Зимний остров", "level_min": 90, "level_max": 120,
+		"pos": Vector2(3600, -500), "radius": 455.0, "biome": "winter", "seed": 53.8,
+		"ground": Color("#DDEAF3"), "ground_dark": Color("#B8D1E3"), "ground_light": Color("#F4FAFF"),
+		"sand": Color("#C5DDEB"), "sand_dark": Color("#ACC9DB"), "accent": Color("#5BA9D6"),
+		"roof": Color("#597A96"), "dock_dir": Vector2(-0.9, 0.4),
+		"buildings": [
+			{"type": "ice_keep", "pos": Vector2(-150, -135), "size": Vector2(190, 135), "roof": Color("#6B8FA9")},
+			{"type": "house", "pos": Vector2(160, -140), "size": Vector2(150, 105), "roof": Color("#7C9BB2")},
+			{"type": "temple", "pos": Vector2(10, 155), "size": Vector2(180, 125), "roof": Color("#5E87A8")}
+		],
+		"props": [
+			{"type": "pine", "pos": Vector2(-320, 40), "scale": 1.15},
+			{"type": "pine", "pos": Vector2(315, 70), "scale": 1.1},
+			{"type": "pine", "pos": Vector2(-250, 265), "scale": 1.0},
+			{"type": "pine", "pos": Vector2(260, 255), "scale": 0.95},
+			{"type": "rock", "pos": Vector2(-40, 295), "scale": 1.0},
+			{"type": "column", "pos": Vector2(-305, -150), "scale": 1.0}
+		],
+		"npcs": [
+			{"id": "boat_winter", "name": "Торговец лодок", "role": "boat", "pos": Vector2(-350, 170)},
+			{"id": "quest_winter", "name": "Хранитель льдов", "role": "quest", "pos": Vector2(-10, -35)},
+			{"id": "teacher_winter", "name": "Учитель техник", "role": "technique_teacher", "pos": Vector2(35, 50)}
+		],
+		"enemies": [
+			{"kind": "snow_bandit", "name": "Снежный бандит", "level": 90, "count": 4},
+			{"kind": "snowman", "name": "Снеговик", "level": 100, "count": 3}
+		],
+		"bosses": [
+			{"kind": "yeti", "name": "Йети", "level": 105, "count": 1}
+		],
+		"quest": {"title": "Ледяная тропа", "desc": "Найдите Учителя техник у храма и одолейте Йети в снежных сугробах."}
+	})
+
+	list.append({
+		"id": "central", "name": "Центральный город", "level_min": 100, "level_max": 700,
+		"pos": Vector2(0, 0), "radius": 610.0, "biome": "city", "seed": 67.2,
+		"ground": Color("#A9C5D8"), "ground_dark": Color("#8DAFC6"), "ground_light": Color("#C9DEEE"),
+		"sand": Color("#D8E8F4"), "sand_dark": Color("#BFD5E5"), "accent": Color("#0B67A3"),
+		"roof": Color("#2E6E9E"), "dock_dir": Vector2(0.0, 1.0),
+		"buildings": [
+			{"type": "palace", "pos": Vector2(0, -190), "size": Vector2(270, 160), "roof": Color("#2E6E9E")},
+			{"type": "shop", "pos": Vector2(-250, 40), "size": Vector2(155, 110), "roof": Color("#C95B4A")},
+			{"type": "shop", "pos": Vector2(250, 40), "size": Vector2(155, 110), "roof": Color("#4D9A6A")},
+			{"type": "fountain", "pos": Vector2(0, 20), "size": Vector2(140, 140), "roof": Color("#8CCBFF")}
+		],
+		"props": [
+			{"type": "column", "pos": Vector2(-360, -100), "scale": 1.35},
+			{"type": "column", "pos": Vector2(360, -100), "scale": 1.35},
+			{"type": "column", "pos": Vector2(-365, 165), "scale": 1.35},
+			{"type": "column", "pos": Vector2(365, 165), "scale": 1.35},
+			{"type": "palm", "pos": Vector2(-185, 310), "scale": 1.15},
+			{"type": "palm", "pos": Vector2(185, 310), "scale": 1.15}
+		],
+		"npcs": [
+			{"id": "boat_central", "name": "Торговец лодок", "role": "boat", "pos": Vector2(0, 560)},
+			{"id": "quest_central", "name": "Глава города", "role": "quest", "pos": Vector2(80, -90)},
+			{"id": "home_central", "name": "Home Point", "role": "home_point", "pos": Vector2(0, 135)},
+			{"id": "weapon_central", "name": "Торговец оружием", "role": "weapon_merchant", "pos": Vector2(-245, 50)},
+			{"id": "fruit_central", "name": "Торговец плодами", "role": "fruit_merchant", "pos": Vector2(245, 50)}
+		],
+		"enemies": [],
+		"bosses": [
+			{"kind": "sawyer", "name": "Пильщик", "level": 100, "count": 1}
+		],
+		"quest": {"title": "Сердце Первого моря", "desc": "Активируйте Home Point, посетите торговцев и победите Пильщика на площади."}
+	})
+
+	list.append({
+		"id": "fortress", "name": "Крепость Дозора", "level_min": 120, "level_max": 150,
+		"pos": Vector2(2300, -2000), "radius": 475.0, "biome": "fortress", "seed": 71.9,
+		"ground": Color("#7A8794"), "ground_dark": Color("#5B6672"), "ground_light": Color("#9BA8B4"),
+		"sand": Color("#B4C0C9"), "sand_dark": Color("#9CA8B3"), "accent": Color("#385E82"),
+		"roof": Color("#2F4B66"), "dock_dir": Vector2(-0.3, 0.95),
+		"buildings": [
+			{"type": "fortress", "pos": Vector2(0, -130), "size": Vector2(260, 155), "roof": Color("#344F6A")},
+			{"type": "tower", "pos": Vector2(-215, 125), "size": Vector2(105, 145), "roof": Color("#3A5876")},
+			{"type": "barracks", "pos": Vector2(215, 125), "size": Vector2(170, 115), "roof": Color("#445E78")}
+		],
+		"props": [
+			{"type": "column", "pos": Vector2(-350, 40), "scale": 1.25},
+			{"type": "column", "pos": Vector2(350, 40), "scale": 1.25},
+			{"type": "rock", "pos": Vector2(-280, 270), "scale": 1.0},
+			{"type": "rock", "pos": Vector2(285, 270), "scale": 0.95},
+			{"type": "pine", "pos": Vector2(-100, 300), "scale": 0.95}
+		],
+		"npcs": [
+			{"id": "boat_fortress", "name": "Торговец лодок", "role": "boat", "pos": Vector2(-40, 390)},
+			{"id": "quest_fortress", "name": "Дежурный офицер", "role": "quest", "pos": Vector2(-75, 10)}
+		],
+		"enemies": [
+			{"kind": "watch_elder", "name": "Старшина", "level": 130, "count": 4}
+		],
+		"bosses": [
+			{"kind": "vice_admiral", "name": "Вице-адмирал", "level": 140, "count": 1},
+			{"kind": "greybeard", "name": "Седобородый", "level": 150, "count": 1}
+		],
+		"quest": {"title": "Устав Дозора", "desc": "Старшины крепости не пропустят дальше без боя: одолейте Вице-адмирала и Седобородого."}
+	})
+
+	list.append({
+		"id": "lower_sky", "name": "Нижние Небесные острова", "level_min": 150, "level_max": 190,
+		"pos": Vector2(-100, -2800), "radius": 435.0, "biome": "sky_lower", "seed": 83.6,
+		"ground": Color("#8FD0C7"), "ground_dark": Color("#68B3AA"), "ground_light": Color("#B4E3DC"),
+		"sand": Color("#D8F3EF"), "sand_dark": Color("#B8DFDA"), "accent": Color("#7D6BD6"),
+		"roof": Color("#5B4BA8"), "dock_dir": Vector2(0.25, 1.0),
+		"buildings": [
+			{"type": "sky_pavilion", "pos": Vector2(-130, -115), "size": Vector2(190, 135), "roof": Color("#7261C4")},
+			{"type": "shrine", "pos": Vector2(150, -105), "size": Vector2(140, 120), "roof": Color("#8876D8")},
+			{"type": "tower", "pos": Vector2(10, 145), "size": Vector2(100, 135), "roof": Color("#6757B8")}
+		],
+		"props": [
+			{"type": "column", "pos": Vector2(-305, 70), "scale": 1.2},
+			{"type": "column", "pos": Vector2(310, 60), "scale": 1.2},
+			{"type": "rock", "pos": Vector2(-250, 260), "scale": 0.95},
+			{"type": "rock", "pos": Vector2(245, 255), "scale": 0.9},
+			{"type": "palm", "pos": Vector2(-320, -145), "scale": 1.0}
+		],
+		"npcs": [
+			{"id": "boat_lower_sky", "name": "Торговец лодок", "role": "boat", "pos": Vector2(35, 365)},
+			{"id": "quest_lower_sky", "name": "Небесный проводник", "role": "quest", "pos": Vector2(15, 15)}
+		],
+		"enemies": [
+			{"kind": "sky_bandit", "name": "Небесный бандит", "level": 160, "count": 4},
+			{"kind": "dark_master", "name": "Тёмный мастер", "level": 180, "count": 3}
+		],
+		"bosses": [],
+		"quest": {"title": "Тропа облаков", "desc": "Расчистите нижние небесные острова от бандитов и Тёмных мастеров."}
+	})
+
+	list.append({
+		"id": "prison", "name": "Тюрьма", "level_min": 190, "level_max": 250,
+		"pos": Vector2(-2100, -2500), "radius": 430.0, "biome": "prison", "seed": 91.2,
+		"ground": Color("#6B7178"), "ground_dark": Color("#4C525A"), "ground_light": Color("#8B929B"),
+		"sand": Color("#A8AFB8"), "sand_dark": Color("#8F96A0"), "accent": Color("#8A3B3B"),
+		"roof": Color("#3E4349"), "dock_dir": Vector2(0.85, 0.55),
+		"buildings": [
+			{"type": "prison", "pos": Vector2(0, -125), "size": Vector2(250, 150), "roof": Color("#42484F")},
+			{"type": "watchtower", "pos": Vector2(-195, 135), "size": Vector2(95, 140), "roof": Color("#353B41")},
+			{"type": "watchtower", "pos": Vector2(195, 135), "size": Vector2(95, 140), "roof": Color("#353B41")}
+		],
+		"props": [
+			{"type": "column", "pos": Vector2(-310, -20), "scale": 1.2},
+			{"type": "column", "pos": Vector2(315, -20), "scale": 1.2},
+			{"type": "rock", "pos": Vector2(-240, 265), "scale": 0.95},
+			{"type": "rock", "pos": Vector2(250, 265), "scale": 0.95}
+		],
+		"npcs": [
+			{"id": "boat_prison", "name": "Торговец лодок", "role": "boat", "pos": Vector2(325, 220)},
+			{"id": "quest_prison", "name": "Надзиратель-секретарь", "role": "quest", "pos": Vector2(0, 20)}
+		],
+		"enemies": [
+			{"kind": "prisoner", "name": "Заключённый", "level": 200, "count": 4},
+			{"kind": "danger_prisoner", "name": "Опасный заключённый", "level": 220, "count": 3}
+		],
+		"bosses": [
+			{"kind": "warden", "name": "Надзиратель", "level": 230, "count": 1},
+			{"kind": "chief_warden", "name": "Главный надзиратель", "level": 240, "count": 1},
+			{"kind": "swan", "name": "Лебедь", "level": 250, "count": 1}
+		],
+		"quest": {"title": "Тишина блоков", "desc": "Пробейтесь через заключённых и одолейте Надзирателя, Главного надзирателя и Лебедя."}
+	})
+
+	list.append({
+		"id": "colosseum", "name": "Колизей", "level_min": 225, "level_max": 240,
+		"pos": Vector2(-3700, -900), "radius": 450.0, "biome": "colosseum", "seed": 101.5,
+		"ground": Color("#C9A57A"), "ground_dark": Color("#A8835B"), "ground_light": Color("#E2C39B"),
+		"sand": Color("#F0D9B5"), "sand_dark": Color("#D8BD95"), "accent": Color("#C25B3A"),
+		"roof": Color("#8A3E2D"), "dock_dir": Vector2(1.0, 0.1),
+		"buildings": [
+			{"type": "arena", "pos": Vector2(0, -90), "size": Vector2(310, 205), "roof": Color("#9A4A34")},
+			{"type": "barracks", "pos": Vector2(-220, 170), "size": Vector2(155, 110), "roof": Color("#A65B3F")},
+			{"type": "shop", "pos": Vector2(220, 165), "size": Vector2(145, 105), "roof": Color("#B56342")}
+		],
+		"props": [
+			{"type": "column", "pos": Vector2(-335, 55), "scale": 1.3},
+			{"type": "column", "pos": Vector2(335, 55), "scale": 1.3},
+			{"type": "column", "pos": Vector2(-300, -205), "scale": 1.2},
+			{"type": "column", "pos": Vector2(300, -205), "scale": 1.2},
+			{"type": "rock", "pos": Vector2(30, 300), "scale": 0.9}
+		],
+		"npcs": [
+			{"id": "boat_colosseum", "name": "Торговец лодок", "role": "boat", "pos": Vector2(390, 60)},
+			{"id": "quest_colosseum", "name": "Распорядитель арены", "role": "arena", "pos": Vector2(0, 85)}
+		],
+		"enemies": [
+			{"kind": "gladiator", "name": "Гладиатор", "level": 232, "count": 5}
+		],
+		"bosses": [],
+		"quest": {"title": "Арена Колизея", "desc": "Квест распорядителя: победите пять гладиаторов на арене и вернитесь за наградой."}
+	})
+
+	list.append({
+		"id": "volcanic", "name": "Вулканическая деревня", "level_min": 240, "level_max": 375,
+		"pos": Vector2(-3800, 600), "radius": 485.0, "biome": "volcanic", "seed": 113.9,
+		"ground": Color("#4A3431"), "ground_dark": Color("#2F2322"), "ground_light": Color("#6B4C46"),
+		"sand": Color("#5C4842"), "sand_dark": Color("#463531"), "accent": Color("#F0642D"),
+		"roof": Color("#7A2F1E"), "dock_dir": Vector2(-0.4, -0.9),
+		"buildings": [
+			{"type": "forge", "pos": Vector2(-150, -130), "size": Vector2(185, 125), "roof": Color("#8A3B24")},
+			{"type": "house", "pos": Vector2(155, -135), "size": Vector2(145, 100), "roof": Color("#6A2E22")},
+			{"type": "tower", "pos": Vector2(5, 175), "size": Vector2(105, 145), "roof": Color("#5C2C26")}
+		],
+		"props": [
+			{"type": "volcano", "pos": Vector2(-20, -245), "scale": 1.25},
+			{"type": "rock", "pos": Vector2(-310, 75), "scale": 1.15},
+			{"type": "rock", "pos": Vector2(310, 95), "scale": 1.05},
+			{"type": "column", "pos": Vector2(-330, 245), "scale": 1.2},
+			{"type": "column", "pos": Vector2(330, 240), "scale": 1.2}
+		],
+		"npcs": [
+			{"id": "boat_volcanic", "name": "Торговец лодок", "role": "boat", "pos": Vector2(-140, 395)},
+			{"id": "quest_volcanic", "name": "Старейшина вулкана", "role": "quest", "pos": Vector2(20, 25)}
+		],
+		"enemies": [
+			{"kind": "lava_fighter", "name": "Лавовый боец", "level": 300, "count": 5}
+		],
+		"bosses": [
+			{"kind": "magma_admiral", "name": "Магмовый адмирал", "level": 350, "count": 1}
+		],
+		"quest": {"title": "Жар под ногами", "desc": "Лавовые бойцы деревни ждут достойного соперника, а Магмовый адмирал — у кратера."}
+	})
+
+	list.append({
+		"id": "underwater", "name": "Подводный город", "level_min": 375, "level_max": 425,
+		"pos": Vector2(-3300, 2200), "radius": 475.0, "biome": "underwater", "seed": 127.4,
+		"ground": Color("#2D7F9D"), "ground_dark": Color("#1F617D"), "ground_light": Color("#4AA6C4"),
+		"sand": Color("#77C7D6"), "sand_dark": Color("#5CAEBF"), "accent": Color("#F26D85"),
+		"roof": Color("#2E5E8A"), "dock_dir": Vector2(0.7, -0.6),
+		"buildings": [
+			{"type": "dome", "pos": Vector2(0, -115), "size": Vector2(245, 170), "roof": Color("#3D86B5")},
+			{"type": "palace", "pos": Vector2(-205, 135), "size": Vector2(175, 120), "roof": Color("#346F9E")},
+			{"type": "shrine", "pos": Vector2(205, 130), "size": Vector2(145, 120), "roof": Color("#4A97C4")}
+		],
+		"props": [
+			{"type": "column", "pos": Vector2(-330, -30), "scale": 1.25},
+			{"type": "column", "pos": Vector2(330, -30), "scale": 1.25},
+			{"type": "rock", "pos": Vector2(-270, 270), "scale": 1.05},
+			{"type": "rock", "pos": Vector2(270, 270), "scale": 1.0},
+			{"type": "coral", "pos": Vector2(105, 275), "scale": 1.1},
+			{"type": "coral", "pos": Vector2(-100, 280), "scale": 1.0}
+		],
+		"npcs": [
+			{"id": "boat_underwater", "name": "Торговец лодок", "role": "boat", "pos": Vector2(320, 255)},
+			{"id": "quest_underwater", "name": "Хранитель рифа", "role": "quest", "pos": Vector2(10, 20)}
+		],
+		"enemies": [
+			{"kind": "reef_warrior", "name": "Рифовый воин", "level": 400, "count": 5}
+		],
+		"bosses": [
+			{"kind": "depth_lord", "name": "Владыка глубин", "level": 425, "count": 1}
+		],
+		"quest": {"title": "Шёпот глубин", "desc": "Рифовые воины охраняют купола, а Владыка глубин ждёт в центральном дворце."}
+	})
+
+	list.append({
+		"id": "upper_sky", "name": "Верхние Небесные острова", "level_min": 425, "level_max": 500,
+		"pos": Vector2(0, -4400), "radius": 425.0, "biome": "sky_upper", "seed": 139.6,
+		"ground": Color("#B58AE0"), "ground_dark": Color("#8D63BC"), "ground_light": Color("#D2B3F2"),
+		"sand": Color("#E6D5FF"), "sand_dark": Color("#CBB5E8"), "accent": Color("#F2C14E"),
+		"roof": Color("#6A4BA8"), "dock_dir": Vector2(0.85, 0.4),
+		"buildings": [
+			{"type": "sky_pavilion", "pos": Vector2(-135, -120), "size": Vector2(195, 135), "roof": Color("#7756B8")},
+			{"type": "palace", "pos": Vector2(155, -115), "size": Vector2(185, 130), "roof": Color("#62459E")},
+			{"type": "temple", "pos": Vector2(0, 150), "size": Vector2(175, 125), "roof": Color("#8060C4")}
+		],
+		"props": [
+			{"type": "column", "pos": Vector2(-305, 75), "scale": 1.3},
+			{"type": "column", "pos": Vector2(305, 75), "scale": 1.3},
+			{"type": "rock", "pos": Vector2(-240, 265), "scale": 0.95},
+			{"type": "rock", "pos": Vector2(250, 260), "scale": 0.95},
+			{"type": "column", "pos": Vector2(-320, -145), "scale": 1.15}
+		],
+		"npcs": [
+			{"id": "boat_upper_sky", "name": "Торговец лодок", "role": "boat", "pos": Vector2(230, 345)},
+			{"id": "quest_upper_sky", "name": "Хранитель грома", "role": "quest", "pos": Vector2(10, 25)}
+		],
+		"enemies": [
+			{"kind": "sky_archer", "name": "Небесный стрелок", "level": 455, "count": 4},
+			{"kind": "thunder_priest", "name": "Жрец грома", "level": 480, "count": 3}
+		],
+		"bosses": [
+			{"kind": "thunderer", "name": "Громовержец", "level": 575, "count": 1}
+		],
+		"quest": {"title": "Выше облаков", "desc": "Верхние острова полны грома: одолейте Громовержца Lv. 575."}
+	})
+
+	list.append({
+		"id": "fountain", "name": "Город фонтанов", "level_min": 500, "level_max": 700,
+		"pos": Vector2(1900, -4300), "radius": 505.0, "biome": "fountain", "seed": 149.8,
+		"ground": Color("#8BCFE0"), "ground_dark": Color("#66B1C8"), "ground_light": Color("#B7E6F1"),
+		"sand": Color("#EAF7FF"), "sand_dark": Color("#CBE7F2"), "accent": Color("#2C9FC7"),
+		"roof": Color("#2D7DA3"), "dock_dir": Vector2(-0.85, 0.5),
+		"buildings": [
+			{"type": "fountain", "pos": Vector2(0, 10), "size": Vector2(180, 180), "roof": Color("#8CCBFF")},
+			{"type": "palace", "pos": Vector2(0, -185), "size": Vector2(250, 150), "roof": Color("#2D7DA3")},
+			{"type": "shop", "pos": Vector2(-235, 80), "size": Vector2(150, 110), "roof": Color("#4AA1B8")},
+			{"type": "temple", "pos": Vector2(235, 85), "size": Vector2(165, 120), "roof": Color("#3A8FAE")}
+		],
+		"props": [
+			{"type": "column", "pos": Vector2(-380, -95), "scale": 1.4},
+			{"type": "column", "pos": Vector2(380, -95), "scale": 1.4},
+			{"type": "column", "pos": Vector2(-375, 245), "scale": 1.35},
+			{"type": "column", "pos": Vector2(375, 245), "scale": 1.35},
+			{"type": "palm", "pos": Vector2(-260, 315), "scale": 1.15},
+			{"type": "palm", "pos": Vector2(265, 315), "scale": 1.1}
+		],
+		"npcs": [
+			{"id": "boat_fountain", "name": "Торговец лодок", "role": "boat", "pos": Vector2(-320, 330)},
+			{"id": "quest_fountain", "name": "Смотритель фонтанов", "role": "quest", "pos": Vector2(-20, 150)}
+		],
+		"enemies": [
+			{"kind": "fountain_guard", "name": "Страж фонтанов", "level": 550, "count": 4},
+			{"kind": "hydro_mage", "name": "Гидромаг", "level": 620, "count": 3}
+		],
+		"bosses": [
+			{"kind": "cyborg", "name": "Киборг", "level": 700, "count": 1}
+		],
+		"quest": {"title": "Последний фонтан", "desc": "Город фонтанов хранит сильнейшего противника Первого моря — Киборга Lv. 700."}
+	})
+
+	return list
