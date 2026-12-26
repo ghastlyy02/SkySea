@@ -22,15 +22,44 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK/cmdline-tools" ] && [ ! -d "$SDK/tools" ]; then
+            SDK="/usr/local/lib/android/sdk"
+          fi
+          mkdir -p "$SDK"
+          CMDLINE_BIN="$(ls -d "$SDK"/cmdline-tools/*/bin 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$CMDLINE_BIN" ] || [ ! -x "$CMDLINE_BIN/sdkmanager" ]; then
+            echo "Installing Android command-line tools into $SDK"
+            rm -rf "$SDK/cmdline-tools/latest"
+            mkdir -p "$SDK/cmdline-tools/latest"
+            curl -fsSL --retry 3 -o /tmp/cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+            unzip -q /tmp/cmdline-tools.zip -d "$SDK/cmdline-tools/latest"
+            CMDLINE_BIN="$SDK/cmdline-tools/latest/bin"
+          fi
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "$CMDLINE_BIN" >> "$GITHUB_PATH"
+          echo "Using Android SDK at $SDK (cmdline-tools: $CMDLINE_BIN)"
 
       - name: Install Android platform and build tools
         run: |
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-34" "build-tools;34.0.0"
-          echo "ANDROID_HOME=${ANDROID_SDK_ROOT}" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}" >> "$GITHUB_ENV"
+          sdkmanager --list_installed | head -n 25
+
+      - name: Point Godot to Android SDK and Java
+        run: |
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "${ANDROID_SDK_ROOT}"
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          EOF
+          cat "$HOME/.config/godot/editor_settings-4.3.tres"
 
       - name: Download Godot 4.3 stable and export templates
         run: |
