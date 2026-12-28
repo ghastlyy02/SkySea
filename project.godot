@@ -1,17 +1,20 @@
 ; Engine configuration file.
-; SkySea — 2D top-down action RPG для Godot 4.3.
+; Tyan Fruits — 2D top-down action RPG для Godot 4.3.
 
 config_version=5
 
 [application]
 
-config/name="SkySea"
-config/description="SkySea — 2D top-down action RPG Первого моря"
+config/name="Tyan Fruits"
+config/description="Tyan Fruits — 2D top-down action RPG Первого моря"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
-config/icon="res://icon.svg"
-boot_splash/bg_color=Color(0.921569, 0.956863, 0.992157, 1)
-boot_splash/show_image=false
+config/icon="res://assets/logo.png"
+boot_splash/bg_color=Color(0.968627, 0.984314, 1, 1)
+boot_splash/show_image=true
+boot_splash/image="res://assets/logo.png"
+boot_splash/fullsize=false
+boot_splash/use_filter=true
 
 [display]
 
@@ -42,5 +45,5 @@ renderer/rendering_method.web="gl_compatibility"
 textures/default_filters/use_nearest_mipmap_filter=false
 textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_2d=0
-environment/defaults/default_clear_color=Color(0.921569, 0.956863, 0.992157, 1)
+environment/defaults/default_clear_color=Color(0.070588, 0.450980, 0.721569, 1)
 2d/snap/snap_2d_transforms_to_pixel=false

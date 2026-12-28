@@ -1,4 +1,4 @@
-name: Build SkySea APK
+name: Build Tyan Fruits APK
 
 on:
   push:
@@ -114,14 +114,14 @@ jobs:
           godot --version
           godot --headless --path . --import
           mkdir -p build
-          godot --headless --path . --export-debug "Android" build/SkySea-debug.apk
-          ls -lh build/SkySea-debug.apk
+          godot --headless --path . --export-debug "Android" build/TyanFruits-debug.apk
+          ls -lh build/TyanFruits-debug.apk
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SkySea-debug-apk
-          path: build/SkySea-debug.apk
+          name: TyanFruits-debug-apk
+          path: build/TyanFruits-debug.apk
           if-no-files-found: error
 
       - name: Publish latest GitHub Release
@@ -129,11 +129,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload latest build/SkySea-debug.apk --clobber --repo "${{ github.repository }}"
+            gh release delete-asset latest SkySea-debug.apk --yes --repo "${{ github.repository }}" >/dev/null 2>&1 || true
+            gh release upload latest build/TyanFruits-debug.apk --clobber --repo "${{ github.repository }}"
           else
-            gh release create latest build/SkySea-debug.apk \
+            gh release create latest build/TyanFruits-debug.apk \
               --repo "${{ github.repository }}" \
-              --title "SkySea Latest Build" \
-              --notes "Автосборка APK из main" \
+              --title "Tyan Fruits Latest Build" \
+              --notes "Автосборка APK Tyan Fruits из main" \
               --latest
           fi

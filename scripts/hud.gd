@@ -1,8 +1,8 @@
 class_name GameHud
 extends Control
 
-## Полностью процедурный HUD SkySea: статус, компас, джойстик, боевые кнопки,
-## тосты и все модальные окна (фракция, персонаж, плоды, техники, лодки,
+## Полностью процедурный HUD Tyan Fruits: статус, компас, джойстик, боевые кнопки,
+## тосты и все модальные окна (выбор героини, персонаж, плоды, техники, лодки,
 ## учитель, крутильщик плодов, портал, оружейник, магазин плодов, квесты).
 
 const MOUSE_POINTER := 1000
@@ -43,6 +43,8 @@ var joy_knob: Vector2 = Vector2.ZERO
 var press_timers: Dictionary = {}
 var toasts: Array[Dictionary] = []
 var hot_regions: Array[Dictionary] = []
+var _logo_tex: Texture2D = null
+var _logo_checked: bool = false
 
 
 func _ready() -> void:
@@ -267,8 +269,8 @@ func _activate(id: String, meta: Dictionary) -> void:
 	if id == "close_modal":
 		close_modal()
 		return
-	if id == "toggle_theme":
-		game.toggle_dark_mode()
+	if id.begins_with("quest_take_"):
+		_quest_take(id.trim_prefix("quest_take_"))
 		return
 	if id.begins_with("portal_to_"):
 		var pid: String = id.trim_prefix("portal_to_")
@@ -353,10 +355,16 @@ func _activate(id: String, meta: Dictionary) -> void:
 			open_modal("techniques")
 		"open_quest":
 			open_modal("quest", game.quest_island_for_player(), "")
-		"faction_pirate":
-			game.choose_faction("Пират")
-		"faction_guard":
-			game.choose_faction("Дозорный")
+		"hero_izumi":
+			if modal_kind == "character":
+				game.switch_hero("izumi")
+			else:
+				game.choose_hero("izumi")
+		"hero_akari":
+			if modal_kind == "character":
+				game.switch_hero("akari")
+			else:
+				game.choose_hero("akari")
 		"spin_start":
 			_start_spin()
 		"spin_eat":
@@ -373,8 +381,6 @@ func _activate(id: String, meta: Dictionary) -> void:
 			var err_h: String = game.buy_heal()
 			if err_h != "":
 				toast(err_h)
-		"quest_action":
-			_quest_action()
 		"fruit_page_prev":
 			fruit_page = maxi(0, fruit_page - 1)
 		"fruit_page_next":
@@ -449,33 +455,15 @@ func _modal_quest_island() -> String:
 	return game.quest_island_for_player()
 
 
-func _quest_action() -> void:
-	if game == null or game.player == null:
+func _quest_take(offer_id: String) -> void:
+	if game == null or game.player == null or offer_id == "":
 		return
-	var p: Player = game.player
 	var iid: String = _modal_quest_island()
 	if iid == "":
 		return
-	var isl: Dictionary = WorldData.island_by_id(iid)
-	if isl.is_empty() or not isl.has("quest"):
-		toast("Здесь нет квеста")
-		return
-	if game.completed_quests.has(iid):
-		toast("Квест уже выполнен")
-		return
-	var req: int = game.quest_required(iid)
-	if p.active_quest != iid:
-		var err: String = game.take_quest(iid)
-		if err != "":
-			toast(err)
-		return
-	var kills: int = int(game.quest_kills.get(iid, 0))
-	if kills >= req:
-		var err2: String = game.claim_quest(iid)
-		if err2 != "":
-			toast(err2)
-	else:
-		toast("Цель квеста: %d / %d" % [kills, req])
+	var err: String = game.take_quest_offer(iid, offer_id)
+	if err != "":
+		toast(err)
 
 
 # ---------------------------------------------------------------------------
@@ -510,9 +498,10 @@ func _process(delta: float) -> void:
 			else:
 				toasts[i] = item
 			i -= 1
-	if modal_kind == "spinner" and (spin_state == "spinning" or (spin_state == "result" and land_t < 1.0)):
-		_update_spinner(delta)
+	if modal_kind == "spinner":
 		need_redraw = true
+		if spin_state == "spinning" or (spin_state == "result" and land_t < 1.0):
+			_update_spinner(delta)
 	_state_check_timer -= delta
 	if _state_check_timer <= 0.0:
 		_state_check_timer = HUD_STATE_CHECK_INTERVAL
@@ -534,11 +523,13 @@ func _hud_state_signature() -> String:
 	parts.append(str(spin_result.get("id", "")))
 	parts.append(str(joy_pointer != -1))
 	if game != null:
-		parts.append(str(game.dark_mode))
 		parts.append(str(game.game_started))
 		parts.append(game.interaction_hint)
 		parts.append(game.compass_island_id)
-		parts.append(str(game.quest_kills))
+		parts.append(game.active_quest_id)
+		parts.append(game.active_quest_island)
+		parts.append(str(game.quest_progress))
+		parts.append(str(game.quest_target))
 		parts.append(str(game.completed_quests))
 		var p: Player = game.player
 		if p != null:
@@ -549,6 +540,7 @@ func _hud_state_signature() -> String:
 			parts.append(str(int(p.xp)))
 			parts.append(str(p.xp_to_next()))
 			parts.append(p.faction)
+			parts.append(p.selected_hero)
 			parts.append(str(p.stat_points))
 			parts.append(str(p.stats))
 			parts.append(p.current_fruit)
@@ -650,18 +642,20 @@ func _strip_cells() -> Array[Dictionary]:
 # ---------------------------------------------------------------------------
 
 func _pal() -> Dictionary:
-	if game != null:
-		return WorldData.palette(game.dark_mode)
-	return WorldData.palette(false)
+	return WorldData.palette()
 
 
-func _sb_flat(bg: Color, radius: int, border: Color = Color(0.0, 0.0, 0.0, 0.0), border_w: int = 0, shadow: Color = Color(0.0, 0.0, 0.0, 0.0), shadow_size: int = 0, shadow_off: Vector2 = Vector2.ZERO) -> StyleBoxFlat:
+func _now_t() -> float:
+	return float(Time.get_ticks_msec()) * 0.001
+
+
+## Плотные карточки без stroke-рамок: параметры border/border_w оставлены
+## для совместимости вызовов, но не рисуются.
+func _sb_flat(bg: Color, radius: int, _border: Color = Color(0.0, 0.0, 0.0, 0.0), _border_w: int = 0, shadow: Color = Color(0.0, 0.0, 0.0, 0.0), shadow_size: int = 0, shadow_off: Vector2 = Vector2.ZERO) -> StyleBoxFlat:
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.set_corner_radius_all(radius)
-	if border_w > 0:
-		sb.set_border_width_all(border_w)
-		sb.border_color = border
+	sb.set_border_width_all(0)
 	if shadow_size > 0:
 		sb.shadow_color = shadow
 		sb.shadow_size = shadow_size
@@ -827,30 +821,22 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 
 	# --- Карточка статуса (14, 12, 342, 92) ---
 	var status_rect: Rect2 = Rect2(14.0, 12.0, 342.0, 92.0)
-	_card(status_rect, card, 22, active, 1, shadow, 6, Vector2(0.0, 3.0))
-	var fcol: Color = Color("#8DA4BA")
-	if p.faction == "Пират":
-		fcol = Color("#E0694E")
-	elif p.faction == "Дозорный":
-		fcol = Color("#3E8FD0")
+	_card(status_rect, card, 22, active, 0, shadow, 6, Vector2(0.0, 3.0))
+	var fcol: Color = p.hero_accent_color() if p.faction != "" else Color("#8DA4BA")
 	var av: Vector2 = Vector2(54.0, 58.0)
 	draw_circle(av, 28.0, fcol)
-	draw_arc(av, 27.0, 0.0, TAU, 36, Color(1.0, 1.0, 1.0, 0.55), 2.0, true)
+	draw_circle(av + Vector2(-7.0, -8.0), 9.0, fcol.lightened(0.32))
 	var fl: String = "?"
-	if p.faction == "Пират":
-		fl = "П"
-	elif p.faction == "Дозорный":
-		fl = "Д"
+	if p.faction != "":
+		fl = Player.hero_display_name(p.selected_hero).substr(0, 1)
 	_label(Vector2(av.x, av.y + 8.0), fl, 22, Color(1.0, 1.0, 1.0, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
-	var fac_name: String = p.faction
-	if fac_name == "":
-		fac_name = "Фракция не выбрана"
+	var fac_name: String = "Героиня не выбрана"
+	if p.faction != "":
+		fac_name = "%s · %s" % [Player.hero_display_name(p.selected_hero), p.faction]
 	_label(Vector2(94.0, 37.0), _fit_text("Lv.%d · %s" % [p.level, fac_name], 15, 180.0), 15, text)
 	# Монеты
 	var coin_txt: String = _fmt(p.coins)
-	var coin_col: Color = Color("#F2C14E")
-	if not game.dark_mode:
-		coin_col = Color("#C98A12")
+	var coin_col: Color = Color("#C98A12")
 	_label(Vector2(346.0, 37.0), coin_txt, 14, coin_col, HORIZONTAL_ALIGNMENT_RIGHT)
 	var cw: float = _tw(coin_txt, 14)
 	var coin_c: Vector2 = Vector2(346.0 - cw - 12.0, 32.0)
@@ -898,17 +884,14 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 	_draw_menu_button(mx, menu_y, 94.0, menu_h, "open_techniques", "Техники", pal, menu_interactive, p.aura_active or p.instinct_active, Color("#B08CFF"))
 	mx += 94.0 + 8.0
 	var qdot: Color = Color(0.0, 0.0, 0.0, 0.0)
-	if p.active_quest != "":
-		var qreq: int = game.quest_required(p.active_quest)
-		var qk: int = int(game.quest_kills.get(p.active_quest, 0))
-		if qk >= qreq:
-			qdot = Color("#F2C14E")
+	if game.active_quest_id != "":
+		if game.quest_progress >= maxi(1, game.quest_target):
+			qdot = Color("#C98A12")
 		else:
 			qdot = accent
 	_draw_menu_button(mx, menu_y, 84.0, menu_h, "open_quest", "Квест", pal, menu_interactive, qdot.a > 0.0, qdot)
 
-	# --- Тема и компас ---
-	_draw_theme_button(pal, interactive)
+	# --- Компас ---
 	_draw_compass(pal)
 
 	if not started:
@@ -948,14 +931,19 @@ func _draw_buff_chips(pal: Dictionary, origin: Vector2) -> void:
 		_draw_chip(pal, Vector2(x, y), "Лодка: %s" % p.active_boat.display_name, Color("#7DE2A8"))
 
 
-func _draw_chip(pal: Dictionary, pos: Vector2, text: String, col: Color) -> float:
+func _draw_chip(_pal: Dictionary, pos: Vector2, text: String, col: Color) -> float:
 	var fs: int = 12
-	var cw: float = _tw(text, fs) + 22.0
+	var cw: float = _tw(text, fs) + 24.0
 	var rect: Rect2 = Rect2(pos.x, pos.y, cw, 26.0)
-	var bg: Color = pal["card"] as Color
-	bg.a = 0.9
-	_card(rect, bg, 13, col, 1.5, pal["shadow"] as Color, 3, Vector2(0.0, 2.0))
-	_label_rect(rect, text, fs, col, HORIZONTAL_ALIGNMENT_CENTER)
+	var bg: Color = Color("#CBE6FF")
+	var fg: Color = Color("#063B61")
+	if col == Color("#B08CFF") or col == Color("#8CCBFF") or col == Color("#FFE680") or col == Color("#7DE2A8"):
+		bg = Color("#CBE6FF")
+		fg = Color("#063B61")
+	_card(rect, bg, 13, Color(0.0, 0.0, 0.0, 0.0), 0, Color(0.06, 0.18, 0.29, 0.16), 3, Vector2(0.0, 2.0))
+	# Цветной маркер слева внутри пилюли.
+	draw_circle(Vector2(rect.position.x + 12.0, rect.position.y + 13.0), 4.0, col)
+	_label(Vector2(rect.position.x + 20.0, rect.position.y + 17.5), text, fs, fg)
 	return pos.x + cw + 8.0
 
 
@@ -963,35 +951,14 @@ func _draw_menu_button(x: float, y: float, bw: float, bh: float, id: String, lab
 	var rect: Rect2 = Rect2(x, y, bw, bh)
 	var ps: float = _press_scale(id)
 	_begin_scale(rect.get_center(), ps)
-	var bg: Color = (pal["card"] as Color).lerp(pal["active"] as Color, 0.35)
-	_card(rect, bg, 22, pal["active"] as Color, 1, pal["shadow"] as Color, 4, Vector2(0.0, 2.0))
+	var bg: Color = pal["card"] as Color
+	_card(rect, bg, 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 4, Vector2(0.0, 2.0))
 	_label_rect(rect, label, 14, pal["text"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
 	if dot:
-		draw_circle(Vector2(rect.end.x - 9.0, rect.position.y + 9.0), 4.5, dot_color)
+		draw_circle(Vector2(rect.end.x - 10.0, rect.position.y + 10.0), 4.5, dot_color)
 	_end_scale()
 	if interactive:
 		_push_region(id, rect)
-
-
-func _draw_theme_button(pal: Dictionary, interactive: bool) -> void:
-	var sw: float = size.x
-	var rect: Rect2 = Rect2(sw - 62.0, 14.0, 46.0, 46.0)
-	var ps: float = _press_scale("toggle_theme")
-	_begin_scale(rect.get_center(), ps)
-	_card(rect, pal["card"] as Color, 22, pal["active"] as Color, 1, pal["shadow"] as Color, 4, Vector2(0.0, 2.0))
-	var c: Vector2 = rect.get_center()
-	var accent: Color = pal["accent"] as Color
-	if game.dark_mode:
-		draw_circle(c, 10.0, accent)
-		draw_circle(c + Vector2(5.0, -3.5), 9.0, pal["card"] as Color)
-	else:
-		draw_circle(c, 6.5, accent)
-		for i in range(8):
-			var a: float = TAU * float(i) / 8.0
-			draw_line(c + Vector2(cos(a), sin(a)) * 10.0, c + Vector2(cos(a), sin(a)) * 13.5, accent, 2.2, true)
-	_end_scale()
-	if interactive:
-		_push_region("toggle_theme", rect)
 
 
 func _compass_info() -> Dictionary:
@@ -1024,7 +991,7 @@ func _draw_compass(pal: Dictionary) -> void:
 	var shadow: Color = pal["shadow"] as Color
 	draw_circle(center + Vector2(0.0, 4.0), r, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.2))
 	draw_circle(center, r, card)
-	draw_arc(center, r - 1.0, 0.0, TAU, 48, pal["active"] as Color, 2.5, true)
+	draw_arc(center, r - 1.0, 0.0, TAU, 48, pal["active"] as Color, 4.0, true)
 	for i in range(16):
 		var a: float = TAU * float(i) / 16.0
 		var len_i: float = 7.0 if i % 4 == 0 else 3.5
@@ -1044,8 +1011,9 @@ func _draw_compass(pal: Dictionary) -> void:
 		var lv_min: int = int(info.get("level_min", 1))
 		_label(Vector2(center.x, center.y + r + 17.0), "%s · Lv.%d+" % [island_name, lv_min], 11, pal["text"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
 		_label(Vector2(center.x, center.y + r + 33.0), "%d м" % dist_m, 11, muted, HORIZONTAL_ALIGNMENT_CENTER)
-	if game.player != null and game.player.active_quest != "":
-		draw_circle(center + Vector2(-27.0, -27.0), 5.5, Color("#F2C14E"))
+	if game.active_quest_id != "":
+		draw_circle(center + Vector2(-27.0, -27.0), 5.5, Color("#C98A12"))
+		draw_circle(center + Vector2(-27.0, -27.0), 2.2, Color("#FFF1B8"))
 
 
 func _draw_joystick(pal: Dictionary, _interactive: bool) -> void:
@@ -1053,25 +1021,19 @@ func _draw_joystick(pal: Dictionary, _interactive: bool) -> void:
 	var active: bool = joy_pointer != -1
 	var card: Color = pal["card"] as Color
 	var shadow: Color = pal["shadow"] as Color
-	var wave: Color = pal["wave"] as Color
 	var accent: Color = pal["accent"] as Color
-	var base_col: Color = card
-	base_col.a = 0.56 if active else 0.4
-	draw_circle(base + Vector2(0.0, 4.0), 74.0, Color(shadow.r, shadow.g, shadow.b, shadow.a * 0.8))
+	var base_col: Color = (pal["active"] as Color).lerp(card, 0.35 if active else 0.65)
+	draw_circle(base + Vector2(0.0, 4.0), 74.0, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.1))
 	draw_circle(base, 74.0, base_col)
-	var ring: Color = wave
-	ring.a = 0.8 if active else 0.55
-	draw_arc(base, 72.0, 0.0, TAU, 48, ring, 2.5, true)
-	draw_arc(base, 34.0, 0.0, TAU, 32, ring, 1.4, true)
+	draw_arc(base, 70.0, 0.0, TAU, 48, (pal["wave"] as Color).lerp(card, 0.25), 4.0, true)
+	draw_arc(base, 34.0, 0.0, TAU, 32, (pal["wave"] as Color).lerp(card, 0.4), 2.0, true)
 	for i in range(4):
 		var a: float = TAU * float(i) / 4.0
-		draw_line(base + Vector2(cos(a), sin(a)) * 46.0, base + Vector2(cos(a), sin(a)) * 58.0, ring, 2.2, true)
+		draw_line(base + Vector2(cos(a), sin(a)) * 46.0, base + Vector2(cos(a), sin(a)) * 58.0, pal["wave"] as Color, 2.6, true)
 	var knob: Vector2 = base + joy_knob
-	var knob_col: Color = card
-	knob_col.a = 0.96
-	draw_circle(knob + Vector2(0.0, 3.0), 31.0, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.1))
-	draw_circle(knob, 31.0, knob_col)
-	draw_arc(knob, 29.5, 0.0, TAU, 36, accent, 2.5, true)
+	draw_circle(knob + Vector2(0.0, 3.0), 31.0, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.3))
+	draw_circle(knob, 31.0, card)
+	draw_arc(knob, 27.0, 0.0, TAU, 36, accent, 4.0, true)
 	draw_circle(knob, 8.0, accent)
 	if joy_vector.length() > 0.05:
 		draw_line(knob, knob + joy_vector * 18.0, accent, 2.5, true)
@@ -1087,16 +1049,14 @@ func _draw_action_button(cx: float, cy: float, radius: float, id: String, kind: 
 	var active: Color = pal["active"] as Color
 	draw_circle(center + Vector2(0.0, 5.0), radius, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.15))
 	var bg: Color = card
-	bg.a = 0.93
-	var border_col: Color = active
+	var ring_col: Color = active
 	var fg: Color = pal["text"] as Color
 	if highlight:
 		bg = accent
-		bg.a = 0.95
-		border_col = Color(1.0, 1.0, 1.0, 0.8)
+		ring_col = accent
 		fg = pal["on_accent"] as Color
 	draw_circle(center, radius, bg)
-	draw_arc(center, radius - 1.5, 0.0, TAU, 44, border_col, 3.0, true)
+	draw_arc(center, radius - 1.5, 0.0, TAU, 44, ring_col, 4.0, true)
 	match kind:
 		"attack":
 			var blade_a: Vector2 = center + Vector2(-21.0, 21.0)
@@ -1140,7 +1100,6 @@ func _draw_skill_button(cx: float, cy: float, slot: int, key_label: String, pal:
 	var muted: Color = pal["muted"] as Color
 	draw_circle(center + Vector2(0.0, 4.0), radius, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.1))
 	var bg: Color = card
-	bg.a = 0.93
 	var border: Color = active
 	var fg: Color = muted
 	var skill_name: String = ""
@@ -1163,7 +1122,7 @@ func _draw_skill_button(cx: float, cy: float, slot: int, key_label: String, pal:
 			if slot < p.skill_max_cd.size():
 				cd_max = maxf(0.01, float(p.skill_max_cd[slot]))
 	draw_circle(center, radius, bg)
-	draw_arc(center, radius - 1.5, 0.0, TAU, 36, border, 3.0, true)
+	draw_arc(center, radius - 1.5, 0.0, TAU, 36, border, 4.0, true)
 	if locked:
 		# замок
 		var lc: Color = muted
@@ -1204,9 +1163,7 @@ func _draw_hint(pal: Dictionary, text: String, center: Vector2) -> void:
 	var max_x: float = maxf(12.0, size.x - 12.0 - bw)
 	var hx: float = clampf(center.x - bw * 0.5, 12.0, max_x)
 	var rect: Rect2 = Rect2(hx, center.y - 17.0, bw, 34.0)
-	var bg: Color = pal["card"] as Color
-	bg.a = 0.96
-	_card(rect, bg, 17, pal["accent"] as Color, 1.5, pal["shadow"] as Color, 6, Vector2(0.0, 3.0))
+	_card(rect, pal["card"] as Color, 17, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 6, Vector2(0.0, 3.0))
 	_label_rect(rect, _fit_text(text, fs, bw - 24.0), fs, pal["text"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
 
 
@@ -1221,8 +1178,8 @@ func _panel_for(kind: String) -> Rect2:
 	var want_h: float = 560.0
 	match kind:
 		"faction":
-			want_w = 760.0
-			want_h = 560.0
+			want_w = 980.0
+			want_h = 620.0
 		"character":
 			want_w = 800.0
 			want_h = 580.0
@@ -1248,8 +1205,8 @@ func _panel_for(kind: String) -> Rect2:
 			want_w = 920.0
 			want_h = 620.0
 		"quest":
-			want_w = 780.0
-			want_h = 560.0
+			want_w = 860.0
+			want_h = 640.0
 		_:
 			pass
 	var pw: float = minf(want_w, sw - 24.0)
@@ -1266,7 +1223,7 @@ func _draw_modal_layer(pal: Dictionary) -> void:
 	_apply_base_tf()
 	var shadow: Color = pal["shadow"] as Color
 	var sh_a: float = minf(0.6, shadow.a * 1.7)
-	draw_style_box(_sb_flat(pal["card"] as Color, 22, pal["active"] as Color, 1, Color(shadow.r, shadow.g, shadow.b, sh_a), 18, Vector2(0.0, 8.0)), panel)
+	draw_style_box(_sb_flat(pal["card"] as Color, 22, Color(0.0, 0.0, 0.0, 0.0), 0, Color(shadow.r, shadow.g, shadow.b, sh_a), 18, Vector2(0.0, 8.0)), panel)
 	match modal_kind:
 		"faction":
 			_modal_faction(panel, pal)
@@ -1315,8 +1272,6 @@ func _btn(rect: Rect2, id: String, label: String, style: String, pal: Dictionary
 	_begin_scale(rect.get_center(), ps)
 	var bg: Color = pal["accent"] as Color
 	var fg: Color = pal["on_accent"] as Color
-	var border: Color = Color(0.0, 0.0, 0.0, 0.0)
-	var border_w: int = 0
 	match style:
 		"primary":
 			bg = pal["accent"] as Color
@@ -1325,25 +1280,19 @@ func _btn(rect: Rect2, id: String, label: String, style: String, pal: Dictionary
 			bg = pal["active"] as Color
 			fg = pal["on_active"] as Color
 		"gold":
-			bg = Color("#F2C14E")
-			fg = Color("#3A2A00")
+			bg = Color("#F2A93B")
+			fg = Color("#3A2500")
 		"danger":
-			var d: Color = pal["danger"] as Color
-			bg = Color(d.r, d.g, d.b, 0.16)
-			fg = d
-			border = d
-			border_w = 1
+			bg = Color("#FBE0E0")
+			fg = pal["danger"] as Color
 		"disabled":
 			bg = pal["active"] as Color
-			bg.a = 0.55
 			fg = pal["muted"] as Color
 		_:
 			bg = pal["card"] as Color
 			fg = pal["text"] as Color
-			border = pal["active"] as Color
-			border_w = 1
 	var radius: int = 22 if rect.size.y >= 42.0 else 8
-	_card(rect, bg, radius, border, border_w, pal["shadow"] as Color, 4, Vector2(0.0, 2.0))
+	_card(rect, bg, radius, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 4, Vector2(0.0, 2.0))
 	var use_fs: int = fs
 	var tw: float = _tw(label, use_fs)
 	var max_w: float = rect.size.x - 18.0
@@ -1365,13 +1314,20 @@ func _island_name(island_id: String) -> String:
 	return String(isl.get("name", ""))
 
 
-func _quest_kills_total() -> int:
-	var total: int = 0
+func _quests_done_total() -> int:
 	if game == null:
 		return 0
-	for key in game.quest_kills.keys():
-		total += int(game.quest_kills[key])
-	return total
+	return game.completed_quests.size()
+
+
+func _island_quests_done(island_id: String) -> bool:
+	if game == null or island_id == "":
+		return false
+	for key in game.completed_quests:
+		var ks: String = String(key)
+		if ks == island_id or ks.begins_with(island_id + ":"):
+			return true
+	return false
 
 
 func _draw_tech_icon(ic: Vector2, key: String, col: Color) -> void:
@@ -1418,60 +1374,226 @@ func _draw_boat_emblem(center: Vector2, tid: String, col: Color, sc: float) -> v
 
 
 # ---------------------------------------------------------------------------
-# Модалка: выбор фракции
+# Стартовый экран: выбор героини и её комнаты + логотип
 # ---------------------------------------------------------------------------
+
+func _draw_logo(center: Vector2, s: float) -> void:
+	if not _logo_checked:
+		_logo_checked = true
+		if ResourceLoader.exists("res://assets/logo.png"):
+			_logo_tex = load("res://assets/logo.png") as Texture2D
+	if _logo_tex != null:
+		draw_texture_rect(_logo_tex, Rect2(center - Vector2(s, s) * 0.5, Vector2(s, s)), false)
+		return
+	# Процедурная эмблема Tyan Fruits: squircle, волны и плод с листиком.
+	var rect: Rect2 = Rect2(center - Vector2(s, s) * 0.5, Vector2(s, s))
+	_card(rect, Color("#0B67A3"), 22, Color(0.0, 0.0, 0.0, 0.0), 0, Color(0.06, 0.18, 0.29, 0.22), 6, Vector2(0.0, 3.0))
+	draw_circle(center + Vector2(0.0, 2.0), s * 0.27, Color("#FFB347"))
+	draw_circle(center + Vector2(-s * 0.09, -s * 0.06), s * 0.09, Color("#FFE0A8"))
+	draw_line(center + Vector2(s * 0.03, -s * 0.20), center + Vector2(s * 0.15, -s * 0.31), Color("#4A7C3A"), s * 0.055, true)
+	_ellipse(center + Vector2(s * 0.20, -s * 0.30), s * 0.11, s * 0.05, Color("#5DB96F"), 12)
+	draw_arc(center + Vector2(0.0, s * 0.12), s * 0.34, 0.30, PI - 0.30, 14, Color("#8FD8FF"), s * 0.055, true)
+	draw_arc(center + Vector2(0.0, s * 0.20), s * 0.38, 0.42, PI - 0.42, 14, Color("#EBF8FF"), s * 0.038, true)
+
 
 func _modal_faction(panel: Rect2, pal: Dictionary) -> void:
 	var text: Color = pal["text"] as Color
 	var muted: Color = pal["muted"] as Color
 	var accent: Color = pal["accent"] as Color
 	var cx: float = panel.get_center().x
-	_label(Vector2(cx, panel.position.y + 64.0), "SkySea", 34, accent, HORIZONTAL_ALIGNMENT_CENTER)
-	_label(Vector2(cx, panel.position.y + 94.0), "Первый шаг в Первом море", 18, text, HORIZONTAL_ALIGNMENT_CENTER)
-	_wrap(Rect2(panel.position.x + 50.0, panel.position.y + 110.0, panel.size.x - 100.0, 44.0), "Выберите фракцию героя. Она определяет цвет и стиль вашего капитана и сохраняется в save.json; изменить выбор позже нельзя.", 13, muted, 2, HORIZONTAL_ALIGNMENT_CENTER)
+	# Шапка: логотип и название.
+	_draw_logo(Vector2(panel.position.x + 70.0, panel.position.y + 58.0), 76.0)
+	_label(Vector2(panel.position.x + 122.0, panel.position.y + 56.0), "Tyan Fruits", 32, accent)
+	_label(Vector2(panel.position.x + 122.0, panel.position.y + 82.0), "Выберите героиню и её комнату", 15, text)
+	_label(Vector2(panel.end.x - 32.0, panel.position.y + 52.0), "Героиню можно сменить", 12, muted, HORIZONTAL_ALIGNMENT_RIGHT)
+	_label(Vector2(panel.end.x - 32.0, panel.position.y + 70.0), "в меню «Персонаж»", 12, muted, HORIZONTAL_ALIGNMENT_RIGHT)
+
 	var gap: float = 20.0
 	var cw: float = (panel.size.x - 56.0 - gap) * 0.5
-	var top: float = panel.position.y + 154.0
-	var ch: float = minf(282.0, panel.end.y - 44.0 - top)
-	var titles: Array[String] = ["Пираты", "Дозорные"]
-	var ids: Array[String] = ["faction_pirate", "faction_guard"]
-	var btn_labels: Array[String] = ["Стать пиратом", "Встать в дозор"]
-	var cols: Array[Color] = [Color("#E0694E"), Color("#3E8FD0")]
+	var top: float = panel.position.y + 112.0
+	var ch: float = panel.end.y - 50.0 - top
+	var ids: Array[String] = ["hero_izumi", "hero_akari"]
+	var hero_ids: Array[String] = ["izumi", "akari"]
+	var titles: Array[String] = ["Идзуми · Пират", "Акари · Дозорный"]
+	var rooms: Array[String] = ["Небесно-лазурная комната", "Персиково-коралловая комната"]
 	var descs: Array[String] = [
-		"Вольные капитаны Первого моря. Алые паруса, дерзкий нрав и верность команде.",
-		"Стражи порядка и закона. Синие паруса, дисциплина и защита островов."
+		"Тёмно-синие волосы с небесными прядями, светлая накидка с голубым акцентом. В комнате — окно, стол с картой архипелага, полка и ковёр.",
+		"Каштаново-коралловые волосы, светлая туника с коралловым акцентом. В комнате — бумажный фонарик, катана на подставке, подушки и окно с облаками."
 	]
+	var btn_labels: Array[String] = ["Выбрать Идзуми", "Выбрать Акари"]
+	var now: float = _now_t()
 	for i in range(2):
 		var cr: Rect2 = Rect2(panel.position.x + 28.0 + float(i) * (cw + gap), top, cw, ch)
 		var id: String = ids[i]
 		var ps: float = _press_scale(id)
 		_begin_scale(cr.get_center(), ps)
-		var col: Color = cols[i]
-		_card(cr, pal["active"] as Color, 22)
-		var emblem_c: Vector2 = Vector2(cr.get_center().x, cr.position.y + 68.0)
-		draw_circle(emblem_c, 40.0, col)
-		draw_arc(emblem_c, 38.0, 0.0, TAU, 40, Color(1.0, 1.0, 1.0, 0.6), 3.0, true)
-		var ic: Color = Color(1.0, 1.0, 1.0, 0.96)
-		if i == 0:
-			draw_line(emblem_c + Vector2(-17.0, -15.0), emblem_c + Vector2(17.0, 15.0), ic, 5.0, true)
-			draw_line(emblem_c + Vector2(17.0, -15.0), emblem_c + Vector2(-17.0, 15.0), ic, 5.0, true)
-			draw_line(emblem_c + Vector2(-12.0, 4.0), emblem_c + Vector2(-20.0, 12.0), ic, 4.0, true)
-			draw_line(emblem_c + Vector2(12.0, 4.0), emblem_c + Vector2(20.0, 12.0), ic, 4.0, true)
-		else:
-			var shield: PackedVector2Array = PackedVector2Array([
-				emblem_c + Vector2(-19.0, -20.0), emblem_c + Vector2(19.0, -20.0), emblem_c + Vector2(19.0, 2.0),
-				emblem_c + Vector2(0.0, 24.0), emblem_c + Vector2(-19.0, 2.0)
-			])
-			draw_colored_polygon(shield, ic)
-			draw_line(emblem_c + Vector2(0.0, -14.0), emblem_c + Vector2(0.0, 16.0), col, 4.0, true)
-			draw_line(emblem_c + Vector2(-11.0, -2.0), emblem_c + Vector2(11.0, -2.0), col, 4.0, true)
-		_label(Vector2(cr.get_center().x, cr.position.y + 136.0), titles[i], 22, text, HORIZONTAL_ALIGNMENT_CENTER)
-		_wrap(Rect2(cr.position.x + 20.0, cr.position.y + 148.0, cr.size.x - 40.0, 58.0), descs[i], 13, muted, 3, HORIZONTAL_ALIGNMENT_CENTER)
-		var btn_rect: Rect2 = Rect2(cr.position.x + 18.0, cr.end.y - 62.0, cr.size.x - 36.0, 46.0)
+		_card(cr, pal["active"] as Color, 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 5, Vector2(0.0, 3.0))
+		var room_rect: Rect2 = Rect2(cr.position.x + 16.0, cr.position.y + 16.0, cr.size.x - 32.0, 224.0)
+		_draw_heroine_room(room_rect, hero_ids[i], now)
+		_label(Vector2(cr.get_center().x, cr.position.y + 268.0), titles[i], 22, text, HORIZONTAL_ALIGNMENT_CENTER)
+		_label(Vector2(cr.get_center().x, cr.position.y + 290.0), rooms[i], 13, accent, HORIZONTAL_ALIGNMENT_CENTER)
+		_wrap(Rect2(cr.position.x + 22.0, cr.position.y + 302.0, cr.size.x - 44.0, 52.0), descs[i], 12, muted, 3, HORIZONTAL_ALIGNMENT_CENTER)
+		var btn_rect: Rect2 = Rect2(cr.position.x + 18.0, cr.end.y - 60.0, cr.size.x - 36.0, 46.0)
 		_btn(btn_rect, id, btn_labels[i], "primary" if i == 0 else "secondary", pal, {}, 16, false)
 		_end_scale()
 		_push_region(id, btn_rect)
-	_label(Vector2(cx, panel.end.y - 24.0), "Выбор фракции сохраняется автоматически", 12, muted, HORIZONTAL_ALIGNMENT_CENTER)
+	_label(Vector2(cx, panel.end.y - 22.0), "Выбор сохраняется автоматически · уровень и плоды остаются при смене героини", 12, muted, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+## Процедурная комната выбранной героини.
+func _draw_heroine_room(area: Rect2, hero_id: String, t: float) -> void:
+	if hero_id == "akari":
+		_draw_room_akari(area, t)
+	else:
+		_draw_room_izumi(area, t)
+
+
+func _draw_room_izumi(area: Rect2, t: float) -> void:
+	var wall: Color = Color("#CDEBFF")
+	var floor_col: Color = Color("#BFE3FF")
+	var accent: Color = Color("#3FB4F0")
+	var deep: Color = Color("#2B5FA8")
+	var wood: Color = Color("#C79A6B")
+	var white: Color = Color("#F7FBFF")
+	_card(area, wall, 18)
+	var floor_rect: Rect2 = Rect2(area.position.x + 4.0, area.position.y + area.size.y * 0.68, area.size.x - 8.0, area.size.y * 0.32 - 4.0)
+	_card(floor_rect, floor_col, 14)
+	# Окно слева: рама, небо, облака и солнце.
+	var wx: float = area.position.x + 26.0
+	var wy: float = area.position.y + 24.0
+	var ww: float = 118.0
+	var wh: float = 88.0
+	_card(Rect2(wx, wy, ww, wh), white, 8)
+	_card(Rect2(wx + 7.0, wy + 7.0, ww - 14.0, wh - 14.0), Color("#8FD8FF"), 8)
+	draw_circle(Vector2(wx + ww - 28.0, wy + 28.0), 10.0, Color("#FFE680"))
+	draw_circle(Vector2(wx + 34.0 + sin(t * 0.5) * 4.0, wy + 40.0), 10.0, Color(1.0, 1.0, 1.0, 0.9))
+	draw_circle(Vector2(wx + 48.0 + sin(t * 0.5) * 4.0, wy + 44.0), 8.0, Color(1.0, 1.0, 1.0, 0.9))
+	draw_line(Vector2(wx + ww * 0.5, wy + 7.0), Vector2(wx + ww * 0.5, wy + wh - 7.0), white, 5.0, true)
+	draw_line(Vector2(wx + 7.0, wy + wh * 0.5), Vector2(wx + ww - 7.0, wy + wh * 0.5), white, 5.0, true)
+	# Полка справа с книгами.
+	var sx: float = area.end.x - 96.0
+	var sy: float = area.position.y + 26.0
+	_card(Rect2(sx, sy, 70.0, 104.0), Color("#EAF6FF"), 8)
+	_card(Rect2(sx + 5.0, sy + 44.0, 60.0, 5.0), wood, 2)
+	_card(Rect2(sx + 5.0, sy + 82.0, 60.0, 5.0), wood, 2)
+	var books: Array[Color] = [deep, accent, Color("#F7FBFF"), Color("#FF9A86"), accent, white]
+	for i in range(6):
+		var bx: float = sx + 9.0 + float(i) * 8.4
+		var bh: float = 24.0 + float((i * 5) % 11)
+		var by: float = (sy + 44.0 if i < 3 else sy + 82.0) - bh
+		_card(Rect2(bx, by, 6.5, bh), books[i], 2)
+	# Стол с картой архипелага.
+	var tx: float = area.position.x + area.size.x * 0.34
+	var ty: float = area.position.y + 122.0
+	_card(Rect2(tx + 10.0, ty + 46.0, 8.0, 34.0), wood.darkened(0.18), 3)
+	_card(Rect2(tx + 124.0, ty + 46.0, 8.0, 34.0), wood.darkened(0.18), 3)
+	_card(Rect2(tx, ty, 142.0, 52.0), wood, 8)
+	_card(Rect2(tx + 8.0, ty + 6.0, 126.0, 40.0), Color("#F7FBFF"), 6)
+	# Острова и маршрут на карте.
+	var isl_pts: Array[Vector2] = [Vector2(tx + 28.0, ty + 30.0), Vector2(tx + 64.0, ty + 20.0), Vector2(tx + 96.0, ty + 34.0)]
+	for ip in isl_pts:
+		_ellipse(ip, 9.0, 5.0, Color("#79C97D"), 12)
+		_ellipse(ip + Vector2(1.0, -1.0), 4.0, 2.0, Color("#9AD99A"), 10)
+	draw_arc(Vector2(tx + 70.0, ty + 26.0), 44.0, -1.15, 0.95, 16, accent, 1.6, true)
+	draw_circle(Vector2(tx + 108.0, ty + 18.0), 2.6, Color("#F2A93B"))
+	# Ковёр на полу.
+	_ellipse(Vector2(area.get_center().x, area.position.y + area.size.y * 0.83), 128.0, 26.0, Color("#7FC8F0"), 22)
+	_ellipse(Vector2(area.get_center().x, area.position.y + area.size.y * 0.83), 100.0, 18.0, Color("#CDEBFF"), 22)
+	draw_arc(Vector2(area.get_center().x, area.position.y + area.size.y * 0.83), 112.0, 0.0, TAU, 26, accent, 2.0, true)
+	# Фигурка Идзуми в комнате.
+	var hc: Vector2 = Vector2(area.position.x + area.size.x * 0.20, area.position.y + area.size.y * 0.80)
+	var bob: float = sin(t * 1.8) * 2.0
+	_ellipse(hc + Vector2(-13.0, -34.0 + bob), 5.5, 15.0, deep, 12)
+	_ellipse(hc + Vector2(13.0, -34.0 + bob), 5.5, 15.0, deep, 12)
+	_ellipse(hc + Vector2(-13.0, -27.0 + bob), 3.0, 9.0, Color("#6FC4F2"), 10)
+	_ellipse(hc + Vector2(13.0, -27.0 + bob), 3.0, 9.0, Color("#6FC4F2"), 10)
+	_ellipse(hc + Vector2(0.0, -8.0 + bob), 19.0, 24.0, Color("#EAF6FF"), 16)
+	_ellipse(hc + Vector2(0.0, -4.0 + bob), 19.0, 22.0, Color("#FFFFFF"), 16)
+	draw_arc(hc + Vector2(0.0, -12.0 + bob), 14.0, 0.35, PI - 0.35, 12, accent, 3.0, true)
+	draw_circle(hc + Vector2(0.0, -44.0 + bob), 11.5, Color("#F2C9A0"))
+	draw_circle(hc + Vector2(0.0, -47.0 + bob), 12.0, deep)
+	draw_arc(hc + Vector2(0.0, -47.0 + bob), 11.0, PI * 1.04, TAU * 0.96, 12, Color("#6FC4F2"), 3.0, true)
+	draw_circle(hc + Vector2(10.0, -54.0 + bob), 3.2, accent)
+	draw_circle(hc + Vector2(-4.0, -43.0 + bob), 1.6, Color("#17232E"))
+	draw_circle(hc + Vector2(4.0, -43.0 + bob), 1.6, Color("#17232E"))
+	# Голубой акцент — подвесной фонарик у окна.
+	draw_line(Vector2(area.position.x + 168.0, area.position.y), Vector2(area.position.x + 168.0, area.position.y + 26.0), deep, 2.0, true)
+	draw_circle(Vector2(area.position.x + 168.0, area.position.y + 34.0), 9.0, accent)
+	draw_circle(Vector2(area.position.x + 166.0, area.position.y + 31.0), 3.0, Color("#EBF8FF"))
+
+
+func _draw_room_akari(area: Rect2, t: float) -> void:
+	var wall: Color = Color("#FFE4D6")
+	var floor_col: Color = Color("#FFD0BE")
+	var accent: Color = Color("#FF7B6B")
+	var hair: Color = Color("#B65A3C")
+	var hair_l: Color = Color("#F08D70")
+	var white: Color = Color("#FFF7EF")
+	_card(area, wall, 18)
+	var floor_rect: Rect2 = Rect2(area.position.x + 4.0, area.position.y + area.size.y * 0.68, area.size.x - 8.0, area.size.y * 0.32 - 4.0)
+	_card(floor_rect, floor_col, 14)
+	# Окно с облаками справа.
+	var wx: float = area.end.x - 128.0
+	var wy: float = area.position.y + 24.0
+	var ww: float = 104.0
+	var wh: float = 86.0
+	_card(Rect2(wx, wy, ww, wh), white, 8)
+	_card(Rect2(wx + 7.0, wy + 7.0, ww - 14.0, wh - 14.0), Color("#FFC9A8"), 8)
+	draw_circle(Vector2(wx + 30.0, wy + 28.0), 9.0, Color("#FFE6A8"))
+	var drift: float = sin(t * 0.45) * 5.0
+	draw_circle(Vector2(wx + 56.0 + drift, wy + 46.0), 11.0, Color(1.0, 1.0, 1.0, 0.92))
+	draw_circle(Vector2(wx + 72.0 + drift, wy + 50.0), 9.0, Color(1.0, 1.0, 1.0, 0.92))
+	draw_circle(Vector2(wx + 42.0 + drift, wy + 51.0), 7.5, Color(1.0, 1.0, 1.0, 0.92))
+	draw_line(Vector2(wx + ww * 0.5, wy + 7.0), Vector2(wx + ww * 0.5, wy + wh - 7.0), white, 5.0, true)
+	draw_line(Vector2(wx + 7.0, wy + wh * 0.5), Vector2(wx + ww - 7.0, wy + wh * 0.5), white, 5.0, true)
+	# Бумажный фонарик под потолком.
+	var lc: Vector2 = Vector2(area.position.x + 148.0, area.position.y + 46.0)
+	var sway: float = sin(t * 1.3) * 0.06
+	lc += Vector2(sin(sway) * 14.0, 0.0)
+	draw_line(Vector2(area.position.x + 148.0, area.position.y), lc + Vector2(0.0, -22.0), hair, 2.4, true)
+	draw_circle(lc, 30.0, Color(1.0, 0.88, 0.70, 0.28))
+	_ellipse(lc, 16.0, 21.0, Color("#FFF6E0"), 18)
+	draw_arc(lc, 11.0, 0.0, TAU, 16, Color("#E8B98F"), 1.4, true)
+	draw_line(lc + Vector2(-13.0, -8.0), lc + Vector2(13.0, -8.0), Color("#E8B98F"), 1.4, true)
+	draw_line(lc + Vector2(-15.0, 2.0), lc + Vector2(15.0, 2.0), Color("#E8B98F"), 1.4, true)
+	draw_line(lc + Vector2(-11.0, 11.0), lc + Vector2(11.0, 11.0), Color("#E8B98F"), 1.4, true)
+	_card(Rect2(lc.x - 8.0, lc.y - 24.0, 16.0, 5.0), hair, 2)
+	_card(Rect2(lc.x - 8.0, lc.y + 19.0, 16.0, 5.0), hair, 2)
+	# Катана на подставке слева.
+	var kx: float = area.position.x + 34.0
+	var ky: float = area.position.y + 118.0
+	_card(Rect2(kx, ky + 36.0, 96.0, 7.0), Color("#8A5A3C"), 3)
+	_card(Rect2(kx + 14.0, ky + 10.0, 7.0, 34.0), Color("#8A5A3C"), 3)
+	_card(Rect2(kx + 72.0, ky + 10.0, 7.0, 34.0), Color("#8A5A3C"), 3)
+	# Клинок и рукоять на подставке.
+	draw_line(Vector2(kx + 22.0, ky + 16.0), Vector2(kx + 78.0, ky - 2.0), Color("#EAF1F7"), 5.0, true)
+	draw_line(Vector2(kx + 24.0, ky + 15.4), Vector2(kx + 76.0, ky - 1.6), Color("#FFFFFF"), 1.8, true)
+	draw_line(Vector2(kx + 10.0, ky + 20.0), Vector2(kx + 24.0, ky + 15.6), Color("#3E3A4E"), 6.0, true)
+	draw_line(Vector2(kx + 12.0, ky + 19.4), Vector2(kx + 21.0, ky + 16.5), accent, 2.0, true)
+	draw_line(Vector2(kx + 22.0, ky + 9.0), Vector2(kx + 26.0, ky + 23.0), Color("#F2A93B"), 3.0, true)
+	# Подушки на полу.
+	var floor_y: float = area.position.y + area.size.y * 0.82
+	var pcx: float = area.get_center().x + 36.0
+	_card(Rect2(pcx - 66.0, floor_y - 20.0, 64.0, 40.0), Color("#FF9A86"), 16)
+	_card(Rect2(pcx + 6.0, floor_y - 26.0, 70.0, 42.0), Color("#FFC2A8"), 16)
+	_card(Rect2(pcx - 34.0, floor_y - 8.0, 48.0, 34.0), Color("#FFF3E6"), 14)
+	draw_circle(Vector2(pcx - 32.0, floor_y), 3.0, accent)
+	draw_circle(Vector2(pcx + 41.0, floor_y - 5.0), 3.0, hair)
+	draw_circle(Vector2(pcx - 10.0, floor_y + 9.0), 2.6, Color("#F2A93B"))
+	# Фигурка Акари в комнате.
+	var hc: Vector2 = Vector2(area.position.x + area.size.x * 0.28, area.position.y + area.size.y * 0.78)
+	var bob: float = sin(t * 1.8 + 1.0) * 2.0
+	_ellipse(hc + Vector2(0.0, -36.0 + bob), 14.0, 14.0, hair, 16)
+	_ellipse(hc + Vector2(0.0, -8.0 + bob), 20.0, 24.0, white, 16)
+	_ellipse(hc + Vector2(0.0, -4.0 + bob), 14.0, 19.0, Color("#FFE9D8"), 14)
+	draw_line(hc + Vector2(-15.0, -8.0 + bob), hc + Vector2(15.0, -6.0 + bob), accent, 4.0, true)
+	draw_line(hc + Vector2(-9.0, -16.0 + bob), hc + Vector2(-2.0, -23.0 + bob), accent, 2.5, true)
+	draw_circle(hc + Vector2(0.0, -44.0 + bob), 11.5, Color("#F2C9A0"))
+	draw_circle(hc + Vector2(0.0, -47.0 + bob), 12.0, hair)
+	draw_arc(hc + Vector2(0.0, -47.0 + bob), 11.0, PI * 1.04, TAU * 0.96, 12, hair_l, 3.2, true)
+	draw_circle(hc + Vector2(9.5, -55.0 + bob), 3.6, accent)
+	draw_circle(hc + Vector2(-4.0, -43.0 + bob), 1.6, Color("#17232E"))
+	draw_circle(hc + Vector2(4.0, -43.0 + bob), 1.6, Color("#17232E"))
 
 
 # ---------------------------------------------------------------------------
@@ -1482,7 +1604,9 @@ func _modal_character(panel: Rect2, pal: Dictionary) -> void:
 	var p: Player = game.player
 	if p == null:
 		return
-	var sub: String = "Lv.%d · %s · Монеты: %s" % [p.level, p.faction if p.faction != "" else "без фракции", _fmt(p.coins)]
+	var hero_title: String = Player.hero_display_name(p.selected_hero)
+	var fac_show: String = p.faction if p.faction != "" else "героиня не выбрана"
+	var sub: String = "Lv.%d · %s · %s · Монеты: %s" % [p.level, hero_title, fac_show, _fmt(p.coins)]
 	_modal_header(panel, "Персонаж", sub, pal, true)
 	var top: float = panel.position.y + 86.0
 	var col_h: float = panel.end.y - 24.0 - top
@@ -1493,7 +1617,7 @@ func _modal_character(panel: Rect2, pal: Dictionary) -> void:
 	_label(Vector2(lx, left.position.y + 34.0), "Характеристики", 16, pal["text"] as Color)
 	var sp_col: Color = pal["muted"] as Color
 	if p.stat_points > 0:
-		sp_col = Color("#D99A1E") if not game.dark_mode else Color("#F2C14E")
+		sp_col = Color("#B0740E")
 	_label(Vector2(left.end.x - 18.0, left.position.y + 34.0), "Очки: %d" % p.stat_points, 14, sp_col, HORIZONTAL_ALIGNMENT_RIGHT)
 	var stat_rows: Array[Dictionary] = [
 		{"id": "stat_melee", "key": "melee", "name": "Ближний бой", "desc": "Урон меча и ударов"},
@@ -1522,8 +1646,15 @@ func _modal_character(panel: Rect2, pal: Dictionary) -> void:
 	var right: Rect2 = Rect2(left.end.x + 20.0, top, panel.end.x - 28.0 - (left.end.x + 20.0), col_h)
 	_card(right, pal["active"] as Color, 22)
 	var rx: float = right.position.x + 18.0
-	_label(Vector2(rx, right.position.y + 34.0), "Техники и снаряжение", 16, pal["text"] as Color)
-	var ty: float = right.position.y + 50.0
+	# Смена героини без потери уровня и плодов.
+	_label(Vector2(rx, right.position.y + 32.0), "Героиня: %s" % hero_title, 16, pal["text"] as Color)
+	var hgap: float = 8.0
+	var hbw: float = (right.size.x - 30.0 - hgap) * 0.5
+	var hby: float = right.position.y + 42.0
+	_btn(Rect2(rx - 4.0, hby, hbw, 34.0), "hero_izumi", "Идзуми", "primary" if p.selected_hero != "akari" else "secondary", pal, {}, 13)
+	_btn(Rect2(rx - 4.0 + hbw + hgap, hby, hbw, 34.0), "hero_akari", "Акари", "primary" if p.selected_hero == "akari" else "secondary", pal, {}, 13)
+	_label(Vector2(rx, right.position.y + 96.0), "Смена героини сохраняет уровень, плоды и техники", 11, pal["muted"] as Color)
+	var ty: float = right.position.y + 108.0
 	var tech_defs: Array[Dictionary] = [
 		{"key": "aura", "name": "Аура", "on": p.aura_active},
 		{"key": "instinct", "name": "Инстинкт", "on": p.instinct_active},
@@ -1532,9 +1663,9 @@ func _modal_character(panel: Rect2, pal: Dictionary) -> void:
 	for td in tech_defs:
 		var key: String = String(td["key"])
 		var learned: bool = bool(p.techniques.get(key, false))
-		var tr: Rect2 = Rect2(rx - 6.0, ty, right.size.x - 24.0, 40.0)
+		var tr: Rect2 = Rect2(rx - 6.0, ty, right.size.x - 24.0, 38.0)
 		_card(tr, pal["card"] as Color, 22)
-		_label(Vector2(tr.position.x + 14.0, tr.position.y + 25.0), String(td["name"]), 14, pal["text"] as Color)
+		_label(Vector2(tr.position.x + 14.0, tr.position.y + 24.0), String(td["name"]), 14, pal["text"] as Color)
 		var st: String = "не изучено"
 		var stc: Color = pal["muted"] as Color
 		if learned:
@@ -1543,9 +1674,9 @@ func _modal_character(panel: Rect2, pal: Dictionary) -> void:
 			else:
 				st = "изучено"
 			stc = pal["good"] as Color
-		_label(Vector2(tr.end.x - 12.0, tr.position.y + 25.0), st, 12, stc, HORIZONTAL_ALIGNMENT_RIGHT)
-		ty += 48.0
-	var by: float = ty + 10.0
+		_label(Vector2(tr.end.x - 12.0, tr.position.y + 24.0), st, 12, stc, HORIZONTAL_ALIGNMENT_RIGHT)
+		ty += 44.0
+	var by: float = ty + 2.0
 	var boat_name: String = String(Boat.type_info(p.active_boat_type).get("name", "Лодка"))
 	var fruit_txt: String = FruitData.fruit_name(p.current_fruit) if p.has_fruit() else "нет"
 	var info_lines: Array[String] = [
@@ -1553,12 +1684,12 @@ func _modal_character(panel: Rect2, pal: Dictionary) -> void:
 		"Лодка: %s" % boat_name,
 		"Плод: %s" % fruit_txt,
 		"Плоды в сундуке: %d" % p.fruit_inventory.size(),
-		"Побед по квестам: %d" % _quest_kills_total()
+		"Выполнено квестов: %d" % _quests_done_total()
 	]
 	for ln in info_lines:
-		_label(Vector2(rx, by + 10.0), _fit_text(ln, 13, right.size.x - 40.0), 13, pal["muted"] as Color)
-		by += 23.0
-	var tech_btn: Rect2 = Rect2(rx - 4.0, right.end.y - 62.0, right.size.x - 28.0, 46.0)
+		_label(Vector2(rx, by + 11.0), _fit_text(ln, 12, right.size.x - 40.0), 12, pal["muted"] as Color)
+		by += 20.0
+	var tech_btn: Rect2 = Rect2(rx - 4.0, right.end.y - 58.0, right.size.x - 28.0, 44.0)
 	_btn(tech_btn, "open_techniques", "Открыть техники", "secondary", pal, {}, 15)
 
 
@@ -1737,21 +1868,17 @@ func _modal_fruit_shop(panel: Rect2, pal: Dictionary) -> void:
 	for i in range(ids.size()):
 		var fid: String = ids[i]
 		var fd: Dictionary = all_fruits[fid] as Dictionary
-		var col: Color = fd.get("color", Color("#8CCBFF")) as Color
 		var rarity: String = String(fd.get("rarity", "common"))
 		var price: int = game.fruit_price(fid)
 		var rr: int = i / cols
 		var cc: int = i % cols
 		var cr: Rect2 = Rect2(panel.position.x + 28.0 + float(cc) * (cw + gap), top + float(rr) * (ch + gap), cw, ch)
 		_card(cr, pal["active"] as Color, 22)
-		var fc: Vector2 = Vector2(cr.position.x + 30.0, cr.position.y + 30.0)
-		draw_circle(fc, 16.0, col)
-		draw_circle(fc + Vector2(-4.0, -4.0), 5.0, col.lightened(0.45))
-		_label(Vector2(cr.position.x + 54.0, cr.position.y + 28.0), _fit_text(String(fd.get("name", "Плод")), 16, cr.size.x - 66.0), 16, pal["text"] as Color)
-		var rc: Color = FruitData.rarity_color(rarity)
-		if not game.dark_mode:
-			rc = rc.darkened(0.28)
-		_label(Vector2(cr.position.x + 54.0, cr.position.y + 45.0), FruitData.rarity_name(rarity), 11, rc)
+		var fc: Vector2 = Vector2(cr.position.x + 34.0, cr.position.y + 34.0)
+		FruitVisuals.draw_fruit_icon(self, fid, fc, 40.0, _now_t() + float(i) * 0.37)
+		_label(Vector2(cr.position.x + 62.0, cr.position.y + 28.0), _fit_text(String(fd.get("name", "Плод")), 16, cr.size.x - 74.0), 16, pal["text"] as Color)
+		var rc: Color = FruitData.rarity_color(rarity).darkened(0.28)
+		_label(Vector2(cr.position.x + 62.0, cr.position.y + 45.0), FruitData.rarity_name(rarity), 11, rc)
 		_wrap(Rect2(cr.position.x + 16.0, cr.position.y + 62.0, cr.size.x - 32.0, 48.0), String(fd.get("desc", "")), 11, pal["muted"] as Color, 3)
 		var br: Rect2 = Rect2(cr.position.x + 14.0, cr.end.y - 54.0, cr.size.x - 28.0, 40.0)
 		_btn(br, "buy_fruit_" + fid, "Купить · %s" % _fmt(price), "gold" if p.coins >= price else "secondary", pal, {"fruit_id": fid}, 13)
@@ -1774,67 +1901,76 @@ func _modal_quest(panel: Rect2, pal: Dictionary) -> void:
 	if not isl.is_empty():
 		sub = "%s · Lv. %d–%d" % [String(isl.get("name", "")), int(isl.get("level_min", 1)), int(isl.get("level_max", 700))]
 	_modal_header(panel, title, sub, pal, true)
-	if isl.is_empty() or not isl.has("quest"):
+	if isl.is_empty():
 		_wrap(Rect2(panel.position.x + 28.0, panel.position.y + 96.0, panel.size.x - 56.0, 70.0), "Здесь пока нет заданий. Исследуйте острова Первого моря и загляните к другим квестодателям.", 15, pal["muted"] as Color, 3)
 		return
-	var quest: Dictionary = isl["quest"] as Dictionary
-	var lvl_min: int = int(isl.get("level_min", 1))
-	var req: int = game.quest_required(iid)
-	var kills: int = int(game.quest_kills.get(iid, 0))
-	var completed: bool = game.completed_quests.has(iid)
-	var is_active: bool = p.active_quest == iid
-	var top: float = panel.position.y + 88.0
-	var card_rect: Rect2 = Rect2(panel.position.x + 28.0, top, panel.size.x - 56.0, panel.end.y - top - 96.0)
-	_card(card_rect, pal["active"] as Color, 22)
-	var tx: float = card_rect.position.x + 22.0
-	_label(Vector2(tx, card_rect.position.y + 38.0), _fit_text(String(quest.get("title", "Квест")), 20, card_rect.size.x - 44.0), 20, pal["text"] as Color)
-	_wrap(Rect2(tx, card_rect.position.y + 50.0, card_rect.size.x - 44.0, 68.0), String(quest.get("desc", "")), 14, pal["muted"] as Color, 4)
-	var gy: float = card_rect.position.y + 130.0
-	var shown_kills: int = 0
-	if is_active or completed:
-		shown_kills = mini(kills, req)
-	_label(Vector2(tx, gy), "Цель", 14, pal["accent"] as Color)
-	_label(Vector2(tx, gy + 24.0), "Победить врагов острова: %d / %d" % [shown_kills, req], 15, pal["text"] as Color)
-	var bar_rect: Rect2 = Rect2(tx, gy + 36.0, card_rect.size.x - 44.0, 14.0)
-	_card(bar_rect, pal["card"] as Color, 8)
-	var ratio: float = clampf(float(shown_kills) / float(maxi(req, 1)), 0.0, 1.0)
-	if completed:
-		ratio = 1.0
-	if ratio > 0.0:
-		_card(Rect2(bar_rect.position.x, bar_rect.position.y, maxf(14.0, bar_rect.size.x * ratio), bar_rect.size.y), pal["good"] as Color, 8)
-	var ry: float = gy + 84.0
-	_label(Vector2(tx, ry), "Награда", 14, pal["accent"] as Color)
-	var coins_r: int = 400 + lvl_min * 30
-	var xp_r: int = 120 + lvl_min * 25
-	_label(Vector2(tx, ry + 24.0), "Монеты: %s" % _fmt(coins_r), 15, pal["text"] as Color)
-	_label(Vector2(tx + 180.0, ry + 24.0), "Опыт: %s" % _fmt(xp_r), 15, pal["text"] as Color)
-	var st_txt: String = "Не взят"
-	var st_col: Color = pal["muted"] as Color
-	if completed:
-		st_txt = "Выполнен"
-		st_col = pal["good"] as Color
-	elif is_active:
-		if kills >= req:
-			st_txt = "Цель выполнена — заберите награду"
-			st_col = Color("#D99A1E") if not game.dark_mode else Color("#F2C14E")
+	var offers: Array[Dictionary] = game.quest_offers(iid)
+	if offers.is_empty():
+		_wrap(Rect2(panel.position.x + 28.0, panel.position.y + 96.0, panel.size.x - 56.0, 70.0), "На этом острове пока нет доступных заданий для вашей героини. Загляните к другим квестодателям или смените героиню в меню «Персонаж».", 15, pal["muted"] as Color, 3)
+		return
+	var text: Color = pal["text"] as Color
+	var muted: Color = pal["muted"] as Color
+	var accent: Color = pal["accent"] as Color
+	var top: float = panel.position.y + 86.0
+	var list_rect: Rect2 = Rect2(panel.position.x + 24.0, top, panel.size.x - 48.0, panel.end.y - 22.0 - top)
+	var n: int = offers.size()
+	var gap: float = 10.0
+	var ch: float = (list_rect.size.y - gap * float(n - 1)) / float(n)
+	if ch > 190.0:
+		ch = 190.0
+	for i in range(n):
+		var off: Dictionary = offers[i]
+		var oid: String = String(off.get("id", ""))
+		var cr: Rect2 = Rect2(list_rect.position.x, list_rect.position.y + float(i) * (ch + gap), list_rect.size.x, ch)
+		_card(cr, pal["active"] as Color, 22)
+		var is_active: bool = game.quest_offer_is_active(iid, oid)
+		var was_done: bool = game.quest_offer_completed(iid, oid)
+		var target_n: int = maxi(1, int(off.get("count", 1)))
+		var cur_n: int = game.quest_progress if is_active else (target_n if was_done else 0)
+		var btn_w: float = clampf(cr.size.x * 0.24, 158.0, 196.0)
+		var bx: float = cr.end.x - 14.0 - btn_w
+		var text_x: float = cr.position.x + 18.0
+		var text_w: float = bx - 14.0 - text_x
+		# Бейдж типа квеста справа от заголовка.
+		var badge_txt: String = "Босс" if String(off.get("type", "mob")) == "boss" else "Мобы"
+		var bw: float = _tw(badge_txt, 11) + 18.0
+		var badge_rect: Rect2 = Rect2(bx - 14.0 - bw, cr.position.y + 12.0, bw, 22.0)
+		_label(Vector2(text_x, cr.position.y + 28.0), _fit_text(String(off.get("title", "Квест")), 17, text_w - bw - 8.0), 17, text)
+		_card(badge_rect, pal["card"] as Color, 11)
+		_label_rect(badge_rect, badge_txt, 11, accent, HORIZONTAL_ALIGNMENT_CENTER)
+		_wrap(Rect2(text_x, cr.position.y + 38.0, text_w, 34.0), String(off.get("desc", "")), 11, muted, 2)
+		# Строка цели и прогресса.
+		var goal_y: float = cr.end.y - 46.0
+		var goal_txt: String = "Цель: победить врагов — %d (Lv. %d)" % [target_n, int(off.get("level", 1))]
+		var goal_col: Color = accent
+		if is_active:
+			goal_txt = "Прогресс: %d / %d" % [mini(cur_n, target_n), target_n]
+			goal_col = Color("#B0740E")
+		elif was_done:
+			goal_txt = "Выполнено ранее · доступно повторение"
+			goal_col = pal["good"] as Color
+		_label(Vector2(text_x, goal_y), _fit_text(goal_txt, 12, text_w), 12, goal_col)
+		if is_active and ch >= 118.0:
+			var bar: Rect2 = Rect2(text_x, goal_y + 7.0, text_w, 7.0)
+			_card(bar, pal["card"] as Color, 4)
+			var ratio: float = clampf(float(cur_n) / float(maxi(target_n, 1)), 0.0, 1.0)
+			if ratio > 0.0:
+				_card(Rect2(bar.position.x, bar.position.y, maxf(8.0, bar.size.x * ratio), bar.size.y), pal["good"] as Color, 4)
+		var reward_txt: String = "Награда: +%d XP · +%s монет" % [int(off.get("xp_reward", 0)), _fmt(int(off.get("coin_reward", 0)))]
+		_label(Vector2(text_x, cr.end.y - 14.0), _fit_text(reward_txt, 12, text_w), 12, muted)
+		# Кнопка взятия / мгновенного повтора в 1 тап.
+		var btn_h: float = 44.0
+		var br: Rect2 = Rect2(bx, cr.get_center().y - btn_h * 0.5, btn_w, btn_h)
+		if is_active:
+			_btn(br, "quest_take_" + oid, "Активен: %d / %d" % [mini(game.quest_progress, game.quest_target), maxi(1, game.quest_target)], "secondary", pal, {"offer_id": oid}, 13)
+		elif was_done:
+			_btn(br, "quest_take_" + oid, "Взять снова", "gold", pal, {"offer_id": oid}, 15)
 		else:
-			st_txt = "Активен: %d / %d" % [kills, req]
-			st_col = pal["accent"] as Color
-	_label(Vector2(tx, card_rect.end.y - 22.0), st_txt, 14, st_col)
-	var br: Rect2 = Rect2(panel.position.x + 28.0, panel.end.y - 78.0, panel.size.x - 56.0, 50.0)
-	var label_txt: String = "Взять квест"
-	var style: String = "primary"
-	if completed:
-		label_txt = "Квест выполнен"
-		style = "disabled"
-	elif is_active:
-		if kills >= req:
-			label_txt = "Получить награду"
-			style = "gold"
-		else:
-			label_txt = "В процессе: %d / %d" % [kills, req]
-			style = "secondary"
-	_btn(br, "quest_action", label_txt, style, pal, {}, 16)
+			_btn(br, "quest_take_" + oid, "Взять", "primary", pal, {"offer_id": oid}, 15)
+	var foot_y: float = list_rect.position.y + float(n) * ch + gap * float(n - 1) + 16.0
+	if foot_y <= panel.end.y - 4.0:
+		var foot: String = "Награда сразу после убийства нужного числа врагов · выполнено квестов: %d" % _quests_done_total()
+		_label(Vector2(panel.get_center().x, foot_y), _fit_text(foot, 11, panel.size.x - 60.0), 11, muted, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 # ---------------------------------------------------------------------------
@@ -1860,8 +1996,8 @@ func _modal_portal(panel: Rect2, pal: Dictionary) -> void:
 		var col: int = i % cols
 		var row: int = i / cols
 		var cr: Rect2 = Rect2(panel.position.x + 28.0 + float(col) * (cw + 14.0), top + float(row) * (ch + gap), cw, ch)
-		var is_current: bool = p.active_quest == iid
-		var completed: bool = game.completed_quests.has(iid)
+		var is_current: bool = game.active_quest_island == iid
+		var completed: bool = _island_quests_done(iid)
 		var id: String = "portal_to_" + iid
 		var ps: float = _press_scale(id)
 		_begin_scale(cr.get_center(), ps)
@@ -1877,7 +2013,7 @@ func _modal_portal(panel: Rect2, pal: Dictionary) -> void:
 		if is_current:
 			lvl_txt += " · квест"
 		elif completed:
-			lvl_txt += " · пройден"
+			lvl_txt += " · есть победы"
 		var lvl_col: Color = pal["accent"] as Color
 		if completed:
 			lvl_col = pal["good"] as Color
@@ -1908,14 +2044,11 @@ func _modal_fruits(panel: Rect2, pal: Dictionary) -> void:
 		var fd: Dictionary = FruitData.fruit(p.current_fruit)
 		var col: Color = fd.get("color", Color("#8CCBFF")) as Color
 		var rarity: String = String(fd.get("rarity", "common"))
-		var fc: Vector2 = Vector2(lx + 20.0, left.position.y + 64.0)
-		draw_circle(fc, 18.0, col)
-		draw_circle(fc + Vector2(-5.0, -5.0), 5.5, col.lightened(0.45))
-		_label(Vector2(lx + 48.0, left.position.y + 62.0), _fit_text(String(fd.get("name", "Плод")), 19, left.size.x - 84.0), 19, pal["text"] as Color)
-		var rc: Color = FruitData.rarity_color(rarity)
-		if not game.dark_mode:
-			rc = rc.darkened(0.28)
-		_label(Vector2(lx + 48.0, left.position.y + 80.0), FruitData.rarity_name(rarity), 12, rc)
+		var fc: Vector2 = Vector2(lx + 22.0, left.position.y + 62.0)
+		FruitVisuals.draw_fruit_icon(self, p.current_fruit, fc, 42.0, _now_t())
+		_label(Vector2(lx + 50.0, left.position.y + 62.0), _fit_text(String(fd.get("name", "Плод")), 19, left.size.x - 86.0), 19, pal["text"] as Color)
+		var rc: Color = FruitData.rarity_color(rarity).darkened(0.28)
+		_label(Vector2(lx + 50.0, left.position.y + 80.0), FruitData.rarity_name(rarity), 12, rc)
 		_wrap(Rect2(lx, left.position.y + 98.0, left.size.x - 36.0, 54.0), String(fd.get("desc", "")), 12, pal["muted"] as Color, 3)
 		var mastery: float = p.get_fruit_mastery(p.current_fruit)
 		var my: float = left.position.y + 168.0
@@ -1964,20 +2097,16 @@ func _modal_fruits(panel: Rect2, pal: Dictionary) -> void:
 				break
 			var fid: String = inv[idx]
 			var fd2: Dictionary = FruitData.fruit(fid)
-			var col2: Color = fd2.get("color", Color("#8CCBFF")) as Color
 			var rarity2: String = String(fd2.get("rarity", "common"))
 			var gc: int = slot % 2
 			var gr: int = slot / 2
 			var cr: Rect2 = Rect2(rx + float(gc) * (cw + cgap), grid_top + float(gr) * (chh + cgap), cw, chh)
 			_card(cr, pal["card"] as Color, 22)
-			var dot: Vector2 = Vector2(cr.position.x + 24.0, cr.position.y + 24.0)
-			draw_circle(dot, 13.0, col2)
-			draw_circle(dot + Vector2(-4.0, -4.0), 4.0, col2.lightened(0.45))
-			_label(Vector2(cr.position.x + 44.0, cr.position.y + 22.0), _fit_text(String(fd2.get("name", "Плод")), 15, cr.size.x - 58.0), 15, pal["text"] as Color)
-			var rc2: Color = FruitData.rarity_color(rarity2)
-			if not game.dark_mode:
-				rc2 = rc2.darkened(0.28)
-			_label(Vector2(cr.position.x + 44.0, cr.position.y + 38.0), FruitData.rarity_name(rarity2), 11, rc2)
+			var dot: Vector2 = Vector2(cr.position.x + 26.0, cr.position.y + 26.0)
+			FruitVisuals.draw_fruit_icon(self, fid, dot, 32.0, _now_t() + float(idx) * 0.31)
+			_label(Vector2(cr.position.x + 46.0, cr.position.y + 22.0), _fit_text(String(fd2.get("name", "Плод")), 15, cr.size.x - 60.0), 15, pal["text"] as Color)
+			var rc2: Color = FruitData.rarity_color(rarity2).darkened(0.28)
+			_label(Vector2(cr.position.x + 46.0, cr.position.y + 38.0), FruitData.rarity_name(rarity2), 11, rc2)
 			var bw: float = (cr.size.x - 28.0 - 8.0) * 0.5
 			var eat_r: Rect2 = Rect2(cr.position.x + 14.0, cr.end.y - 42.0, bw, 32.0)
 			var drop_r: Rect2 = Rect2(cr.position.x + 14.0 + bw + 8.0, cr.end.y - 42.0, bw, 32.0)
@@ -2036,24 +2165,24 @@ func _modal_spinner(panel: Rect2, pal: Dictionary) -> void:
 		var rarity: String = String(cells[i].get("rarity", "common"))
 		var fid: String = String(cells[i].get("fruit_id", "whirlwind"))
 		var fd: Dictionary = FruitData.fruit(fid)
-		var col: Color = fd.get("color", Color("#8CCBFF")) as Color
 		var rcol: Color = FruitData.rarity_color(rarity)
-		var cell_bg: Color = rcol
-		cell_bg.a = 0.28
-		_card(vis, cell_bg, 16, rcol, 1)
+		var cell_bg: Color = rcol.lightened(0.80)
+		_card(vis, cell_bg, 16)
 		if vis.size.x > 58.0:
 			var ccx: float = vis.get_center().x
-			draw_circle(Vector2(ccx, vis.position.y + 38.0), 17.0, col)
-			draw_circle(Vector2(ccx - 5.0, vis.position.y + 33.0), 5.0, col.lightened(0.45))
+			FruitVisuals.draw_fruit_icon(self, fid, Vector2(ccx, vis.position.y + 42.0), 42.0, _now_t() + float(i) * 0.27)
 			if spin_state == "spinning":
-				_label(Vector2(ccx, vis.position.y + 78.0), "?", 18, text, HORIZONTAL_ALIGNMENT_CENTER)
+				_label(Vector2(ccx, vis.position.y + 84.0), "?", 18, text, HORIZONTAL_ALIGNMENT_CENTER)
 			else:
-				_label(Vector2(ccx, vis.position.y + 76.0), _fit_text(String(fd.get("name", "Плод")), 12, vis.size.x - 10.0), 12, text, HORIZONTAL_ALIGNMENT_CENTER)
-				var rl: Color = rcol.lightened(0.2) if game.dark_mode else rcol.darkened(0.25)
-				_label(Vector2(ccx, vis.position.y + 96.0), FruitData.rarity_name(rarity), 10, rl, HORIZONTAL_ALIGNMENT_CENTER)
+				_label(Vector2(ccx, vis.position.y + 84.0), _fit_text(String(fd.get("name", "Плод")), 12, vis.size.x - 10.0), 12, text, HORIZONTAL_ALIGNMENT_CENTER)
+				_label(Vector2(ccx, vis.position.y + 103.0), FruitData.rarity_name(rarity), 10, rcol.darkened(0.25), HORIZONTAL_ALIGNMENT_CENTER)
+	# Золотая рамка-окошко вокруг центральной ячейки (без прозрачной заливки поверх плода).
 	var center_frame: Rect2 = Rect2(dcx - CELL_W * 0.5 + 4.0, drum.position.y + 5.0, CELL_W - 8.0, drum.size.y - 10.0)
-	_card(center_frame, Color(0.0, 0.0, 0.0, 0.0), 18, Color("#F2C14E"), 3)
-	var gold: Color = Color("#F2C14E")
+	var gold: Color = Color("#F2A93B")
+	_card(Rect2(center_frame.position.x - 5.0, center_frame.position.y - 5.0, 5.0, center_frame.size.y + 10.0), gold, 3)
+	_card(Rect2(center_frame.end.x, center_frame.position.y - 5.0, 5.0, center_frame.size.y + 10.0), gold, 3)
+	_card(Rect2(center_frame.position.x - 5.0, center_frame.position.y - 5.0, center_frame.size.x + 10.0, 5.0), gold, 3)
+	_card(Rect2(center_frame.position.x - 5.0, center_frame.end.y, center_frame.size.x + 10.0, 5.0), gold, 3)
 	draw_colored_polygon(PackedVector2Array([Vector2(dcx - 11.0, drum.position.y - 3.0), Vector2(dcx + 11.0, drum.position.y - 3.0), Vector2(dcx, drum.position.y + 12.0)]), gold)
 	draw_colored_polygon(PackedVector2Array([Vector2(dcx - 11.0, drum.end.y + 3.0), Vector2(dcx + 11.0, drum.end.y + 3.0), Vector2(dcx, drum.end.y - 12.0)]), gold)
 
@@ -2065,17 +2194,13 @@ func _modal_spinner(panel: Rect2, pal: Dictionary) -> void:
 		_card(res_rect, pal["active"] as Color, 22)
 		var rfid: String = String(spin_result.get("id", ""))
 		var rfd: Dictionary = FruitData.fruit(rfid)
-		var rcol2: Color = rfd.get("color", Color("#8CCBFF")) as Color
 		var rrar: String = String(spin_result.get("rarity", "common"))
-		var rdx: float = res_rect.position.x + 46.0
-		draw_circle(Vector2(rdx, res_rect.position.y + 52.0), 26.0, rcol2)
-		draw_circle(Vector2(rdx - 8.0, res_rect.position.y + 44.0), 8.0, rcol2.lightened(0.45))
-		_label(Vector2(rdx + 38.0, res_rect.position.y + 38.0), _fit_text("Выпал плод: %s" % FruitData.fruit_name(rfid), 20, res_rect.size.x - 120.0), 20, text)
-		var rrcol: Color = FruitData.rarity_color(rrar)
-		if not game.dark_mode:
-			rrcol = rrcol.darkened(0.28)
-		_label(Vector2(rdx + 38.0, res_rect.position.y + 58.0), "%s · добавлен в сундук" % FruitData.rarity_name(rrar), 13, rrcol)
-		_wrap(Rect2(res_rect.position.x + 22.0, res_rect.position.y + 76.0, res_rect.size.x - 44.0, 44.0), String(rfd.get("desc", "")), 13, muted, 2)
+		var rdx: float = res_rect.position.x + 56.0
+		FruitVisuals.draw_fruit_icon(self, rfid, Vector2(rdx, res_rect.position.y + 54.0), 64.0, _now_t())
+		_label(Vector2(rdx + 52.0, res_rect.position.y + 38.0), _fit_text("Выпал плод: %s" % FruitData.fruit_name(rfid), 20, res_rect.size.x - 140.0), 20, text)
+		var rrcol: Color = FruitData.rarity_color(rrar).darkened(0.28)
+		_label(Vector2(rdx + 52.0, res_rect.position.y + 58.0), "%s · добавлен в сундук" % FruitData.rarity_name(rrar), 13, rrcol)
+		_wrap(Rect2(res_rect.position.x + 22.0, res_rect.position.y + 78.0, res_rect.size.x - 44.0, 44.0), String(rfd.get("desc", "")), 13, muted, 2)
 	elif spin_state == "spinning":
 		_label(Vector2(cx, ry + minf(area_h, 150.0) * 0.5 + 6.0), "Барабан крутится...", 17, accent, HORIZONTAL_ALIGNMENT_CENTER)
 	else:
@@ -2136,11 +2261,9 @@ func _draw_toasts(pal: Dictionary) -> void:
 			cy = sh - 42.0 - float(n - 1 - i) * 46.0
 		var rect: Rect2 = Rect2(cx - bw * 0.5, cy - bh * 0.5, bw, bh)
 		var bg: Color = pal["card"] as Color
-		bg.a = 0.95 * alpha
-		var border: Color = pal["accent"] as Color
-		border.a = 0.75 * alpha
+		bg.a = alpha
 		var shadow: Color = pal["shadow"] as Color
-		_card(rect, bg, 19, border, 1, Color(shadow.r, shadow.g, shadow.b, shadow.a * alpha), 6, Vector2(0.0, 3.0))
+		_card(rect, bg, 19, Color(0.0, 0.0, 0.0, 0.0), 0, Color(shadow.r, shadow.g, shadow.b, shadow.a * alpha), 6, Vector2(0.0, 3.0))
 		var fg: Color = pal["text"] as Color
 		fg.a = alpha
 		_label_rect(rect, _fit_text(txt, fs, bw - 22.0), fs, fg, HORIZONTAL_ALIGNMENT_CENTER)

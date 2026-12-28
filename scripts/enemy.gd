@@ -39,6 +39,15 @@ var facing: Vector2 = Vector2.RIGHT
 var dead: bool = false
 var body_radius: float = 27.0
 var base_color: Color = Color("#8A5A44")
+var _cat_sprite: Sprite2D = null
+var _cat_mat: ShaderMaterial = null
+var _cat_tex_size: float = 256.0
+var _cat_flash_val: float = -1.0
+var _cat_anim_time: float = 0.0
+
+
+func is_cat_kind() -> bool:
+	return kind == "battle_cat" or kind == "cat_boss" or kind.contains("cat")
 
 
 func setup(main_ref: SkySeaMain, data: Dictionary, island: Dictionary, spawn_pos: Vector2) -> void:
@@ -46,7 +55,7 @@ func setup(main_ref: SkySeaMain, data: Dictionary, island: Dictionary, spawn_pos
 	kind = String(data.get("kind", "bandit"))
 	display_name = String(data.get("name", "Враг"))
 	level = clampi(int(data.get("level", 5)), 5, 675)
-	is_boss = bool(data.get("boss", false)) or String(data.get("kind", "")).contains("_king") or String(data.get("kind", "")) in ["blade_captain", "yeti", "sawyer", "vice_admiral", "greybeard", "warden", "chief_warden", "swan", "magma_admiral", "depth_lord", "thunderer", "cyborg"]
+	is_boss = bool(data.get("boss", false)) or String(data.get("kind", "")).contains("_king") or String(data.get("kind", "")) in ["blade_captain", "cat_boss", "yeti", "sawyer", "vice_admiral", "greybeard", "warden", "chief_warden", "swan", "magma_admiral", "depth_lord", "thunderer", "cyborg"]
 	island_id = String(island.get("id", ""))
 	global_position = spawn_pos
 	home_pos = spawn_pos
@@ -70,10 +79,62 @@ func setup(main_ref: SkySeaMain, data: Dictionary, island: Dictionary, spawn_pos
 	attack_cooldown = 1.75 if is_boss else 1.35
 	base_color = _kind_color(kind)
 	z_index = 2
+	_setup_cat_sprite()
+	_update_cat_art()
 	queue_redraw()
 
 
+func _setup_cat_sprite() -> void:
+	if not is_cat_kind():
+		return
+	if not ResourceLoader.exists("res://assets/enemy_cat.png"):
+		return
+	var tex: Texture2D = load("res://assets/enemy_cat.png") as Texture2D
+	if tex == null:
+		return
+	var tsize: Vector2 = tex.get_size()
+	_cat_tex_size = maxf(1.0, maxf(tsize.x, tsize.y))
+	var sh: Shader = Shader.new()
+	sh.code = "shader_type canvas_item;\nuniform float flash : hint_range(0.0, 1.0) = 0.0;\nvoid fragment() {\n\tvec4 tex = texture(TEXTURE, UV);\n\tvec2 p = (UV - 0.5) * 2.0;\n\tfloat d = pow(abs(p.x), 4.0) + pow(abs(p.y), 4.0);\n\tfloat key = smoothstep(0.10, 0.30, tex.g - max(tex.r, tex.b));\n\tfloat edge = 1.0 - smoothstep(0.90, 1.0, d);\n\tfloat a = tex.a * (1.0 - key) * edge;\n\tvec3 col = tex.rgb;\n\tcol.g = min(col.g, max(col.r, col.b) * 1.04);\n\tcol = mix(col, vec3(1.0, 0.97, 0.88), flash * 0.85);\n\tfloat rim = smoothstep(0.80, 1.0, d);\n\tcol = mix(col, vec3(1.0, 0.93, 0.80), rim * 0.28 * (1.0 - flash));\n\tCOLOR = vec4(col, a);\n}\n"
+	_cat_mat = ShaderMaterial.new()
+	_cat_mat.shader = sh
+	_cat_mat.set_shader_parameter("flash", 0.0)
+	_cat_sprite = Sprite2D.new()
+	_cat_sprite.texture = tex
+	_cat_sprite.material = _cat_mat
+	_cat_sprite.position = Vector2(0.0, -body_radius * 0.15)
+	add_child(_cat_sprite)
+
+
+func _update_cat_art() -> void:
+	if _cat_sprite == null:
+		return
+	var wind_max: float = 0.46 if is_boss else 0.30
+	var prog: float = 0.0
+	if attack_windup > 0.0:
+		prog = clampf(1.0 - attack_windup / wind_max, 0.0, 1.0)
+	var jump_h: float = 14.0 if is_boss else 9.0
+	var jump: float = sin(prog * PI) * jump_h
+	var bob: float = sin(_cat_anim_time * (2.4 if is_boss else 3.1)) * (2.4 if is_boss else 1.5)
+	var base_px: float = body_radius * (3.0 if is_boss else 2.7)
+	var s: float = base_px / _cat_tex_size
+	var stretch: float = 1.0 + 0.06 * sin(_cat_anim_time * 3.2) + 0.10 * sin(prog * PI)
+	_cat_sprite.position = Vector2(-facing.x * 3.0, -body_radius * 0.15 + bob - jump)
+	_cat_sprite.rotation = facing.x * 0.08 + facing.x * 0.26 * prog
+	_cat_sprite.scale = Vector2(s * (1.0 - 0.07 * sin(prog * PI)), s * stretch)
+	var fl: float = 0.0
+	if flash_timer > 0.0:
+		fl = clampf(flash_timer / 0.16, 0.0, 1.0)
+	if _cat_mat != null and absf(fl - _cat_flash_val) > 0.01:
+		_cat_flash_val = fl
+		_cat_mat.set_shader_parameter("flash", fl)
+
+
 func _kind_color(k: String) -> Color:
+	if k == "cat_boss":
+		return Color("#D98A4A")
+	if k.contains("cat"):
+		return Color("#E8B07A")
 	if k.contains("gorilla") or k == "monkey":
 		return Color("#7B5238")
 	if k.contains("snow") or k == "yeti" or k == "snowman":
@@ -196,6 +257,7 @@ func _physics_process(delta: float) -> void:
 		delta = lod_timer
 		lod_timer = 0.0
 	bob_time += delta
+	_cat_anim_time += delta
 	if flash_timer > 0.0:
 		flash_timer = maxf(0.0, flash_timer - delta)
 	if hp_show_timer > 0.0:
@@ -206,6 +268,7 @@ func _physics_process(delta: float) -> void:
 		slow_timer = maxf(0.0, slow_timer - delta)
 	if attack_timer > 0.0:
 		attack_timer = maxf(0.0, attack_timer - delta)
+	_update_cat_art()
 	if dead or game == null:
 		return
 	if game.is_modal_open():
@@ -349,7 +412,7 @@ func take_damage(amount: float, element: String = "physical", knockback: Vector2
 	attack_windup = 0.0
 	if game != null:
 		if lod_tier == 0:
-			game.fx.spawn_damage(global_position + Vector2(0.0, -body_radius * 1.6), dmg, _element_color(element), is_boss or dmg > 45.0)
+			game.fx.spawn_damage(global_position + Vector2(0.0, -body_radius * 1.6), dmg, _element_color(element), is_boss or dmg > 45.0, element != "physical")
 			game.fx.spawn_burst(global_position, _element_color(element), 7, 170.0)
 		_alert_nearby(120.0)
 	if hp <= 0.0:
@@ -375,18 +438,105 @@ func _ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:
 	draw_colored_polygon(pts, color)
 
 
+## Процедурный милый котик (калико): ушки, усы, лапки, хвост и царапающий удар.
+func _draw_procedural_cat(body_y: float, flash_on: bool) -> void:
+	var r: float = body_radius * (1.28 if is_boss else 1.0)
+	var fur: Color = Color("#F6EAD8")
+	var patch_orange: Color = Color("#E7A05A")
+	var patch_dark: Color = Color("#4A3B33")
+	var pink: Color = Color("#F2A8A0")
+	if flash_on:
+		fur = Color("#FFFFFF")
+		patch_orange = Color("#FFE0B8")
+		patch_dark = Color("#9A8A80")
+	# Хвост пушистый, покачивается.
+	var tail_a: float = sin(_cat_anim_time * 2.6) * 0.35
+	var tail_base: Vector2 = Vector2(-r * 0.78, body_y + r * 0.45)
+	var tail_mid: Vector2 = tail_base + Vector2(-r * 0.75, -r * 0.25 + tail_a * r * 0.4)
+	var tail_tip: Vector2 = tail_mid + Vector2(-r * 0.35, -r * 0.72 - tail_a * r * 0.5)
+	draw_line(tail_base, tail_mid, patch_orange, r * 0.30, true)
+	draw_line(tail_mid, tail_tip, patch_orange, r * 0.24, true)
+	draw_circle(tail_mid, r * 0.17, patch_orange)
+	draw_circle(tail_tip, r * 0.14, patch_dark)
+	# Лапки.
+	draw_circle(Vector2(-r * 0.44, body_y + r * 0.86), r * 0.27, fur)
+	draw_circle(Vector2(r * 0.44, body_y + r * 0.86), r * 0.27, fur)
+	draw_circle(Vector2(-r * 0.44, body_y + r * 0.90), r * 0.10, pink)
+	draw_circle(Vector2(r * 0.44, body_y + r * 0.90), r * 0.10, pink)
+	# Тело-калико.
+	_ellipse(Vector2(0.0, body_y + r * 0.36), r * 0.86, r * 0.80, fur)
+	draw_circle(Vector2(-r * 0.42, body_y + r * 0.20), r * 0.36, patch_orange)
+	draw_circle(Vector2(r * 0.46, body_y + r * 0.56), r * 0.30, patch_dark)
+	# Голова.
+	var head_y: float = body_y - r * 0.56
+	# Ушки-треугольники.
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-r * 0.62, head_y - r * 0.26), Vector2(-r * 0.50, head_y - r * 0.86), Vector2(-r * 0.12, head_y - r * 0.46)
+	]), fur if not is_boss else patch_orange)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(r * 0.62, head_y - r * 0.26), Vector2(r * 0.50, head_y - r * 0.86), Vector2(r * 0.12, head_y - r * 0.46)
+	]), patch_orange)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-r * 0.54, head_y - r * 0.36), Vector2(-r * 0.49, head_y - r * 0.66), Vector2(-r * 0.28, head_y - r * 0.46)
+	]), pink)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(r * 0.54, head_y - r * 0.36), Vector2(r * 0.49, head_y - r * 0.66), Vector2(r * 0.28, head_y - r * 0.46)
+	]), pink)
+	draw_circle(Vector2(0.0, head_y), r * 0.64, fur)
+	draw_circle(Vector2(-r * 0.34, head_y - r * 0.26), r * 0.28, patch_dark)
+	draw_circle(Vector2(r * 0.36, head_y - r * 0.06), r * 0.22, patch_orange)
+	# Глазки, носик, рот, усы.
+	var eye_y: float = head_y - r * 0.04
+	var look_x: float = facing.x * r * 0.06
+	draw_circle(Vector2(look_x - r * 0.23, eye_y), r * 0.095, Color("#1C2A36"))
+	draw_circle(Vector2(look_x + r * 0.23, eye_y), r * 0.095, Color("#1C2A36"))
+	draw_circle(Vector2(look_x - r * 0.20, eye_y - r * 0.035), r * 0.032, Color("#FFFFFF"))
+	draw_circle(Vector2(look_x + r * 0.26, eye_y - r * 0.035), r * 0.032, Color("#FFFFFF"))
+	draw_circle(Vector2(look_x, head_y + r * 0.13), r * 0.065, pink)
+	draw_arc(Vector2(look_x, head_y + r * 0.17), r * 0.14, 0.25, PI - 0.25, 8, Color("#5A4032"), 1.8, true)
+	var whisker: Color = Color("#8A7464")
+	draw_line(Vector2(-r * 0.30, head_y + r * 0.16), Vector2(-r * 0.86, head_y + r * 0.10), whisker, 1.5, true)
+	draw_line(Vector2(-r * 0.30, head_y + r * 0.24), Vector2(-r * 0.84, head_y + r * 0.34), whisker, 1.5, true)
+	draw_line(Vector2(r * 0.30, head_y + r * 0.16), Vector2(r * 0.86, head_y + r * 0.10), whisker, 1.5, true)
+	draw_line(Vector2(r * 0.30, head_y + r * 0.24), Vector2(r * 0.84, head_y + r * 0.34), whisker, 1.5, true)
+	# Коронка/бандана главаря.
+	if is_boss:
+		var crown_y: float = head_y - r * 0.74
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(-r * 0.40, crown_y + r * 0.24), Vector2(-r * 0.44, crown_y - r * 0.12),
+			Vector2(-r * 0.20, crown_y + r * 0.06), Vector2(0.0, crown_y - r * 0.20),
+			Vector2(r * 0.20, crown_y + r * 0.06), Vector2(r * 0.44, crown_y - r * 0.12),
+			Vector2(r * 0.40, crown_y + r * 0.24)
+		]), Color("#F2C14E"))
+		draw_circle(Vector2(0.0, crown_y + r * 0.05), r * 0.07, Color("#E8594F"))
+	# Царапающий удар при замахе/атаке.
+	if attack_windup > 0.0:
+		var wind_max: float = 0.46 if is_boss else 0.30
+		var prog: float = clampf(1.0 - attack_windup / wind_max, 0.0, 1.0)
+		var claw_col: Color = Color("#FFE7D6")
+		claw_col.a = 0.55 + 0.35 * sin(prog * PI)
+		var claw_ang: float = facing.angle()
+		for k in range(3):
+			var off: float = (float(k) - 1.0) * 0.28
+			var rr: float = r * (1.25 + 0.35 * sin(prog * PI))
+			draw_arc(Vector2(0.0, body_y), rr, claw_ang - 0.75 + off, claw_ang + 0.25 + off, 12, claw_col, 4.0, true)
+
+
 func _draw() -> void:
-	var pal: Dictionary = WorldData.palette(game.dark_mode if game != null else false)
+	var pal: Dictionary = WorldData.palette()
 	var scale_factor: float = 1.42 if is_boss else 1.0
 	var bob: float = sin(bob_time * (2.4 if is_boss else 3.1)) * (2.6 if is_boss else 1.6)
 	var shadow_col: Color = pal["shadow"]
-	_ellipse(Vector2(0, body_radius * 0.72), body_radius * 1.0, body_radius * 0.42, Color(shadow_col.r, shadow_col.g, shadow_col.b, shadow_col.a * 0.65))
+	_ellipse(Vector2(0, body_radius * 0.72), body_radius * (1.12 if is_cat_kind() else 1.0), body_radius * 0.42, Color(shadow_col.r, shadow_col.g, shadow_col.b, shadow_col.a * 0.65))
 	var col: Color = base_color
 	if flash_timer > 0.0:
 		col = col.lightened(0.55)
 	var body_y: float = -body_radius * 0.15 + bob
 	# Силуэты по типу врага
-	if kind.contains("monkey") or kind.contains("gorilla"):
+	if is_cat_kind():
+		if _cat_sprite == null:
+			_draw_procedural_cat(body_y, flash_timer > 0.0)
+	elif kind.contains("monkey") or kind.contains("gorilla"):
 		_ellipse(Vector2(0, body_y + 4.0), body_radius * 0.92, body_radius * 0.95 * scale_factor, col)
 		draw_circle(Vector2(-body_radius * 0.8, body_y - body_radius * 0.4), body_radius * 0.28, col.darkened(0.08))
 		draw_circle(Vector2(body_radius * 0.8, body_y - body_radius * 0.4), body_radius * 0.28, col.darkened(0.08))

@@ -26,7 +26,7 @@ var instinct_active: bool = false
 var weapon_level: int = 0
 var gacha_ready_at: float = 0.0
 var active_quest: String = ""
-var dark_mode: bool = false
+var selected_hero: String = "izumi"
 var in_boat: bool = false
 var active_boat: Boat = null
 var dead: bool = false
@@ -54,8 +54,39 @@ var bob_time: float = 0.0
 var hit_flash: float = 0.0
 var regen_timer: float = 4.0
 var _redraw_accum: float = 0.0
+var _aura_trail_timer: float = 0.0
 const HP_REGEN_DELAY := 4.0
 const HP_REGEN_RATE := 0.02
+
+
+static func normalize_hero(hero_id: String) -> String:
+	if hero_id == "akari":
+		return "akari"
+	return "izumi"
+
+
+static func hero_display_name(hero_id: String) -> String:
+	if normalize_hero(hero_id) == "akari":
+		return "Акари"
+	return "Идзуми"
+
+
+func hero_accent_color() -> Color:
+	if selected_hero == "akari":
+		return Color("#FF7B6B")
+	return Color("#3FB4F0")
+
+
+func hero_trail_color() -> Color:
+	if selected_hero == "akari":
+		return Color("#FF9A86")
+	return Color("#8FD8FF")
+
+
+func set_selected_hero(hero_id: String) -> void:
+	selected_hero = normalize_hero(hero_id)
+	faction = "Дозорный" if selected_hero == "akari" else "Пират"
+	queue_redraw()
 
 
 func _ready() -> void:
@@ -209,6 +240,12 @@ func _physics_process(delta: float) -> void:
 		regen_timer = HP_REGEN_DELAY
 	if game == null:
 		return
+	if aura_active and bool(techniques.get("aura", false)) and not in_boat and not dead and game.game_started:
+		_aura_trail_timer -= delta
+		if _aura_trail_timer <= 0.0:
+			_aura_trail_timer = 0.075
+			if game.fx != null:
+				game.fx.spawn_obsidian_trail(global_position + Vector2(0.0, 8.0), Color("#221733"), 13.0, 0.36)
 	if in_boat:
 		if active_boat != null and is_instance_valid(active_boat):
 			global_position = active_boat.global_position
@@ -330,8 +367,13 @@ func try_dash() -> void:
 		dodge_recharge_timer = 1.9 if instinct_active else 2.8
 	dash_timer = 0.19
 	invuln_timer = maxf(invuln_timer, 0.42 if instinct_active else 0.32)
-	game.fx.spawn_burst(global_position, Color("#CBE6FF"), 10, 180.0)
-	game.fx.spawn_ring(global_position, Color("#8CCBFF"), 60.0, 0.22)
+	var hcol: Color = hero_accent_color()
+	var tcol: Color = hero_trail_color()
+	game.fx.spawn_burst(global_position, hcol, 10, 180.0)
+	game.fx.spawn_ring(global_position, hcol, 60.0, 0.22)
+	game.fx.spawn_afterimage_pair(global_position, dash_dir, tcol, 34.0)
+	if instinct_active or bool(techniques.get("instinct", false)):
+		game.fx.spawn_instinct_ring(global_position, hcol.lightened(0.18), 84.0 if instinct_active else 66.0, 0.36)
 
 
 func try_jump() -> void:
@@ -346,8 +388,11 @@ func try_jump() -> void:
 		air_jumps_left -= 1
 		jump_vel = 235.0
 		jump_height = maxf(jump_height, 2.0)
-		game.fx.spawn_ring(global_position, Color("#8CCBFF"), 56.0, 0.25)
-		game.fx.spawn_burst(global_position, Color("#D2E9FF"), 8, 140.0)
+		var tcol: Color = hero_trail_color()
+		var hcol: Color = hero_accent_color()
+		game.fx.spawn_ring(global_position, hcol, 56.0, 0.25)
+		game.fx.spawn_burst(global_position, hcol.lightened(0.25), 8, 140.0)
+		game.fx.spawn_afterimage_pair(global_position + Vector2(0.0, 6.0), facing, tcol, 18.0)
 	elif bool(techniques.get("air_jump", false)):
 		game.hud.toast("Воздушные прыжки перезаряжаются")
 	else:
@@ -390,9 +435,15 @@ func attack() -> void:
 	var slash_col: Color = Color("#E6F1FC")
 	if aura_active:
 		slash_col = Color("#B08CFF")
-	game.fx.spawn_slash(global_position + facing * 24.0, facing.angle(), slash_col, atk_range, 1.25 if combo_index < 2 else 1.9, 0.23 if combo_index < 2 else 0.31)
 	if combo_index == 2:
-		game.fx.spawn_ring(global_position, slash_col, atk_range * 0.72, 0.26)
+		# Третий удар комбо: широкая серповидная дуга, ударная волна и тряска камеры.
+		game.fx.spawn_slash(global_position + facing * 22.0, facing.angle(), slash_col, atk_range * 1.18, 2.35, 0.34)
+		game.fx.spawn_slash(global_position + facing * 14.0, facing.angle() - 0.35, slash_col.lightened(0.35), atk_range * 0.86, 1.55, 0.28)
+		game.fx.spawn_shockwave(global_position, slash_col.lightened(0.12), atk_range * 1.16, 0.42)
+		game.fx.spawn_ring(global_position, slash_col, atk_range * 0.78, 0.28)
+		game.shake_camera(0.08, 8.5)
+	else:
+		game.fx.spawn_slash(global_position + facing * 24.0, facing.angle(), slash_col, atk_range, 1.25, 0.23)
 
 
 func use_skill(slot: int) -> void:
@@ -595,7 +646,7 @@ func to_save_dict() -> Dictionary:
 		"weapon_level": weapon_level,
 		"gacha_ready_at": gacha_ready_at,
 		"active_quest": active_quest,
-		"dark_mode": dark_mode,
+		"selected_hero": selected_hero,
 		"hp": hp
 	}
 
@@ -640,7 +691,13 @@ func apply_save_dict(data: Dictionary) -> void:
 	weapon_level = maxi(0, int(data.get("weapon_level", 0)))
 	gacha_ready_at = maxf(0.0, float(data.get("gacha_ready_at", 0.0)))
 	active_quest = String(data.get("active_quest", ""))
-	dark_mode = bool(data.get("dark_mode", false))
+	var saved_hero: String = String(data.get("selected_hero", ""))
+	if saved_hero != "izumi" and saved_hero != "akari":
+		if faction == "Дозорный":
+			saved_hero = "akari"
+		else:
+			saved_hero = "izumi"
+	selected_hero = saved_hero
 	recalc_stats()
 	var saved_hp: float = float(data.get("hp", max_hp))
 	if saved_hp > 0.0:
@@ -661,18 +718,24 @@ func _ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:
 func _draw() -> void:
 	if in_boat:
 		return
-	var pal: Dictionary = WorldData.palette(game.dark_mode if game != null else dark_mode)
+	var pal: Dictionary = WorldData.palette()
 	var shadow_col: Color = pal["shadow"]
 	var jump_ratio: float = clampf(jump_height / 90.0, 0.0, 1.0)
 	_ellipse(Vector2(0.0, 15.0), 20.0 - jump_ratio * 7.0, 8.0 - jump_ratio * 2.5, Color(shadow_col.r, shadow_col.g, shadow_col.b, shadow_col.a * (0.68 - jump_ratio * 0.25)))
 	var body_y: float = -jump_height * 0.55 + sin(bob_time * 2.5) * 1.0
-	var faction_color: Color = Color("#2F6F9E")
-	if faction == "Пират":
-		faction_color = Color("#9E3A34")
-	elif faction == "Дозорный":
-		faction_color = Color("#2B5E8E")
+	var is_akari: bool = selected_hero == "akari"
+	# Палитра героини: Идзуми — тёмно-синие/небесные волосы, светлая накидка, голубой акцент;
+	# Акари — каштаново-коралловые волосы, светлая туника, коралловый акцент.
+	var hair_main: Color = Color("#B65A3C") if is_akari else Color("#2B5FA8")
+	var hair_light: Color = Color("#F08D70") if is_akari else Color("#6FC4F2")
+	var outfit_col: Color = Color("#FFF1E2") if is_akari else Color("#EAF6FF")
+	var accent_col: Color = Color("#FF7B6B") if is_akari else Color("#3FB4F0")
+	var skin_col: Color = Color("#F2C9A0")
 	if hit_flash > 0.0:
-		faction_color = Color("#FFFFFF")
+		outfit_col = Color("#FFFFFF")
+		hair_main = hair_main.lightened(0.45)
+		hair_light = Color("#FFFFFF")
+		accent_col = accent_col.lightened(0.35)
 	if flight_timer > 0.0:
 		var glow: Color = Color("#FFE680")
 		glow.a = 0.30
@@ -684,13 +747,46 @@ func _draw() -> void:
 		var aura_col: Color = Color("#7D51D6")
 		aura_col.a = 0.28 + 0.08 * sin(bob_time * 4.0)
 		draw_circle(Vector2(0.0, body_y), 34.0, aura_col)
-	_ellipse(Vector2(0.0, body_y + 4.0), 17.0, 22.0, faction_color)
-	draw_circle(Vector2(0.0, body_y - 23.0), 11.5, Color("#F2C9A0"))
-	draw_arc(Vector2(0.0, body_y - 26.0), 11.0, PI, TAU, 12, Color("#23313F"), 5.0, true)
+		draw_arc(Vector2(0.0, body_y), 40.0, 0.0, TAU, 26, Color(0.12, 0.08, 0.20, 0.55), 5.0, true)
+	# Длинные пряди/хвост волос позади.
+	if is_akari:
+		_ellipse(Vector2(0.0, body_y - 13.0), 13.5, 11.0, hair_main)
+	else:
+		_ellipse(Vector2(-13.0, body_y - 12.0), 5.5, 15.0, hair_main)
+		_ellipse(Vector2(13.0, body_y - 12.0), 5.5, 15.0, hair_main)
+		_ellipse(Vector2(-13.0, body_y - 5.0), 3.2, 9.0, hair_light)
+		_ellipse(Vector2(13.0, body_y - 5.0), 3.2, 9.0, hair_light)
+	# Накидка/туника и силуэт тела.
+	var cape_x: float = -facing.x * 5.0
+	_ellipse(Vector2(cape_x, body_y + 5.0), 21.0, 25.0, outfit_col)
+	if is_akari:
+		# Лёгкая туника с коралловым поясом.
+		_ellipse(Vector2(0.0, body_y + 6.0), 16.0, 21.0, outfit_col.darkened(0.04))
+		draw_line(Vector2(-15.0, body_y + 6.0), Vector2(15.0, body_y + 8.0), accent_col, 4.0, true)
+		draw_line(Vector2(-9.0, body_y - 2.0), Vector2(-2.0, body_y - 9.0), accent_col, 2.5, true)
+	else:
+		# Светлая накидка с голубой отделкой.
+		_ellipse(Vector2(cape_x * 1.2, body_y + 9.0), 20.0, 21.0, Color("#FFFFFF"))
+		draw_arc(Vector2(0.0, body_y + 1.0), 15.0, 0.35, PI - 0.35, 12, accent_col, 3.2, true)
+		draw_line(Vector2(-14.0, body_y - 1.0), Vector2(-5.0, body_y + 12.0), accent_col, 2.5, true)
+		draw_line(Vector2(14.0, body_y - 1.0), Vector2(5.0, body_y + 12.0), accent_col, 2.5, true)
+	# Голова и волосы.
+	draw_circle(Vector2(0.0, body_y - 23.0), 11.5, skin_col)
+	draw_circle(Vector2(0.0, body_y - 25.5), 12.0, hair_main)
+	draw_arc(Vector2(0.0, body_y - 26.0), 11.2, PI * 1.04, TAU * 0.96, 14, hair_light, 3.2, true)
+	if is_akari:
+		draw_circle(Vector2(9.5, body_y - 31.0), 3.6, accent_col)
+		draw_circle(Vector2(9.5, body_y - 31.0), 1.6, Color("#FFE2C8"))
+	else:
+		draw_circle(Vector2(10.0, body_y - 32.0), 3.4, accent_col)
+		draw_circle(Vector2(10.0, body_y - 32.0), 1.4, Color("#EAF6FF"))
+	# Лицо: глаза и лёгкий румянец.
+	draw_circle(Vector2(-6.0, body_y - 21.0), 2.6, Color(0.95, 0.55, 0.50, 0.28))
+	draw_circle(Vector2(6.0, body_y - 21.0), 2.6, Color(0.95, 0.55, 0.50, 0.28))
 	draw_circle(Vector2(facing.x * 3.5 - 3.5, body_y - 24.0 + facing.y * 2.0), 1.7, Color("#17232E"))
 	draw_circle(Vector2(facing.x * 3.5 + 3.5, body_y - 24.0 + facing.y * 2.0), 1.7, Color("#17232E"))
-	# Руки и меч
-	var hand_col: Color = Color("#F2C9A0")
+	# Руки и меч.
+	var hand_col: Color = skin_col
 	if aura_active and bool(techniques.get("aura", false)):
 		hand_col = Color("#8B5BD6")
 		var dark_glow: Color = Color("#31185E")
@@ -703,18 +799,15 @@ func _draw() -> void:
 	var sword_tip: Vector2 = sword_base + facing * (38.0 + float(weapon_level) * 2.0) + Vector2(-facing.y, facing.x) * 8.0
 	draw_line(sword_base, sword_tip, Color("#E8F4FF"), 4.5, true)
 	draw_line(sword_base - Vector2(facing.y, -facing.x) * 5.0, sword_base + Vector2(facing.y, -facing.x) * 5.0, Color("#F2B84B"), 2.5, true)
-	# Визуал удара
+	# Визуал удара.
 	if attack_anim > 0.0:
 		var progress: float = 1.0 - clampf(attack_anim / 0.36, 0.0, 1.0)
-		var col: Color = Color("#E6F1FC")
+		var col: Color = accent_col.lightened(0.45)
 		if aura_active:
 			col = Color("#B08CFF")
 		col.a = clampf(attack_anim * 3.2, 0.0, 0.9)
 		var radius: float = 55.0 + progress * 42.0
 		draw_arc(Vector2(0.0, body_y), radius, facing.angle() - 1.1, facing.angle() + 1.1, 20, col, 7.0, true)
-	if current_fruit != "" and game != null:
-		var fdata: Dictionary = FruitData.fruit(current_fruit)
-		if not fdata.is_empty():
-			var fcol: Color = fdata.get("color", Color("#8CCBFF")) as Color
-			fcol.a = 0.75
-			draw_arc(Vector2(0.0, body_y), 26.0, 0.0, TAU, 20, fcol, 2.5, true)
+	# Плод в руке — единый процедурный рендерер.
+	if current_fruit != "":
+		FruitVisuals.draw_fruit_icon(self, current_fruit, Vector2(-20.0, body_y + 2.0), 34.0, bob_time)

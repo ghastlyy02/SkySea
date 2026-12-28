@@ -54,7 +54,7 @@ func _ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:
 
 
 func _draw() -> void:
-	var pal: Dictionary = WorldData.palette(game.dark_mode if game != null else false)
+	var pal: Dictionary = WorldData.palette()
 	var bob: float = sin(bob_time * 2.2 + float(npc_id.hash() % 7)) * 1.8
 	var shadow: Color = pal["shadow"]
 	_ellipse(Vector2(0, 16), 22, 9, Color(shadow.r, shadow.g, shadow.b, shadow.a * 0.65))

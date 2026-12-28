@@ -98,14 +98,17 @@ func _physics_process(delta: float) -> void:
 		wake_timer -= delta
 		if velocity.length() > 70.0 and wake_timer <= 0.0:
 			wake_timer = 0.065 if type_id == "speed" else 0.11
-			var back: Vector2 = -velocity.normalized()
+			var vdir: Vector2 = velocity.normalized()
+			var back: Vector2 = -vdir
+			var side_v: Vector2 = Vector2(-vdir.y, vdir.x)
 			var wlife: float = 0.95 if type_id == "speed" else 0.7
 			wake.append({
-				"pos": global_position + back * 32.0 + Vector2(randf_range(-7.0, 7.0), randf_range(-7.0, 7.0)),
+				"base": global_position + back * 32.0,
+				"side": side_v,
 				"life": wlife, "life_max": wlife,
 				"radius": 15.0 if type_id == "speed" else 12.0
 			})
-			if wake.size() > 28:
+			if wake.size() > 30:
 				wake.pop_front()
 	else:
 		velocity = velocity.move_toward(Vector2.ZERO, 210.0 * delta)
@@ -136,17 +139,27 @@ func _ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:
 
 
 func _draw() -> void:
-	var pal: Dictionary = WorldData.palette(game.dark_mode if game != null else false)
+	var pal: Dictionary = WorldData.palette()
 	var bob: float = sin(bob_time * 2.4) * 2.2
 	var shadow_col: Color = pal["shadow"]
 	_ellipse(Vector2(4.0, 13.0), 37.0 * size_scale, 15.0 * size_scale, Color(shadow_col.r, shadow_col.g, shadow_col.b, shadow_col.a * 0.55))
 	var foam: Color = pal["foam"]
+	# V-образный пенный след: две расходящиеся линии из рассекающих воду овалов.
 	for w in wake:
 		var t: float = clampf(float(w["life"]) / float(w["life_max"]), 0.0, 1.0)
-		var lp: Vector2 = (w["pos"] as Vector2) - global_position
-		var c: Color = foam
-		c.a = t * 0.48
-		_ellipse(lp, float(w["radius"]) * (1.35 - t * 0.4), float(w["radius"]) * 0.55, c)
+		var age: float = 1.0 - t
+		var lp: Vector2 = (w["base"] as Vector2) - global_position
+		var side_v: Vector2 = w["side"] as Vector2
+		var rad: float = float(w["radius"])
+		var spread: float = 10.0 + age * 54.0
+		for side in [1.0, -0.65]:
+			var c: Color = foam
+			c.a = t * (0.52 if float(side) > 0.0 else 0.32)
+			var p: Vector2 = lp + side_v * spread * float(side)
+			_ellipse(p, rad * (1.15 - t * 0.35), rad * 0.46, c)
+		var core: Color = foam
+		core.a = t * 0.28
+		_ellipse(lp, rad * 0.55, rad * 0.34, core)
 	draw_set_transform(Vector2(0.0, bob), heading, Vector2(size_scale, size_scale))
 	if type_id == "speed":
 		var hull: PackedVector2Array = PackedVector2Array([
@@ -181,10 +194,8 @@ func _draw() -> void:
 		draw_line(Vector2(-12, 7), Vector2(8, 0), Color("#F4FBFF"), 2.0, true)
 	if boarded and game != null:
 		var pcol: Color = Color("#2F6F9E")
-		if game.player.faction == "Пират":
-			pcol = Color("#9E3A34")
-		elif game.player.faction == "Дозорный":
-			pcol = Color("#2B5E8E")
+		if game.player != null:
+			pcol = game.player.hero_accent_color()
 		draw_circle(Vector2(-2, -1), 10.0, pcol)
 		draw_circle(Vector2(-2, -7), 7.0, Color("#F2C9A0"))
 		draw_line(Vector2(13, -3), Vector2(28, -12), Color("#E8F4FF"), 3.0, true)

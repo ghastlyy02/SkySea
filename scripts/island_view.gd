@@ -2,35 +2,30 @@ class_name IslandView
 extends Node2D
 
 ## Статический кэш острова: берег, песок, трава, дороги, домики, причал и декор
-## рисуются один раз при создании (или при смене темы), а не каждый кадр.
+## рисуются один раз при создании, а не каждый кадр.
 ## Узел размещается в центре острова, поэтому все локальные координаты
 ## отрисовки считаются от (0, 0).
 
 var island: Dictionary = {}
-var dark_mode: bool = false
 var world_time: float = 0.0
 var radius: float = 450.0
+var surf: IslandSurf = null
 
 
-func setup(island_data: Dictionary, p_dark: bool) -> void:
+func setup(island_data: Dictionary) -> void:
 	island = island_data.duplicate(true)
 	var c: Vector2 = island_data.get("pos", Vector2.ZERO) as Vector2
 	island["pos"] = Vector2.ZERO
 	radius = float(island.get("radius", 450.0))
 	position = c
-	dark_mode = p_dark
 	# Замороженное время: анимации (качание пальм, блики, фонтан) становятся статикой.
 	world_time = 0.0
 	visible = true
 	set_process(false)
 	set_physics_process(false)
-	queue_redraw()
-
-
-func set_dark_mode(p_dark: bool) -> void:
-	if dark_mode == p_dark:
-		return
-	dark_mode = p_dark
+	surf = IslandSurf.new()
+	add_child(surf)
+	surf.setup(island)
 	queue_redraw()
 
 
@@ -76,28 +71,13 @@ func _draw_island(island: Dictionary, _view_rect: Rect2) -> void:
 	var r: float = float(island.get("radius", 450.0))
 	var seed_v: float = float(island.get("seed", 1.0))
 	var biome: String = String(island.get("biome", "meadow"))
-	var pal: Dictionary = WorldData.palette(dark_mode)
+	var pal: Dictionary = WorldData.palette()
 	var sand: Color = island.get("sand", Color("#E8D9A8")) as Color
 	var sand_dark: Color = island.get("sand_dark", Color("#CDBD8E")) as Color
 	var ground: Color = island.get("ground", Color("#79C97D")) as Color
 	var ground_dark: Color = island.get("ground_dark", Color("#5DAE68")) as Color
 	var ground_light: Color = island.get("ground_light", Color("#9AD99A")) as Color
-	var wave: Color = pal["wave"] as Color
-	var foam: Color = pal["foam"] as Color
-	# Отмель и пенный прибой
-	var hc1: Color = wave
-	hc1.a = 0.16
-	draw_colored_polygon(_coast_points(island, 1.21, 52), hc1)
-	var hc2: Color = foam
-	hc2.a = 0.26
-	draw_colored_polygon(_coast_points(island, 1.115, 52), hc2)
-	for k in range(6):
-		var sa: float = float(k) * TAU / 6.0 + world_time * 0.12 + seed_v
-		var sr: float = _coast_radius(island, sa) * 1.055
-		var sp: Vector2 = c + Vector2(cos(sa), sin(sa)) * sr
-		var surf: Color = foam
-		surf.a = 0.42 + 0.2 * sin(world_time * 2.2 + float(k) * 1.7)
-		_draw_ellipse_poly(sp, 26.0 + 8.0 * sin(world_time * 1.6 + float(k)), 9.0, surf, 12)
+	# Мелководье и прибой рисует дочерний IslandSurf позади острова.
 	# Песчаный берег и земля
 	draw_colored_polygon(_coast_points(island, 1.0, 72), sand)
 	draw_colored_polygon(_coast_points(island, 0.975, 64), sand_dark.lerp(sand, 0.55))
@@ -221,10 +201,7 @@ func _draw_island(island: Dictionary, _view_rect: Rect2) -> void:
 	sb.set_corner_radius_all(8)
 	draw_style_box(sb, lr2)
 	draw_string(f, Vector2(label_pos.x - tw * 0.5, label_pos.y - 7.0), name_text, HORIZONTAL_ALIGNMENT_CENTER, tw, 15, pal["text"] as Color)
-	var lvl_col: Color = pal["active"] as Color
-	if dark_mode:
-		lvl_col = pal["accent"] as Color
-	draw_string(f, Vector2(label_pos.x - tw * 0.5, label_pos.y + 11.0), lvl_text, HORIZONTAL_ALIGNMENT_CENTER, tw, 12, lvl_col)
+	draw_string(f, Vector2(label_pos.x - tw * 0.5, label_pos.y + 11.0), lvl_text, HORIZONTAL_ALIGNMENT_CENTER, tw, 12, pal["accent"] as Color)
 
 
 func _draw_dock(island: Dictionary, _pal: Dictionary) -> void:

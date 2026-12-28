@@ -17,7 +17,7 @@ const HINT_UPDATE_INTERVAL := 0.1
 @onready var camera: Camera2D = $Camera2D
 @onready var world_layer: Node2D = $World
 @onready var entities: Node2D = $Entities
-@onready var fx: FxLayer = $Fx
+@onready var fx: VfxManager = $Fx
 @onready var hud: GameHud = $HudLayer/Hud
 
 var player: Player
@@ -33,10 +33,16 @@ var frozen_patches: Array[Dictionary] = []
 var respawn_queue: Array[Dictionary] = []
 var boat_spots: Dictionary = {}
 var islands_list: Array[Dictionary] = []
-var quest_kills: Dictionary = {}
+var active_quest_id: String = ""
+var active_quest_island: String = ""
+var active_quest_offer: Dictionary = {}
+var quest_progress: int = 0
+var quest_target: int = 0
 var completed_quests: Array[String] = []
-var dark_mode: bool = false
 var game_started: bool = false
+var shake_timer: float = 0.0
+var shake_strength: float = 0.0
+var shake_duration: float = 0.08
 var interaction_hint: String = ""
 var world_time: float = 0.0
 var autosave_timer: float = AUTOSAVE_INTERVAL
@@ -66,9 +72,6 @@ func _ready() -> void:
 		_restore_extra(saved)
 	else:
 		player.coins = 300
-	dark_mode = player.dark_mode
-	if ocean_view != null:
-		ocean_view.dark_mode = dark_mode
 	_build_island_views()
 	_spawn_world()
 	_place_player_after_load()
@@ -91,7 +94,7 @@ func _build_island_views() -> void:
 	for island in islands_list:
 		var iv: IslandView = IslandView.new()
 		parent.add_child(iv)
-		iv.setup(island, dark_mode)
+		iv.setup(island)
 		island_views.append(iv)
 
 
@@ -114,23 +117,42 @@ func _load_save() -> Dictionary:
 
 
 func _restore_extra(data: Dictionary) -> void:
-	quest_kills = {}
-	var qk: Variant = data.get("quest_kills", {})
-	if qk is Dictionary:
-		for key in (qk as Dictionary).keys():
-			quest_kills[String(key)] = int((qk as Dictionary)[key])
 	completed_quests = []
 	var cq: Variant = data.get("completed_quests", [])
 	if cq is Array:
 		for item in (cq as Array):
 			completed_quests.append(String(item))
+	active_quest_id = String(data.get("active_quest_id", ""))
+	active_quest_island = String(data.get("active_quest_island", ""))
+	active_quest_offer = {}
+	var ao: Variant = data.get("active_quest_offer", {})
+	if ao is Dictionary:
+		active_quest_offer = (ao as Dictionary).duplicate(true)
+	quest_progress = maxi(0, int(data.get("quest_progress", 0)))
+	quest_target = maxi(0, int(data.get("quest_target", 0)))
+	if active_quest_island != "" and active_quest_id != "":
+		var off: Dictionary = quest_offer_by_id(active_quest_island, active_quest_id)
+		if off.is_empty():
+			active_quest_id = ""
+			active_quest_island = ""
+			active_quest_offer = {}
+			quest_progress = 0
+			quest_target = 0
+		elif player != null:
+			active_quest_offer = off
+			quest_target = maxi(1, int(off.get("count", 1)))
+			player.active_quest = active_quest_island
 
 
 func save_game() -> void:
 	if player == null:
 		return
 	var data: Dictionary = player.to_save_dict()
-	data["quest_kills"] = quest_kills.duplicate(true)
+	data["active_quest_id"] = active_quest_id
+	data["active_quest_island"] = active_quest_island
+	data["active_quest_offer"] = active_quest_offer.duplicate(true)
+	data["quest_progress"] = quest_progress
+	data["quest_target"] = quest_target
 	data["completed_quests"] = Array(completed_quests)
 	data["saved_at"] = Time.get_unix_time_from_system()
 	var f: FileAccess = FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -141,38 +163,51 @@ func save_game() -> void:
 	kills_since_save = 0
 
 
-func toggle_dark_mode() -> void:
-	dark_mode = not dark_mode
-	if player != null:
-		player.dark_mode = dark_mode
-	if ocean_view != null:
-		ocean_view.dark_mode = dark_mode
-	for iv in island_views:
-		if is_instance_valid(iv):
-			iv.set_dark_mode(dark_mode)
-	for npc in npcs:
-		if is_instance_valid(npc):
-			npc.queue_redraw()
-	queue_redraw()
-	save_game()
-
-
-func choose_faction(faction: String) -> void:
-	if faction != "Пират" and faction != "Дозорный":
-		return
+func choose_hero(hero_id: String) -> void:
 	if player == null:
 		return
-	player.faction = faction
-	player.dark_mode = dark_mode
+	var norm: String = Player.normalize_hero(hero_id)
+	var was_started: bool = game_started
+	var changed: bool = player.selected_hero != norm or player.faction == ""
+	player.set_selected_hero(norm)
 	game_started = true
-	_remove_aligned_enemies()
+	if was_started and changed:
+		_respawn_world_enemies()
+	else:
+		_remove_aligned_enemies()
 	if hud != null:
 		hud.close_modal()
-		hud.toast("Фракция выбрана: %s. Добро пожаловать в SkySea!" % faction)
+		hud.toast("Героиня: %s. Комната выбрана!" % Player.hero_display_name(norm))
 	if fx != null:
-		fx.spawn_ring(player.global_position, Color("#8CCBFF"), 150.0, 0.6)
-		fx.spawn_burst(player.global_position, Color("#CBE6FF"), 24, 260.0)
+		fx.spawn_ring(player.global_position, player.hero_accent_color(), 150.0, 0.6)
+		fx.spawn_burst(player.global_position, player.hero_trail_color(), 24, 260.0)
+		fx.spawn_afterimage_pair(player.global_position, player.facing, player.hero_trail_color(), 34.0)
 	save_game()
+
+
+func switch_hero(hero_id: String) -> void:
+	choose_hero(hero_id)
+
+
+func choose_faction(faction_name: String) -> void:
+	if faction_name == "Дозорный":
+		choose_hero("akari")
+	elif faction_name == "Пират":
+		choose_hero("izumi")
+
+
+func _respawn_world_enemies() -> void:
+	var i: int = enemies.size() - 1
+	while i >= 0:
+		var e: Enemy = enemies[i]
+		enemies.remove_at(i)
+		if is_instance_valid(e):
+			e.queue_free()
+		i -= 1
+	respawn_queue.clear()
+	for island in islands_list:
+		_spawn_island_enemies(island)
+	_update_enemy_activation()
 
 
 # ---------------------------------------------------------------------------
@@ -743,6 +778,8 @@ func _nearest_island_id(pos: Vector2) -> String:
 func quest_island_for_player() -> String:
 	if player == null:
 		return "start"
+	if active_quest_island != "" and not WorldData.island_by_id(active_quest_island).is_empty():
+		return active_quest_island
 	if player.active_quest != "" and not WorldData.island_by_id(player.active_quest).is_empty():
 		return player.active_quest
 	return _nearest_island_id(player.global_position)
@@ -774,43 +811,88 @@ func compass_target_info() -> Dictionary:
 # Квесты, гача, магазины, техники, плоды
 # ---------------------------------------------------------------------------
 
-func quest_required(island_id: String) -> int:
+func quest_offers(island_id: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
 	var island: Dictionary = WorldData.island_by_id(island_id)
 	if island.is_empty():
+		return out
+	var all_offers: Array[Dictionary] = WorldData.quest_offers(island)
+	for off in all_offers:
+		var kinds: Array = off.get("target_kinds", []) as Array
+		if player != null:
+			var hostile_any: bool = false
+			for k in kinds:
+				if not WorldData.kind_aligned(String(k), player.faction):
+					hostile_any = true
+					break
+			if not hostile_any:
+				continue
+		out.append(off)
+	return out
+
+
+func quest_offer_by_id(island_id: String, offer_id: String) -> Dictionary:
+	if island_id == "" or offer_id == "":
+		return {}
+	for off in quest_offers(island_id):
+		if String(off.get("id", "")) == offer_id:
+			return off
+	return {}
+
+
+func quest_offer_key(island_id: String, offer_id: String) -> String:
+	return "%s:%s" % [island_id, offer_id]
+
+
+func quest_offer_completed(island_id: String, offer_id: String) -> bool:
+	return completed_quests.has(quest_offer_key(island_id, offer_id))
+
+
+func quest_offer_is_active(island_id: String, offer_id: String) -> bool:
+	return active_quest_island != "" and active_quest_island == island_id and active_quest_id == offer_id
+
+
+func quest_required(island_id: String) -> int:
+	var offers: Array[Dictionary] = quest_offers(island_id)
+	if offers.is_empty():
 		return 1
-	var total: int = 0
-	var reg: Array = island.get("enemies", []) as Array
-	for ed in reg:
-		var edict: Dictionary = ed as Dictionary
-		if player != null and WorldData.kind_aligned(String(edict.get("kind", "")), player.faction):
-			continue
-		total += int(edict.get("count", 1))
-	var bosses: Array = island.get("bosses", []) as Array
-	for bd in bosses:
-		var bdict: Dictionary = bd as Dictionary
-		if player != null and WorldData.kind_aligned(String(bdict.get("kind", "")), player.faction):
-			continue
-		total += int(bdict.get("count", 1))
-	return maxi(1, total)
+	return maxi(1, int(offers[0].get("count", 1)))
 
 
-func take_quest(island_id: String) -> String:
+func take_quest_offer(island_id: String, offer_id: String) -> String:
 	if player == null:
 		return "Игрок не готов"
 	var island: Dictionary = WorldData.island_by_id(island_id)
-	if island.is_empty() or not island.has("quest"):
+	if island.is_empty():
 		return "Здесь нет квеста"
-	if completed_quests.has(island_id):
-		return "Квест уже выполнен"
-	if player.active_quest == island_id:
+	var offer: Dictionary = quest_offer_by_id(island_id, offer_id)
+	if offer.is_empty():
+		return "Этот квест недоступен"
+	if quest_offer_is_active(island_id, offer_id):
 		return "Квест уже активен"
+	active_quest_id = offer_id
+	active_quest_island = island_id
+	active_quest_offer = offer.duplicate(true)
+	quest_progress = 0
+	quest_target = maxi(1, int(offer.get("count", 1)))
 	player.active_quest = island_id
-	quest_kills[island_id] = 0
 	_respawn_island_quest_enemies(island)
 	if hud != null:
-		hud.toast("Квест взят: %s" % String((island["quest"] as Dictionary).get("title", "")))
+		hud.toast("Квест взят: %s (цель %d)" % [String(offer.get("title", "Квест")), quest_target])
 	save_game()
 	return ""
+
+
+func take_quest(island_id: String) -> String:
+	var offers: Array[Dictionary] = quest_offers(island_id)
+	if offers.is_empty():
+		return "Здесь нет квеста"
+	var pick: Dictionary = offers[0]
+	for off in offers:
+		if String(off.get("id", "")) == "mob":
+			pick = off
+			break
+	return take_quest_offer(island_id, String(pick.get("id", "")))
 
 
 func _respawn_island_quest_enemies(island: Dictionary) -> void:
@@ -833,33 +915,46 @@ func _respawn_island_quest_enemies(island: Dictionary) -> void:
 	_spawn_island_enemies(island)
 
 
-func claim_quest(island_id: String) -> String:
-	if player == null:
-		return "Игрок не готов"
-	if player.active_quest != island_id:
-		return "Сначала возьмите квест"
-	if completed_quests.has(island_id):
-		return "Награда уже получена"
-	var required: int = quest_required(island_id)
-	var kills: int = int(quest_kills.get(island_id, 0))
-	if kills < required:
-		return "Цель не выполнена: %d из %d" % [kills, required]
-	var island: Dictionary = WorldData.island_by_id(island_id)
-	var lvl_min: int = int(island.get("level_min", 1))
-	var coins_reward: int = 400 + lvl_min * 30
-	var xp_reward: float = float(120 + lvl_min * 25)
-	completed_quests.append(island_id)
-	player.active_quest = ""
-	quest_kills[island_id] = 0
-	player.add_coins(coins_reward)
+func _complete_active_quest(enemy: Enemy) -> void:
+	if player == null or active_quest_id == "" or active_quest_island == "":
+		return
+	var offer: Dictionary = active_quest_offer
+	if offer.is_empty():
+		return
+	var kinds: Array = offer.get("target_kinds", []) as Array
+	if not kinds.has(enemy.kind):
+		return
+	quest_progress += 1
+	var req: int = maxi(1, quest_target)
+	var qtitle: String = String(offer.get("title", "Квест"))
+	if quest_progress < req:
+		if hud != null:
+			hud.toast("Квест «%s»: %d / %d" % [qtitle, quest_progress, req])
+		return
+	# Мгновенное начисление награды и сброс активного квеста для повтора в 1 тап.
+	var xp_reward: float = float(offer.get("xp_reward", 100))
+	var coin_reward: int = int(offer.get("coin_reward", 100))
+	var done_island: String = active_quest_island
+	var done_id: String = active_quest_id
+	var key: String = quest_offer_key(done_island, done_id)
+	if not completed_quests.has(key):
+		completed_quests.append(key)
+	player.add_coins(coin_reward)
 	player.gain_xp(xp_reward)
+	active_quest_id = ""
+	active_quest_island = ""
+	active_quest_offer = {}
+	quest_progress = 0
+	quest_target = 0
+	player.active_quest = ""
 	if hud != null:
-		hud.toast("Квест выполнен! +%d монет, +%d XP" % [coins_reward, int(round(xp_reward))])
+		hud.toast("Квест выполнен! +%d XP / +%d монет" % [int(round(xp_reward)), coin_reward])
+		hud.toast("«%s» — нажмите «Взять снова» у NPC" % qtitle)
 	if fx != null:
-		fx.spawn_ring(player.global_position, Color("#F2C14E"), 140.0, 0.6)
+		fx.spawn_ring(player.global_position, Color("#F2C14E"), 150.0, 0.6)
+		fx.spawn_shockwave(player.global_position, Color("#FFE680"), 180.0, 0.45)
 		fx.spawn_burst(player.global_position, Color("#FFE680"), 22, 260.0)
 	save_game()
-	return ""
 
 
 func gacha_cost() -> int:
@@ -1121,15 +1216,8 @@ func on_enemy_killed(enemy: Enemy) -> void:
 		fx.spawn_damage(enemy.global_position + Vector2(0.0, -58.0), float(coin_gain), Color("#F2C14E"), enemy.is_boss)
 	if enemy.is_boss and hud != null:
 		hud.toast("Босс повержен: %s Lv.%d · +%d монет" % [enemy.display_name, enemy.level, coin_gain])
-	if player != null and player.active_quest == enemy.island_id and not completed_quests.has(enemy.island_id):
-		var kills: int = int(quest_kills.get(enemy.island_id, 0)) + 1
-		quest_kills[enemy.island_id] = kills
-		var req: int = quest_required(enemy.island_id)
-		if hud != null:
-			if kills >= req:
-				hud.toast("Цель квеста выполнена! Вернитесь к квестодателю.")
-			else:
-				hud.toast("Квест «%s»: %d / %d" % [String((WorldData.island_by_id(enemy.island_id).get("quest", {}) as Dictionary).get("title", "")), kills, req])
+	if player != null and active_quest_id != "" and active_quest_island == enemy.island_id:
+		_complete_active_quest(enemy)
 	var rdata: Dictionary = {"kind": enemy.kind, "name": enemy.display_name, "level": enemy.level}
 	respawn_queue.append({
 		"time": world_time + KILL_RESPAWN_DELAY,
@@ -1140,7 +1228,7 @@ func on_enemy_killed(enemy: Enemy) -> void:
 	})
 	respawn_seq += 1
 	kills_since_save += 1
-	if enemy.is_boss or kills_since_save >= 5 or kills_since_save >= quest_required(enemy.island_id):
+	if enemy.is_boss or kills_since_save >= 5:
 		save_game()
 
 
@@ -1178,10 +1266,30 @@ func teleport_to_island(island_id: String) -> void:
 # Кадровые обновления
 # ---------------------------------------------------------------------------
 
+func shake_camera(duration: float, strength: float) -> void:
+	if duration <= 0.0 or strength <= 0.0:
+		return
+	if shake_timer <= 0.0:
+		shake_duration = maxf(0.01, duration)
+	else:
+		shake_duration = maxf(shake_duration, duration)
+	shake_timer = maxf(shake_timer, duration)
+	shake_strength = maxf(shake_strength, strength)
+
+
 func _process(delta: float) -> void:
 	world_time += delta
 	if player != null and camera != null:
 		camera.global_position = player.global_position + CAMERA_OFFSET
+		if shake_timer > 0.0:
+			shake_timer = maxf(0.0, shake_timer - delta)
+			var sk: float = clampf(shake_timer / maxf(shake_duration, 0.01), 0.0, 1.0)
+			camera.offset = Vector2(sin(world_time * 147.0), cos(world_time * 131.0)) * shake_strength * sk
+			if shake_timer <= 0.0:
+				shake_strength = 0.0
+				camera.offset = Vector2.ZERO
+		elif camera.offset != Vector2.ZERO:
+			camera.offset = Vector2.ZERO
 	if player != null and player.level != _compass_level:
 		_compass_level = player.level
 		_refresh_compass_target(true)
@@ -1639,6 +1747,9 @@ func cast_fruit_skill(fruit_id: String, slot: int, origin: Vector2, dir: Vector2
 		"portal_map":
 			if caster == player and hud != null:
 				hud.open_modal("portal")
+	# Уникальные VFX стихии для каждого из 8 плодов на Z / X / C.
+	if fx != null:
+		fx.spawn_fruit_vfx(fruit_id, slot, origin, dir, 140.0 + float(slot) * 22.0, fcol)
 
 
 # ---------------------------------------------------------------------------
@@ -1689,27 +1800,19 @@ func _draw_pickup(pk: Dictionary) -> void:
 	var fd: Dictionary = FruitData.fruit(fid)
 	if fd.is_empty():
 		return
-	var col: Color = fd.get("color", Color("#8CCBFF")) as Color
 	var phase: float = pos.x * 0.013 + pos.y * 0.017
 	var bob: float = sin(world_time * 3.0 + phase) * 4.0
-	var pal: Dictionary = WorldData.palette(dark_mode)
-	var sh: Color = pal["shadow"] as Color
-	_draw_ellipse_poly(pos + Vector2(0.0, 17.0), 18.0, 7.0, Color(sh.r, sh.g, sh.b, sh.a * 0.6), 14)
-	var glow: Color = col
-	glow.a = 0.22 + 0.08 * sin(world_time * 4.0 + phase)
-	draw_circle(pos + Vector2(0.0, -6.0 + bob), 30.0, glow)
-	draw_circle(pos + Vector2(0.0, -6.0 + bob), 15.0, col)
-	draw_circle(pos + Vector2(-5.0, -11.0 + bob), 5.0, col.lightened(0.5))
-	draw_line(pos + Vector2(0.0, -19.0 + bob), pos + Vector2(7.0, -28.0 + bob), Color("#3E8E5A"), 3.0, true)
-	_draw_ellipse_poly(pos + Vector2(11.0, -27.0 + bob), 7.0, 3.5, Color("#52B36E"), 10)
+	var pal: Dictionary = WorldData.palette()
+	# Единый процедурный рендерер плода: squircle, тень, глянец, черенок и аура редкости.
+	FruitVisuals.draw_fruit_icon(self, fid, pos + Vector2(0.0, -10.0 + bob), 56.0, world_time + phase)
 	var label: String = String(fd.get("name", "Плод"))
 	var f: Font = ThemeDB.fallback_font
-	var tw: float = f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x + 18.0
-	var box_rect: Rect2 = Rect2(pos.x - tw * 0.5, pos.y - 66.0 + bob, tw, 22.0)
+	var tw: float = f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x + 22.0
+	var box_rect: Rect2 = Rect2(pos.x - tw * 0.5, pos.y - 74.0 + bob, tw, 24.0)
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
 	sb.bg_color = pal["card"] as Color
 	sb.set_corner_radius_all(8)
 	draw_style_box(sb, box_rect)
-	draw_string(f, Vector2(box_rect.position.x, box_rect.position.y + 15.0), label, HORIZONTAL_ALIGNMENT_CENTER, tw, 12, pal["text"] as Color)
+	draw_string(f, Vector2(box_rect.position.x, box_rect.position.y + 16.0), label, HORIZONTAL_ALIGNMENT_CENTER, tw, 12, pal["text"] as Color)
 
 

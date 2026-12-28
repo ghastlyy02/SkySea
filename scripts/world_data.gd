@@ -20,39 +20,21 @@ const BOSS_DIST_FACTOR := 0.86
 const DOCK_ZONE_PAD := 540.0
 
 
-static func palette(dark: bool) -> Dictionary:
-	if dark:
-		return {
-			"ocean": Color("#0D151E"),
-			"ocean_deep": Color("#091018"),
-			"wave": Color("#8CCBFF"),
-			"foam": Color("#D2E9FF"),
-			"card": Color("#14202D"),
-			"active": Color("#1B3B5A"),
-			"on_active": Color("#D2E9FF"),
-			"text": Color("#E6F1FC"),
-			"muted": Color("#8DA4BA"),
-			"accent": Color("#8CCBFF"),
-			"on_accent": Color("#082740"),
-			"shadow": Color(0.0, 0.0, 0.0, 0.38),
-			"overlay": Color(0.02, 0.05, 0.08, 0.58),
-			"good": Color("#7DE2A8"),
-			"danger": Color("#FF8F8F"),
-			"xp": Color("#9D8CFF")
-		}
+static func palette() -> Dictionary:
 	return {
-		"ocean": Color("#EBF4FD"),
-		"ocean_deep": Color("#D7EAFB"),
-		"wave": Color("#8CCBFF"),
-		"foam": Color("#FFFFFF"),
-		"card": Color("#FFFFFF"),
+		"ocean": Color("#1273B8"),
+		"ocean_deep": Color("#0D5B99"),
+		"ocean_teal": Color("#1E96D6"),
+		"wave": Color("#38B6E8"),
+		"foam": Color("#EBF8FF"),
+		"card": Color("#F7FBFF"),
 		"active": Color("#CBE6FF"),
 		"on_active": Color("#063B61"),
 		"text": Color("#0E1C2A"),
 		"muted": Color("#486076"),
 		"accent": Color("#0B67A3"),
 		"on_accent": Color("#FFFFFF"),
-		"shadow": Color(0.07, 0.18, 0.28, 0.18),
+		"shadow": Color(0.06, 0.18, 0.29, 0.18),
 		"overlay": Color(0.04, 0.12, 0.19, 0.42),
 		"good": Color("#187A4A"),
 		"danger": Color("#B63C3C"),
@@ -146,6 +128,77 @@ static func kind_aligned(kind: String, faction: String) -> bool:
 	return false
 
 
+## Повторяемые квесты NPC острова: оффер на обычных врагов и отдельный
+## оффер на каждого босса. Список не блокируется после выполнения.
+static func quest_offers(island: Dictionary) -> Array[Dictionary]:
+	var offers: Array[Dictionary] = []
+	if island.is_empty():
+		return offers
+	var island_id: String = String(island.get("id", ""))
+	var quest: Dictionary = island.get("quest", {}) as Dictionary
+	var enemies: Array = island.get("enemies", []) as Array
+	if not enemies.is_empty():
+		var kinds: Array[String] = []
+		var total: int = 0
+		var max_level: int = 1
+		var total_xp: float = 0.0
+		var total_coins: int = 0
+		for raw in enemies:
+			var ed: Dictionary = raw as Dictionary
+			var k: String = String(ed.get("kind", "enemy"))
+			if not kinds.has(k):
+				kinds.append(k)
+			var c: int = maxi(1, int(ed.get("count", 1)))
+			var lv: int = maxi(5, int(ed.get("level", 5)))
+			total += c
+			max_level = maxi(max_level, lv)
+			total_xp += float(int(28.0 + pow(float(lv), 1.38) * 5.2)) * float(c)
+			total_coins += int(20.0 + float(lv) * 11.0) * c
+		var title: String = String(quest.get("title", "Зачистка острова"))
+		var desc: String = String(quest.get("desc", "Победите врагов острова."))
+		if island_id == "start":
+			title = "Кошачья разминка"
+			desc = "Победите боевых котов Lv. 5 на стартовом острове."
+		offers.append({
+			"id": "mob",
+			"island_id": island_id,
+			"type": "mob",
+			"title": title,
+			"desc": desc,
+			"target_kinds": kinds,
+			"count": maxi(1, total),
+			"level": max_level,
+			"xp_reward": int(total_xp * 1.25) + 60,
+			"coin_reward": total_coins + 40
+		})
+	var bosses: Array = island.get("bosses", []) as Array
+	for raw_b in bosses:
+		var bd: Dictionary = raw_b as Dictionary
+		var bk: String = String(bd.get("kind", "boss"))
+		var bn: String = String(bd.get("name", "Босс"))
+		var bc: int = maxi(1, int(bd.get("count", 1)))
+		var blv: int = maxi(5, int(bd.get("level", 5)))
+		var bxp: float = float(int(28.0 + pow(float(blv), 1.38) * 5.2)) * float(bc)
+		var bcoins: int = int(20.0 + float(blv) * 11.0) * bc
+		var btitle: String = "Босс: %s" % bn
+		if island_id == "start" and bk == "cat_boss":
+			btitle = "Кот-главарь"
+		var b_kinds: Array[String] = [bk]
+		offers.append({
+			"id": "boss_%s" % bk,
+			"island_id": island_id,
+			"type": "boss",
+			"title": btitle,
+			"desc": "Одолейте %s Lv. %d на острове «%s»." % [bn, blv, String(island.get("name", ""))],
+			"target_kinds": b_kinds,
+			"count": bc,
+			"level": blv,
+			"xp_reward": int(bxp * 1.45) + 80,
+			"coin_reward": bcoins + 80
+		})
+	return offers
+
+
 static func island_by_id(island_id: String) -> Dictionary:
 	for island in islands():
 		if String(island.get("id", "")) == island_id:
@@ -187,14 +240,15 @@ static func _compact_islands() -> Array[Dictionary]:
 		],
 		"npcs": [
 			{"id": "boat_start", "name": "Торговец лодок", "role": "boat", "pos": Vector2(350, 250)},
-			{"id": "quest_start", "name": "Капитан дозора", "role": "quest", "pos": Vector2(55, -40)}
+			{"id": "quest_start", "name": "Смотритель острова", "role": "quest", "pos": Vector2(55, -40)}
 		],
 		"enemies": [
-			{"kind": "bandit", "name": "Бандит", "level": 5, "count": 3},
-			{"kind": "recruit", "name": "Новобранец", "level": 5, "count": 3}
+			{"kind": "battle_cat", "name": "Боевой кот", "level": 5, "count": 3}
 		],
-		"bosses": [],
-		"quest": {"title": "Первый шаг в Первом море", "desc": "Выберите фракцию, осмотрите причал и победите бандитов или новобранцев на стартовом острове."}
+		"bosses": [
+			{"kind": "cat_boss", "name": "Кот-главарь", "level": 10, "count": 1}
+		],
+		"quest": {"title": "Кошачья тропа", "desc": "Разгоните боевых котов Lv. 5 и одолейте Кота-главаря Lv. 10 на стартовом острове."}
 	})
 
 	list.append({

@@ -119,6 +119,10 @@ static func fruits() -> Dictionary:
 	}
 
 
+static func draw_fruit_icon(canvas: CanvasItem, fruit_id: String, center: Vector2, size: float, time: float) -> void:
+	FruitVisuals.draw_fruit_icon(canvas, fruit_id, center, size, time)
+
+
 static func fruit(fruit_id: String) -> Dictionary:
 	var all_fruits: Dictionary = fruits()
 	if all_fruits.has(fruit_id):

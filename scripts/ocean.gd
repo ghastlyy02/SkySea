@@ -1,46 +1,82 @@
 class_name OceanView
 extends Control
 
-## Анимированный океан в экранных координатах: лёгкие полоски волн и блики.
-## Обновляется не чаще 15 Гц; точки волн хранятся в предвыделенных массивах
-## и обновляются на месте, без пересоздания PackedVector2Array в _draw().
+## Единый анимированный океан Первого моря в экранных координатах.
+## Палитра: #1273B8 с пятнами #0D5B99 / #1E96D6, волны и блики — только
+## в видимом прямоугольнике камеры. Обновление 18 Гц, все массивы
+## предвыделены, в _draw() нет создания массивов и обращений к палитре.
 
-const REDRAW_INTERVAL := 1.0 / 15.0
-const WAVE_COUNT := 8
-const WAVE_SEGMENTS := 56
-const SPARKLE_COUNT := 10
-const WAVE_BASE_Y: Array[float] = [0.05, 0.13, 0.21, 0.29, 0.37, 0.45, 0.53, 0.61]
-const WAVE_AMP: Array[float] = [7.0, 11.0, 8.5, 13.0, 9.0, 12.0, 8.0, 10.5]
-const WAVE_SPEED: Array[float] = [0.75, 1.0, 0.8, 1.25, 0.9, 1.1, 0.7, 1.0]
+const REDRAW_INTERVAL := 1.0 / 18.0
+const WAVE_COUNT := 7
+const WAVE_SEGMENTS := 48
+const SPARKLE_COUNT := 12
+const BLOB_COUNT := 5
+const ARC_COUNT := 4
 
-var dark_mode: bool = false
 var time: float = 0.0
 var _redraw_timer: float = 0.0
 var _cached_size: Vector2 = Vector2.ZERO
+
 var _wave_pts: Array[PackedVector2Array] = []
+var _wave_cols: Array[Color] = []
+var _blob_pos: PackedVector2Array = PackedVector2Array()
+var _blob_radius: PackedFloat32Array = PackedFloat32Array()
+var _arc_pos: PackedVector2Array = PackedVector2Array()
+var _arc_radius: PackedFloat32Array = PackedFloat32Array()
+var _sparkle_pos: PackedVector2Array = PackedVector2Array()
+var _sparkle_alpha: PackedFloat32Array = PackedFloat32Array()
+
+var _ocean_col: Color = Color("#1273B8")
+var _deep_col: Color = Color("#0D5B99")
+var _teal_col: Color = Color("#1E96D6")
+var _deep_soft: Color = Color(0.05, 0.36, 0.60, 0.22)
+var _teal_soft: Color = Color(0.12, 0.59, 0.84, 0.24)
+var _wave_col: Color = Color("#38B6E8")
+var _foam_col: Color = Color("#EBF8FF")
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_alloc_waves()
+	var pal: Dictionary = WorldData.palette()
+	_ocean_col = pal["ocean"] as Color
+	_deep_col = pal["ocean_deep"] as Color
+	_teal_col = pal["ocean_teal"] as Color
+	_wave_col = pal["wave"] as Color
+	_foam_col = pal["foam"] as Color
+	_deep_soft = _deep_col
+	_deep_soft.a = 0.20
+	_teal_soft = _teal_col
+	_teal_soft.a = 0.22
+	_alloc_buffers()
 	resized.connect(_on_resized)
+	_rebuild_geometry()
 	queue_redraw()
 
 
 func _on_resized() -> void:
 	if size != _cached_size:
 		_cached_size = size
-		_alloc_waves()
+		_rebuild_geometry()
 		queue_redraw()
 
 
-func _alloc_waves() -> void:
+func _alloc_buffers() -> void:
 	_wave_pts.clear()
+	_wave_cols.clear()
 	for i in range(WAVE_COUNT):
 		var pts: PackedVector2Array = PackedVector2Array()
 		pts.resize(WAVE_SEGMENTS + 1)
 		_wave_pts.append(pts)
+		var c: Color = _wave_col
+		c.a = 0.28 if i % 2 == 0 else 0.17
+		_wave_cols.append(c)
+	_blob_pos.resize(BLOB_COUNT)
+	_blob_radius.resize(BLOB_COUNT)
+	_arc_pos.resize(ARC_COUNT)
+	_arc_radius.resize(ARC_COUNT)
+	_sparkle_pos.resize(SPARKLE_COUNT)
+	_sparkle_alpha.resize(SPARKLE_COUNT)
 
 
 func _process(delta: float) -> void:
@@ -48,59 +84,72 @@ func _process(delta: float) -> void:
 	_redraw_timer -= delta
 	if _redraw_timer <= 0.0:
 		_redraw_timer = REDRAW_INTERVAL
+		_rebuild_geometry()
 		queue_redraw()
 
 
-func _draw() -> void:
-	var pal: Dictionary = WorldData.palette(dark_mode)
-	var ocean: Color = pal["ocean"]
-	var deep: Color = pal["ocean_deep"]
-	var wave_col: Color = pal["wave"]
-	var foam_col: Color = pal["foam"]
+## Геометрия пересчитывается на месте, без новых массивов.
+func _rebuild_geometry() -> void:
 	var w: float = maxf(size.x, 320.0)
 	var h: float = maxf(size.y, 240.0)
-	if size != _cached_size:
-		_cached_size = size
-		_alloc_waves()
-	# Фон и мягкие полосы глубины.
-	draw_rect(Rect2(Vector2.ZERO, Vector2(w, h)), ocean)
-	var band_count: int = 6
-	for b in range(band_count):
-		var t: float = float(b) / float(band_count - 1)
-		var y0: float = h * t
-		var c: Color = ocean.lerp(deep, t * 0.45)
-		draw_rect(Rect2(0.0, y0, w, h / float(band_count) + 2.0), c)
-	# Полоски волн: ограниченное количество, обновление точек на месте.
-	if _wave_pts.size() != WAVE_COUNT:
-		_alloc_waves()
-	var span: float = w + 40.0
-	var x_step: float = span / float(WAVE_SEGMENTS)
+	_cached_size = size
+	# Широкие пятна глубины и бирюзы (в пределах видимой области).
+	for i in range(BLOB_COUNT):
+		var phase: float = time * (0.05 + float(i) * 0.012) + float(i) * 1.73
+		var bx: float = fposmod(float(i) * 0.27 * w + sin(phase) * 78.0, w + 360.0) - 180.0
+		var by: float = fposmod(float(i) * 0.31 * h + cos(phase * 1.31) * 46.0, h + 220.0) - 110.0
+		_blob_pos[i] = Vector2(bx, by)
+		_blob_radius[i] = minf(w, h) * (0.26 + 0.055 * float(i % 3))
+	# Волновые полосы: только в видимом прямоугольнике.
+	var x_step: float = w / float(WAVE_SEGMENTS)
 	for i in range(WAVE_COUNT):
-		var base_y: float = h * WAVE_BASE_Y[i]
-		var amp: float = WAVE_AMP[i]
-		var speed: float = WAVE_SPEED[i]
-		var phase: float = time * speed + float(i) * 1.37
+		var base_y: float = h * (0.09 + 0.135 * float(i))
+		var amp: float = 6.0 + float(i % 3) * 2.4
+		var speed: float = 0.72 + float(i % 4) * 0.14
+		var phase2: float = time * speed + float(i) * 1.41
 		var pts: PackedVector2Array = _wave_pts[i]
-		var x: float = -20.0
 		for s in range(WAVE_SEGMENTS + 1):
-			var y: float = base_y + sin(x * 0.014 + phase) * amp + sin(x * 0.031 - phase * 0.7) * amp * 0.35
-			pts[s] = Vector2(x, y)
-			x += x_step
+			var x: float = x_step * float(s)
+			var y: float = base_y + sin(x * 0.011 + phase2) * amp + sin(x * 0.026 - phase2 * 0.7) * amp * 0.32
+			pts[s] = Vector2(x, clampf(y, 2.0, h - 2.0))
 		_wave_pts[i] = pts
-		var line_col: Color = wave_col
-		line_col.a = 0.18 if i % 2 == 0 else 0.12
-		draw_polyline(pts, line_col, 2.5, true)
-		if i % 4 == 0:
-			var foam: Color = foam_col
-			foam.a = 0.32
-			var cx: float = fposmod(time * 36.0 + float(i) * 191.0, w + 120.0) - 60.0
-			var cy: float = base_y + sin(cx * 0.014 + phase) * amp
-			draw_arc(Vector2(cx, cy), 18.0, 0.2, 2.2, 10, foam, 3.0, true)
-			draw_circle(Vector2(cx + 16.0, cy - 4.0), 3.0, foam)
-	# Лёгкие блики на воде.
+	# Редкие дуги волн и блики в видимой области.
+	for i in range(ARC_COUNT):
+		var ax: float = fposmod(time * (18.0 + float(i) * 7.0) + float(i) * 271.0, w + 160.0) - 80.0
+		var ay: float = h * (0.18 + float(i) * 0.19) + sin(time * 0.9 + float(i) * 2.0) * 16.0
+		_arc_pos[i] = Vector2(clampf(ax, -60.0, w + 60.0), clampf(ay, 20.0, h - 20.0))
+		_arc_radius[i] = 20.0 + float(i % 2) * 8.0
 	for s in range(SPARKLE_COUNT):
-		var sx: float = fposmod(float(s) * 173.3 + time * (9.0 + float(s % 4) * 4.0), w + 40.0) - 20.0
-		var sy: float = fposmod(float(s) * 97.7 + sin(time + float(s)) * 18.0, h * 0.78)
-		var sparkle: Color = foam_col
-		sparkle.a = 0.22 + 0.16 * sin(time * 2.1 + float(s))
-		draw_circle(Vector2(sx, sy), 2.4, sparkle)
+		var sx: float = fposmod(float(s) * 173.3 + time * (7.0 + float(s % 4) * 3.5), w + 40.0) - 20.0
+		var sy: float = fposmod(float(s) * 97.7 + sin(time * 0.9 + float(s)) * 16.0, h * 0.86) + 8.0
+		_sparkle_pos[s] = Vector2(clampf(sx, 6.0, w - 6.0), clampf(sy, 8.0, h - 8.0))
+		_sparkle_alpha[s] = 0.26 + 0.20 * sin(time * 2.1 + float(s))
+
+
+func _draw() -> void:
+	var w: float = maxf(size.x, 320.0)
+	var h: float = maxf(size.y, 240.0)
+	draw_rect(Rect2(0.0, 0.0, w, h), _ocean_col)
+	# Мягкие бирюзовые и глубокие пятна без жёстких границ.
+	for i in range(BLOB_COUNT):
+		var bp: Vector2 = _blob_pos[i]
+		var br: float = _blob_radius[i]
+		var col_outer: Color = _teal_soft if i % 2 == 0 else _deep_soft
+		var col_inner: Color = _wave_col
+		col_inner.a = 0.10
+		draw_circle(bp, br, col_outer)
+		draw_circle(bp + Vector2(br * 0.18, -br * 0.08), br * 0.58, col_inner)
+	draw_rect(Rect2(0.0, h * 0.72, w, h * 0.28), Color(0.04, 0.29, 0.50, 0.16))
+	for i in range(WAVE_COUNT):
+		draw_polyline(_wave_pts[i], _wave_cols[i], 2.2, true)
+	for i in range(ARC_COUNT):
+		var fa: Color = _foam_col
+		fa.a = 0.20 + 0.09 * sin(time * 1.8 + float(i))
+		draw_arc(_arc_pos[i], _arc_radius[i], 0.18, 2.35, 9, fa, 2.4, true)
+		var dot_col: Color = _foam_col
+		dot_col.a = fa.a * 0.9
+		draw_circle(_arc_pos[i] + Vector2(_arc_radius[i] + 6.0, -3.0), 2.2, dot_col)
+	for s in range(SPARKLE_COUNT):
+		var sc: Color = _foam_col
+		sc.a = clampf(_sparkle_alpha[s], 0.08, 0.55)
+		draw_circle(_sparkle_pos[s], 2.0, sc)
