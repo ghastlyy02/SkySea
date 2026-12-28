@@ -55,6 +55,8 @@ var hit_flash: float = 0.0
 var regen_timer: float = 4.0
 var _redraw_accum: float = 0.0
 var _aura_trail_timer: float = 0.0
+var _hero_portrait: Texture2D = null
+var _hero_portrait_key: String = ""
 const HP_REGEN_DELAY := 4.0
 const HP_REGEN_RATE := 0.02
 
@@ -83,9 +85,19 @@ func hero_trail_color() -> Color:
 	return Color("#8FD8FF")
 
 
+func _refresh_hero_portrait() -> void:
+	var key: String = normalize_hero(selected_hero)
+	_hero_portrait_key = key
+	_hero_portrait = null
+	var path: String = "res://assets/hero_%s.png" % key
+	if ResourceLoader.exists(path):
+		_hero_portrait = load(path) as Texture2D
+
+
 func set_selected_hero(hero_id: String) -> void:
 	selected_hero = normalize_hero(hero_id)
 	faction = "Дозорный" if selected_hero == "akari" else "Пират"
+	_refresh_hero_portrait()
 	queue_redraw()
 
 
@@ -95,6 +107,7 @@ func _ready() -> void:
 	z_index = 5
 	recalc_stats()
 	dodge_charges = dodge_max_charges()
+	_refresh_hero_portrait()
 
 
 func xp_to_next() -> float:
@@ -698,6 +711,7 @@ func apply_save_dict(data: Dictionary) -> void:
 		else:
 			saved_hero = "izumi"
 	selected_hero = saved_hero
+	_refresh_hero_portrait()
 	recalc_stats()
 	var saved_hp: float = float(data.get("hp", max_hp))
 	if saved_hp > 0.0:
@@ -748,43 +762,60 @@ func _draw() -> void:
 		aura_col.a = 0.28 + 0.08 * sin(bob_time * 4.0)
 		draw_circle(Vector2(0.0, body_y), 34.0, aura_col)
 		draw_arc(Vector2(0.0, body_y), 40.0, 0.0, TAU, 26, Color(0.12, 0.08, 0.20, 0.55), 5.0, true)
-	# Длинные пряди/хвост волос позади.
-	if is_akari:
-		_ellipse(Vector2(0.0, body_y - 13.0), 13.5, 11.0, hair_main)
+	# Вместо процедурной фигурки рисуем вырезанное фото героини (если файл есть).
+	if _hero_portrait_key != normalize_hero(selected_hero):
+		_refresh_hero_portrait()
+	var use_portrait: bool = _hero_portrait != null
+	if use_portrait:
+		var ts: Vector2 = _hero_portrait.get_size()
+		var target_h: float = 78.0
+		var target_w: float = target_h * ts.x / maxf(ts.y, 1.0)
+		if target_w > 92.0:
+			target_w = 92.0
+			target_h = target_w * ts.y / maxf(ts.x, 1.0)
+		var prect: Rect2 = Rect2(-target_w * 0.5, body_y - target_h + 18.0, target_w, target_h)
+		var mod_col: Color = Color("#FFFFFF")
+		if hit_flash > 0.0:
+			mod_col = Color(1.0, 0.70, 0.70, 1.0)
+		draw_texture_rect(_hero_portrait, prect, false, mod_col)
 	else:
-		_ellipse(Vector2(-13.0, body_y - 12.0), 5.5, 15.0, hair_main)
-		_ellipse(Vector2(13.0, body_y - 12.0), 5.5, 15.0, hair_main)
-		_ellipse(Vector2(-13.0, body_y - 5.0), 3.2, 9.0, hair_light)
-		_ellipse(Vector2(13.0, body_y - 5.0), 3.2, 9.0, hair_light)
-	# Накидка/туника и силуэт тела.
-	var cape_x: float = -facing.x * 5.0
-	_ellipse(Vector2(cape_x, body_y + 5.0), 21.0, 25.0, outfit_col)
-	if is_akari:
-		# Лёгкая туника с коралловым поясом.
-		_ellipse(Vector2(0.0, body_y + 6.0), 16.0, 21.0, outfit_col.darkened(0.04))
-		draw_line(Vector2(-15.0, body_y + 6.0), Vector2(15.0, body_y + 8.0), accent_col, 4.0, true)
-		draw_line(Vector2(-9.0, body_y - 2.0), Vector2(-2.0, body_y - 9.0), accent_col, 2.5, true)
-	else:
-		# Светлая накидка с голубой отделкой.
-		_ellipse(Vector2(cape_x * 1.2, body_y + 9.0), 20.0, 21.0, Color("#FFFFFF"))
-		draw_arc(Vector2(0.0, body_y + 1.0), 15.0, 0.35, PI - 0.35, 12, accent_col, 3.2, true)
-		draw_line(Vector2(-14.0, body_y - 1.0), Vector2(-5.0, body_y + 12.0), accent_col, 2.5, true)
-		draw_line(Vector2(14.0, body_y - 1.0), Vector2(5.0, body_y + 12.0), accent_col, 2.5, true)
-	# Голова и волосы.
-	draw_circle(Vector2(0.0, body_y - 23.0), 11.5, skin_col)
-	draw_circle(Vector2(0.0, body_y - 25.5), 12.0, hair_main)
-	draw_arc(Vector2(0.0, body_y - 26.0), 11.2, PI * 1.04, TAU * 0.96, 14, hair_light, 3.2, true)
-	if is_akari:
-		draw_circle(Vector2(9.5, body_y - 31.0), 3.6, accent_col)
-		draw_circle(Vector2(9.5, body_y - 31.0), 1.6, Color("#FFE2C8"))
-	else:
-		draw_circle(Vector2(10.0, body_y - 32.0), 3.4, accent_col)
-		draw_circle(Vector2(10.0, body_y - 32.0), 1.4, Color("#EAF6FF"))
-	# Лицо: глаза и лёгкий румянец.
-	draw_circle(Vector2(-6.0, body_y - 21.0), 2.6, Color(0.95, 0.55, 0.50, 0.28))
-	draw_circle(Vector2(6.0, body_y - 21.0), 2.6, Color(0.95, 0.55, 0.50, 0.28))
-	draw_circle(Vector2(facing.x * 3.5 - 3.5, body_y - 24.0 + facing.y * 2.0), 1.7, Color("#17232E"))
-	draw_circle(Vector2(facing.x * 3.5 + 3.5, body_y - 24.0 + facing.y * 2.0), 1.7, Color("#17232E"))
+		# Длинные пряди/хвост волос позади.
+		if is_akari:
+			_ellipse(Vector2(0.0, body_y - 13.0), 13.5, 11.0, hair_main)
+		else:
+			_ellipse(Vector2(-13.0, body_y - 12.0), 5.5, 15.0, hair_main)
+			_ellipse(Vector2(13.0, body_y - 12.0), 5.5, 15.0, hair_main)
+			_ellipse(Vector2(-13.0, body_y - 5.0), 3.2, 9.0, hair_light)
+			_ellipse(Vector2(13.0, body_y - 5.0), 3.2, 9.0, hair_light)
+		# Накидка/туника и силуэт тела.
+		var cape_x: float = -facing.x * 5.0
+		_ellipse(Vector2(cape_x, body_y + 5.0), 21.0, 25.0, outfit_col)
+		if is_akari:
+			# Лёгкая туника с коралловым поясом.
+			_ellipse(Vector2(0.0, body_y + 6.0), 16.0, 21.0, outfit_col.darkened(0.04))
+			draw_line(Vector2(-15.0, body_y + 6.0), Vector2(15.0, body_y + 8.0), accent_col, 4.0, true)
+			draw_line(Vector2(-9.0, body_y - 2.0), Vector2(-2.0, body_y - 9.0), accent_col, 2.5, true)
+		else:
+			# Светлая накидка с голубой отделкой.
+			_ellipse(Vector2(cape_x * 1.2, body_y + 9.0), 20.0, 21.0, Color("#FFFFFF"))
+			draw_arc(Vector2(0.0, body_y + 1.0), 15.0, 0.35, PI - 0.35, 12, accent_col, 3.2, true)
+			draw_line(Vector2(-14.0, body_y - 1.0), Vector2(-5.0, body_y + 12.0), accent_col, 2.5, true)
+			draw_line(Vector2(14.0, body_y - 1.0), Vector2(5.0, body_y + 12.0), accent_col, 2.5, true)
+		# Голова и волосы.
+		draw_circle(Vector2(0.0, body_y - 23.0), 11.5, skin_col)
+		draw_circle(Vector2(0.0, body_y - 25.5), 12.0, hair_main)
+		draw_arc(Vector2(0.0, body_y - 26.0), 11.2, PI * 1.04, TAU * 0.96, 14, hair_light, 3.2, true)
+		if is_akari:
+			draw_circle(Vector2(9.5, body_y - 31.0), 3.6, accent_col)
+			draw_circle(Vector2(9.5, body_y - 31.0), 1.6, Color("#FFE2C8"))
+		else:
+			draw_circle(Vector2(10.0, body_y - 32.0), 3.4, accent_col)
+			draw_circle(Vector2(10.0, body_y - 32.0), 1.4, Color("#EAF6FF"))
+		# Лицо: глаза и лёгкий румянец.
+		draw_circle(Vector2(-6.0, body_y - 21.0), 2.6, Color(0.95, 0.55, 0.50, 0.28))
+		draw_circle(Vector2(6.0, body_y - 21.0), 2.6, Color(0.95, 0.55, 0.50, 0.28))
+		draw_circle(Vector2(facing.x * 3.5 - 3.5, body_y - 24.0 + facing.y * 2.0), 1.7, Color("#17232E"))
+		draw_circle(Vector2(facing.x * 3.5 + 3.5, body_y - 24.0 + facing.y * 2.0), 1.7, Color("#17232E"))
 	# Руки и меч.
 	var hand_col: Color = skin_col
 	if aura_active and bool(techniques.get("aura", false)):
@@ -793,8 +824,9 @@ func _draw() -> void:
 		dark_glow.a = 0.65
 		draw_circle(Vector2(-19, body_y + 2), 9.0, dark_glow)
 		draw_circle(Vector2(19, body_y + 2), 9.0, dark_glow)
-	draw_circle(Vector2(-18.0, body_y + 2.0), 5.5, hand_col)
-	draw_circle(Vector2(18.0, body_y + 2.0), 5.5, hand_col)
+	if not use_portrait:
+		draw_circle(Vector2(-18.0, body_y + 2.0), 5.5, hand_col)
+		draw_circle(Vector2(18.0, body_y + 2.0), 5.5, hand_col)
 	var sword_base: Vector2 = Vector2(18.0, body_y + 2.0)
 	var sword_tip: Vector2 = sword_base + facing * (38.0 + float(weapon_level) * 2.0) + Vector2(-facing.y, facing.x) * 8.0
 	draw_line(sword_base, sword_tip, Color("#E8F4FF"), 4.5, true)

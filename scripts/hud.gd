@@ -45,6 +45,7 @@ var toasts: Array[Dictionary] = []
 var hot_regions: Array[Dictionary] = []
 var _logo_tex: Texture2D = null
 var _logo_checked: bool = false
+var _hero_tex_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -826,10 +827,14 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 	var av: Vector2 = Vector2(54.0, 58.0)
 	draw_circle(av, 28.0, fcol)
 	draw_circle(av + Vector2(-7.0, -8.0), 9.0, fcol.lightened(0.32))
-	var fl: String = "?"
+	var av_photo: bool = false
 	if p.faction != "":
-		fl = Player.hero_display_name(p.selected_hero).substr(0, 1)
-	_label(Vector2(av.x, av.y + 8.0), fl, 22, Color(1.0, 1.0, 1.0, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
+		av_photo = _draw_hero_portrait(Rect2(av.x - 25.0, av.y - 25.0, 50.0, 50.0), p.selected_hero, _now_t(), 0.0)
+	if not av_photo:
+		var fl: String = "?"
+		if p.faction != "":
+			fl = Player.hero_display_name(p.selected_hero).substr(0, 1)
+		_label(Vector2(av.x, av.y + 8.0), fl, 22, Color(1.0, 1.0, 1.0, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
 	var fac_name: String = "Героиня не выбрана"
 	if p.faction != "":
 		fac_name = "%s · %s" % [Player.hero_display_name(p.selected_hero), p.faction]
@@ -1374,7 +1379,7 @@ func _draw_boat_emblem(center: Vector2, tid: String, col: Color, sc: float) -> v
 
 
 # ---------------------------------------------------------------------------
-# Стартовый экран: выбор героини и её комнаты + логотип
+# Стартовый экран: выбор героини (две карточки с фото) + логотип
 # ---------------------------------------------------------------------------
 
 func _draw_logo(center: Vector2, s: float) -> void:
@@ -1396,29 +1401,59 @@ func _draw_logo(center: Vector2, s: float) -> void:
 	draw_arc(center + Vector2(0.0, s * 0.20), s * 0.38, 0.42, PI - 0.42, 14, Color("#EBF8FF"), s * 0.038, true)
 
 
+func _hero_portrait_tex(hero_id: String) -> Texture2D:
+	var key: String = "akari" if hero_id == "akari" else "izumi"
+	if _hero_tex_cache.has(key):
+		return _hero_tex_cache[key] as Texture2D
+	var tex: Texture2D = null
+	var path: String = "res://assets/hero_%s.png" % key
+	if ResourceLoader.exists(path):
+		tex = load(path) as Texture2D
+	_hero_tex_cache[key] = tex
+	return tex
+
+
+## Рисует вырезанную фотографию героини, вписанную в area.
+## Возвращает false, если текстура ещё не загружена.
+func _draw_hero_portrait(area: Rect2, hero_id: String, t: float, bob_amp: float = 2.0) -> bool:
+	var tex: Texture2D = _hero_portrait_tex(hero_id)
+	if tex == null:
+		return false
+	var ts: Vector2 = tex.get_size()
+	if ts.x <= 0.0 or ts.y <= 0.0:
+		return false
+	var sc: float = minf(area.size.x / ts.x, area.size.y / ts.y)
+	var ds: Vector2 = ts * sc
+	var bob: float = sin(t * 1.8) * bob_amp
+	var pos: Vector2 = Vector2(area.get_center().x - ds.x * 0.5, area.get_center().y - ds.y * 0.5 + bob)
+	draw_texture_rect(tex, Rect2(pos, ds), false)
+	return true
+
+
 func _modal_faction(panel: Rect2, pal: Dictionary) -> void:
 	var text: Color = pal["text"] as Color
 	var muted: Color = pal["muted"] as Color
 	var accent: Color = pal["accent"] as Color
 	var cx: float = panel.get_center().x
-	# Шапка: логотип и название.
-	_draw_logo(Vector2(panel.position.x + 70.0, panel.position.y + 58.0), 76.0)
-	_label(Vector2(panel.position.x + 122.0, panel.position.y + 56.0), "Tyan Fruits", 32, accent)
-	_label(Vector2(panel.position.x + 122.0, panel.position.y + 82.0), "Выберите героиню и её комнату", 15, text)
-	_label(Vector2(panel.end.x - 32.0, panel.position.y + 52.0), "Героиню можно сменить", 12, muted, HORIZONTAL_ALIGNMENT_RIGHT)
+	_draw_logo(Vector2(panel.position.x + 70.0, panel.position.y + 56.0), 72.0)
+	_label(Vector2(panel.position.x + 120.0, panel.position.y + 54.0), "Tyan Fruits", 32, accent)
+	_label(Vector2(panel.position.x + 120.0, panel.position.y + 80.0), "Выберите героиню", 15, text)
+	_label(Vector2(panel.end.x - 32.0, panel.position.y + 52.0), "Сменить героиню можно", 12, muted, HORIZONTAL_ALIGNMENT_RIGHT)
 	_label(Vector2(panel.end.x - 32.0, panel.position.y + 70.0), "в меню «Персонаж»", 12, muted, HORIZONTAL_ALIGNMENT_RIGHT)
 
 	var gap: float = 20.0
 	var cw: float = (panel.size.x - 56.0 - gap) * 0.5
-	var top: float = panel.position.y + 112.0
+	var top: float = panel.position.y + 102.0
 	var ch: float = panel.end.y - 50.0 - top
 	var ids: Array[String] = ["hero_izumi", "hero_akari"]
 	var hero_ids: Array[String] = ["izumi", "akari"]
-	var titles: Array[String] = ["Идзуми · Пират", "Акари · Дозорный"]
-	var rooms: Array[String] = ["Небесно-лазурная комната", "Персиково-коралловая комната"]
+	var titles: Array[String] = ["Идзуми", "Акари"]
+	var roles: Array[String] = ["Пират", "Дозорный"]
+	var backdrops: Array[Color] = [Color("#DCEFFF"), Color("#FFE4EC")]
+	var circles: Array[Color] = [Color("#BFE1FF"), Color("#FFCFDD")]
 	var descs: Array[String] = [
-		"Тёмно-синие волосы с небесными прядями, светлая накидка с голубым акцентом. В комнате — окно, стол с картой архипелага, полка и ковёр.",
-		"Каштаново-коралловые волосы, светлая туника с коралловым акцентом. В комнате — бумажный фонарик, катана на подставке, подушки и окно с облаками."
+		"Синие волосы, зелёные глаза и озорной хвостик. Вместо пиратов — Идзуми.",
+		"Розовые волосы, звёздная заколка и румянец. Вместо моряков — Акари."
 	]
 	var btn_labels: Array[String] = ["Выбрать Идзуми", "Выбрать Акари"]
 	var now: float = _now_t()
@@ -1428,172 +1463,23 @@ func _modal_faction(panel: Rect2, pal: Dictionary) -> void:
 		var ps: float = _press_scale(id)
 		_begin_scale(cr.get_center(), ps)
 		_card(cr, pal["active"] as Color, 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 5, Vector2(0.0, 3.0))
-		var room_rect: Rect2 = Rect2(cr.position.x + 16.0, cr.position.y + 16.0, cr.size.x - 32.0, 224.0)
-		_draw_heroine_room(room_rect, hero_ids[i], now)
-		_label(Vector2(cr.get_center().x, cr.position.y + 268.0), titles[i], 22, text, HORIZONTAL_ALIGNMENT_CENTER)
-		_label(Vector2(cr.get_center().x, cr.position.y + 290.0), rooms[i], 13, accent, HORIZONTAL_ALIGNMENT_CENTER)
-		_wrap(Rect2(cr.position.x + 22.0, cr.position.y + 302.0, cr.size.x - 44.0, 52.0), descs[i], 12, muted, 3, HORIZONTAL_ALIGNMENT_CENTER)
+		var ph: float = 262.0
+		var pa: Rect2 = Rect2(cr.position.x + 18.0, cr.position.y + 16.0, cr.size.x - 36.0, ph)
+		_card(pa, backdrops[i], 18)
+		draw_circle(Vector2(pa.get_center().x, pa.position.y + pa.size.y * 0.62), pa.size.x * 0.36, circles[i])
+		var area: Rect2 = Rect2(pa.position.x + 10.0, pa.position.y + 6.0, pa.size.x - 20.0, pa.size.y - 12.0)
+		if not _draw_hero_portrait(area, hero_ids[i], now + float(i) * 0.9):
+			var col: Color = Color("#5B8FE8") if i == 0 else Color("#F08CA8")
+			draw_circle(area.get_center(), 74.0, col)
+			_label(Vector2(area.get_center().x, area.get_center().y + 20.0), String(titles[i]).substr(0, 1), 72, Color("#FFFFFF"), HORIZONTAL_ALIGNMENT_CENTER)
+		_label(Vector2(cr.get_center().x, pa.end.y + 34.0), titles[i], 26, text, HORIZONTAL_ALIGNMENT_CENTER)
+		_label(Vector2(cr.get_center().x, pa.end.y + 56.0), roles[i], 14, accent, HORIZONTAL_ALIGNMENT_CENTER)
+		_wrap(Rect2(cr.position.x + 24.0, pa.end.y + 66.0, cr.size.x - 48.0, 38.0), descs[i], 12, muted, 2, HORIZONTAL_ALIGNMENT_CENTER)
 		var btn_rect: Rect2 = Rect2(cr.position.x + 18.0, cr.end.y - 60.0, cr.size.x - 36.0, 46.0)
 		_btn(btn_rect, id, btn_labels[i], "primary" if i == 0 else "secondary", pal, {}, 16, false)
 		_end_scale()
 		_push_region(id, btn_rect)
 	_label(Vector2(cx, panel.end.y - 22.0), "Выбор сохраняется автоматически · уровень и плоды остаются при смене героини", 12, muted, HORIZONTAL_ALIGNMENT_CENTER)
-
-
-## Процедурная комната выбранной героини.
-func _draw_heroine_room(area: Rect2, hero_id: String, t: float) -> void:
-	if hero_id == "akari":
-		_draw_room_akari(area, t)
-	else:
-		_draw_room_izumi(area, t)
-
-
-func _draw_room_izumi(area: Rect2, t: float) -> void:
-	var wall: Color = Color("#CDEBFF")
-	var floor_col: Color = Color("#BFE3FF")
-	var accent: Color = Color("#3FB4F0")
-	var deep: Color = Color("#2B5FA8")
-	var wood: Color = Color("#C79A6B")
-	var white: Color = Color("#F7FBFF")
-	_card(area, wall, 18)
-	var floor_rect: Rect2 = Rect2(area.position.x + 4.0, area.position.y + area.size.y * 0.68, area.size.x - 8.0, area.size.y * 0.32 - 4.0)
-	_card(floor_rect, floor_col, 14)
-	# Окно слева: рама, небо, облака и солнце.
-	var wx: float = area.position.x + 26.0
-	var wy: float = area.position.y + 24.0
-	var ww: float = 118.0
-	var wh: float = 88.0
-	_card(Rect2(wx, wy, ww, wh), white, 8)
-	_card(Rect2(wx + 7.0, wy + 7.0, ww - 14.0, wh - 14.0), Color("#8FD8FF"), 8)
-	draw_circle(Vector2(wx + ww - 28.0, wy + 28.0), 10.0, Color("#FFE680"))
-	draw_circle(Vector2(wx + 34.0 + sin(t * 0.5) * 4.0, wy + 40.0), 10.0, Color(1.0, 1.0, 1.0, 0.9))
-	draw_circle(Vector2(wx + 48.0 + sin(t * 0.5) * 4.0, wy + 44.0), 8.0, Color(1.0, 1.0, 1.0, 0.9))
-	draw_line(Vector2(wx + ww * 0.5, wy + 7.0), Vector2(wx + ww * 0.5, wy + wh - 7.0), white, 5.0, true)
-	draw_line(Vector2(wx + 7.0, wy + wh * 0.5), Vector2(wx + ww - 7.0, wy + wh * 0.5), white, 5.0, true)
-	# Полка справа с книгами.
-	var sx: float = area.end.x - 96.0
-	var sy: float = area.position.y + 26.0
-	_card(Rect2(sx, sy, 70.0, 104.0), Color("#EAF6FF"), 8)
-	_card(Rect2(sx + 5.0, sy + 44.0, 60.0, 5.0), wood, 2)
-	_card(Rect2(sx + 5.0, sy + 82.0, 60.0, 5.0), wood, 2)
-	var books: Array[Color] = [deep, accent, Color("#F7FBFF"), Color("#FF9A86"), accent, white]
-	for i in range(6):
-		var bx: float = sx + 9.0 + float(i) * 8.4
-		var bh: float = 24.0 + float((i * 5) % 11)
-		var by: float = (sy + 44.0 if i < 3 else sy + 82.0) - bh
-		_card(Rect2(bx, by, 6.5, bh), books[i], 2)
-	# Стол с картой архипелага.
-	var tx: float = area.position.x + area.size.x * 0.34
-	var ty: float = area.position.y + 122.0
-	_card(Rect2(tx + 10.0, ty + 46.0, 8.0, 34.0), wood.darkened(0.18), 3)
-	_card(Rect2(tx + 124.0, ty + 46.0, 8.0, 34.0), wood.darkened(0.18), 3)
-	_card(Rect2(tx, ty, 142.0, 52.0), wood, 8)
-	_card(Rect2(tx + 8.0, ty + 6.0, 126.0, 40.0), Color("#F7FBFF"), 6)
-	# Острова и маршрут на карте.
-	var isl_pts: Array[Vector2] = [Vector2(tx + 28.0, ty + 30.0), Vector2(tx + 64.0, ty + 20.0), Vector2(tx + 96.0, ty + 34.0)]
-	for ip in isl_pts:
-		_ellipse(ip, 9.0, 5.0, Color("#79C97D"), 12)
-		_ellipse(ip + Vector2(1.0, -1.0), 4.0, 2.0, Color("#9AD99A"), 10)
-	draw_arc(Vector2(tx + 70.0, ty + 26.0), 44.0, -1.15, 0.95, 16, accent, 1.6, true)
-	draw_circle(Vector2(tx + 108.0, ty + 18.0), 2.6, Color("#F2A93B"))
-	# Ковёр на полу.
-	_ellipse(Vector2(area.get_center().x, area.position.y + area.size.y * 0.83), 128.0, 26.0, Color("#7FC8F0"), 22)
-	_ellipse(Vector2(area.get_center().x, area.position.y + area.size.y * 0.83), 100.0, 18.0, Color("#CDEBFF"), 22)
-	draw_arc(Vector2(area.get_center().x, area.position.y + area.size.y * 0.83), 112.0, 0.0, TAU, 26, accent, 2.0, true)
-	# Фигурка Идзуми в комнате.
-	var hc: Vector2 = Vector2(area.position.x + area.size.x * 0.20, area.position.y + area.size.y * 0.80)
-	var bob: float = sin(t * 1.8) * 2.0
-	_ellipse(hc + Vector2(-13.0, -34.0 + bob), 5.5, 15.0, deep, 12)
-	_ellipse(hc + Vector2(13.0, -34.0 + bob), 5.5, 15.0, deep, 12)
-	_ellipse(hc + Vector2(-13.0, -27.0 + bob), 3.0, 9.0, Color("#6FC4F2"), 10)
-	_ellipse(hc + Vector2(13.0, -27.0 + bob), 3.0, 9.0, Color("#6FC4F2"), 10)
-	_ellipse(hc + Vector2(0.0, -8.0 + bob), 19.0, 24.0, Color("#EAF6FF"), 16)
-	_ellipse(hc + Vector2(0.0, -4.0 + bob), 19.0, 22.0, Color("#FFFFFF"), 16)
-	draw_arc(hc + Vector2(0.0, -12.0 + bob), 14.0, 0.35, PI - 0.35, 12, accent, 3.0, true)
-	draw_circle(hc + Vector2(0.0, -44.0 + bob), 11.5, Color("#F2C9A0"))
-	draw_circle(hc + Vector2(0.0, -47.0 + bob), 12.0, deep)
-	draw_arc(hc + Vector2(0.0, -47.0 + bob), 11.0, PI * 1.04, TAU * 0.96, 12, Color("#6FC4F2"), 3.0, true)
-	draw_circle(hc + Vector2(10.0, -54.0 + bob), 3.2, accent)
-	draw_circle(hc + Vector2(-4.0, -43.0 + bob), 1.6, Color("#17232E"))
-	draw_circle(hc + Vector2(4.0, -43.0 + bob), 1.6, Color("#17232E"))
-	# Голубой акцент — подвесной фонарик у окна.
-	draw_line(Vector2(area.position.x + 168.0, area.position.y), Vector2(area.position.x + 168.0, area.position.y + 26.0), deep, 2.0, true)
-	draw_circle(Vector2(area.position.x + 168.0, area.position.y + 34.0), 9.0, accent)
-	draw_circle(Vector2(area.position.x + 166.0, area.position.y + 31.0), 3.0, Color("#EBF8FF"))
-
-
-func _draw_room_akari(area: Rect2, t: float) -> void:
-	var wall: Color = Color("#FFE4D6")
-	var floor_col: Color = Color("#FFD0BE")
-	var accent: Color = Color("#FF7B6B")
-	var hair: Color = Color("#B65A3C")
-	var hair_l: Color = Color("#F08D70")
-	var white: Color = Color("#FFF7EF")
-	_card(area, wall, 18)
-	var floor_rect: Rect2 = Rect2(area.position.x + 4.0, area.position.y + area.size.y * 0.68, area.size.x - 8.0, area.size.y * 0.32 - 4.0)
-	_card(floor_rect, floor_col, 14)
-	# Окно с облаками справа.
-	var wx: float = area.end.x - 128.0
-	var wy: float = area.position.y + 24.0
-	var ww: float = 104.0
-	var wh: float = 86.0
-	_card(Rect2(wx, wy, ww, wh), white, 8)
-	_card(Rect2(wx + 7.0, wy + 7.0, ww - 14.0, wh - 14.0), Color("#FFC9A8"), 8)
-	draw_circle(Vector2(wx + 30.0, wy + 28.0), 9.0, Color("#FFE6A8"))
-	var drift: float = sin(t * 0.45) * 5.0
-	draw_circle(Vector2(wx + 56.0 + drift, wy + 46.0), 11.0, Color(1.0, 1.0, 1.0, 0.92))
-	draw_circle(Vector2(wx + 72.0 + drift, wy + 50.0), 9.0, Color(1.0, 1.0, 1.0, 0.92))
-	draw_circle(Vector2(wx + 42.0 + drift, wy + 51.0), 7.5, Color(1.0, 1.0, 1.0, 0.92))
-	draw_line(Vector2(wx + ww * 0.5, wy + 7.0), Vector2(wx + ww * 0.5, wy + wh - 7.0), white, 5.0, true)
-	draw_line(Vector2(wx + 7.0, wy + wh * 0.5), Vector2(wx + ww - 7.0, wy + wh * 0.5), white, 5.0, true)
-	# Бумажный фонарик под потолком.
-	var lc: Vector2 = Vector2(area.position.x + 148.0, area.position.y + 46.0)
-	var sway: float = sin(t * 1.3) * 0.06
-	lc += Vector2(sin(sway) * 14.0, 0.0)
-	draw_line(Vector2(area.position.x + 148.0, area.position.y), lc + Vector2(0.0, -22.0), hair, 2.4, true)
-	draw_circle(lc, 30.0, Color(1.0, 0.88, 0.70, 0.28))
-	_ellipse(lc, 16.0, 21.0, Color("#FFF6E0"), 18)
-	draw_arc(lc, 11.0, 0.0, TAU, 16, Color("#E8B98F"), 1.4, true)
-	draw_line(lc + Vector2(-13.0, -8.0), lc + Vector2(13.0, -8.0), Color("#E8B98F"), 1.4, true)
-	draw_line(lc + Vector2(-15.0, 2.0), lc + Vector2(15.0, 2.0), Color("#E8B98F"), 1.4, true)
-	draw_line(lc + Vector2(-11.0, 11.0), lc + Vector2(11.0, 11.0), Color("#E8B98F"), 1.4, true)
-	_card(Rect2(lc.x - 8.0, lc.y - 24.0, 16.0, 5.0), hair, 2)
-	_card(Rect2(lc.x - 8.0, lc.y + 19.0, 16.0, 5.0), hair, 2)
-	# Катана на подставке слева.
-	var kx: float = area.position.x + 34.0
-	var ky: float = area.position.y + 118.0
-	_card(Rect2(kx, ky + 36.0, 96.0, 7.0), Color("#8A5A3C"), 3)
-	_card(Rect2(kx + 14.0, ky + 10.0, 7.0, 34.0), Color("#8A5A3C"), 3)
-	_card(Rect2(kx + 72.0, ky + 10.0, 7.0, 34.0), Color("#8A5A3C"), 3)
-	# Клинок и рукоять на подставке.
-	draw_line(Vector2(kx + 22.0, ky + 16.0), Vector2(kx + 78.0, ky - 2.0), Color("#EAF1F7"), 5.0, true)
-	draw_line(Vector2(kx + 24.0, ky + 15.4), Vector2(kx + 76.0, ky - 1.6), Color("#FFFFFF"), 1.8, true)
-	draw_line(Vector2(kx + 10.0, ky + 20.0), Vector2(kx + 24.0, ky + 15.6), Color("#3E3A4E"), 6.0, true)
-	draw_line(Vector2(kx + 12.0, ky + 19.4), Vector2(kx + 21.0, ky + 16.5), accent, 2.0, true)
-	draw_line(Vector2(kx + 22.0, ky + 9.0), Vector2(kx + 26.0, ky + 23.0), Color("#F2A93B"), 3.0, true)
-	# Подушки на полу.
-	var floor_y: float = area.position.y + area.size.y * 0.82
-	var pcx: float = area.get_center().x + 36.0
-	_card(Rect2(pcx - 66.0, floor_y - 20.0, 64.0, 40.0), Color("#FF9A86"), 16)
-	_card(Rect2(pcx + 6.0, floor_y - 26.0, 70.0, 42.0), Color("#FFC2A8"), 16)
-	_card(Rect2(pcx - 34.0, floor_y - 8.0, 48.0, 34.0), Color("#FFF3E6"), 14)
-	draw_circle(Vector2(pcx - 32.0, floor_y), 3.0, accent)
-	draw_circle(Vector2(pcx + 41.0, floor_y - 5.0), 3.0, hair)
-	draw_circle(Vector2(pcx - 10.0, floor_y + 9.0), 2.6, Color("#F2A93B"))
-	# Фигурка Акари в комнате.
-	var hc: Vector2 = Vector2(area.position.x + area.size.x * 0.28, area.position.y + area.size.y * 0.78)
-	var bob: float = sin(t * 1.8 + 1.0) * 2.0
-	_ellipse(hc + Vector2(0.0, -36.0 + bob), 14.0, 14.0, hair, 16)
-	_ellipse(hc + Vector2(0.0, -8.0 + bob), 20.0, 24.0, white, 16)
-	_ellipse(hc + Vector2(0.0, -4.0 + bob), 14.0, 19.0, Color("#FFE9D8"), 14)
-	draw_line(hc + Vector2(-15.0, -8.0 + bob), hc + Vector2(15.0, -6.0 + bob), accent, 4.0, true)
-	draw_line(hc + Vector2(-9.0, -16.0 + bob), hc + Vector2(-2.0, -23.0 + bob), accent, 2.5, true)
-	draw_circle(hc + Vector2(0.0, -44.0 + bob), 11.5, Color("#F2C9A0"))
-	draw_circle(hc + Vector2(0.0, -47.0 + bob), 12.0, hair)
-	draw_arc(hc + Vector2(0.0, -47.0 + bob), 11.0, PI * 1.04, TAU * 0.96, 12, hair_l, 3.2, true)
-	draw_circle(hc + Vector2(9.5, -55.0 + bob), 3.6, accent)
-	draw_circle(hc + Vector2(-4.0, -43.0 + bob), 1.6, Color("#17232E"))
-	draw_circle(hc + Vector2(4.0, -43.0 + bob), 1.6, Color("#17232E"))
 
 
 # ---------------------------------------------------------------------------
@@ -1646,15 +1532,20 @@ func _modal_character(panel: Rect2, pal: Dictionary) -> void:
 	var right: Rect2 = Rect2(left.end.x + 20.0, top, panel.end.x - 28.0 - (left.end.x + 20.0), col_h)
 	_card(right, pal["active"] as Color, 22)
 	var rx: float = right.position.x + 18.0
-	# Смена героини без потери уровня и плодов.
+	# Смена героини без потери уровня и плодов: фото текущей героини + кнопки.
 	_label(Vector2(rx, right.position.y + 32.0), "Героиня: %s" % hero_title, 16, pal["text"] as Color)
+	var port_w: float = 74.0
+	var port_rect: Rect2 = Rect2(right.end.x - port_w - 12.0, right.position.y + 8.0, port_w, 74.0)
+	_card(port_rect, pal["card"] as Color, 16)
+	if not _draw_hero_portrait(Rect2(port_rect.position.x + 4.0, port_rect.position.y + 4.0, port_rect.size.x - 8.0, port_rect.size.y - 8.0), p.selected_hero, _now_t(), 1.2):
+		_label_rect(port_rect, hero_title.substr(0, 1), 30, pal["accent"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
 	var hgap: float = 8.0
-	var hbw: float = (right.size.x - 30.0 - hgap) * 0.5
+	var hbw: float = (right.size.x - 30.0 - hgap - port_w - 6.0) * 0.5
 	var hby: float = right.position.y + 42.0
 	_btn(Rect2(rx - 4.0, hby, hbw, 34.0), "hero_izumi", "Идзуми", "primary" if p.selected_hero != "akari" else "secondary", pal, {}, 13)
 	_btn(Rect2(rx - 4.0 + hbw + hgap, hby, hbw, 34.0), "hero_akari", "Акари", "primary" if p.selected_hero == "akari" else "secondary", pal, {}, 13)
-	_label(Vector2(rx, right.position.y + 96.0), "Смена героини сохраняет уровень, плоды и техники", 11, pal["muted"] as Color)
-	var ty: float = right.position.y + 108.0
+	_label(Vector2(rx, right.position.y + 96.0), "Смена сохраняет уровень, плоды и техники", 11, pal["muted"] as Color)
+	var ty: float = right.position.y + 106.0
 	var tech_defs: Array[Dictionary] = [
 		{"key": "aura", "name": "Аура", "on": p.aura_active},
 		{"key": "instinct", "name": "Инстинкт", "on": p.instinct_active},

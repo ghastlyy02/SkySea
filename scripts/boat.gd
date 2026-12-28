@@ -18,6 +18,21 @@ var bob_time: float = 0.0
 var wake: Array[Dictionary] = []
 var wake_timer: float = 0.0
 var _redraw_accum: float = 0.0
+var _hero_portrait: Texture2D = null
+var _hero_portrait_key: String = ""
+
+
+func _refresh_hero_portrait() -> void:
+	var key: String = "izumi"
+	if game != null and game.player != null:
+		key = Player.normalize_hero(game.player.selected_hero)
+	if _hero_portrait_key == key and (_hero_portrait != null or not ResourceLoader.exists("res://assets/hero_%s.png" % key)):
+		return
+	_hero_portrait_key = key
+	_hero_portrait = null
+	var path: String = "res://assets/hero_%s.png" % key
+	if ResourceLoader.exists(path):
+		_hero_portrait = load(path) as Texture2D
 
 
 static func all_types() -> Array[Dictionary]:
@@ -193,11 +208,21 @@ func _draw() -> void:
 		draw_line(Vector2(-12, -7), Vector2(8, 0), Color("#F4FBFF"), 2.0, true)
 		draw_line(Vector2(-12, 7), Vector2(8, 0), Color("#F4FBFF"), 2.0, true)
 	if boarded and game != null:
-		var pcol: Color = Color("#2F6F9E")
-		if game.player != null:
-			pcol = game.player.hero_accent_color()
-		draw_circle(Vector2(-2, -1), 10.0, pcol)
-		draw_circle(Vector2(-2, -7), 7.0, Color("#F2C9A0"))
+		_refresh_hero_portrait()
+		if _hero_portrait != null:
+			var ts: Vector2 = _hero_portrait.get_size()
+			var hh: float = 46.0
+			var hw: float = hh * ts.x / maxf(ts.y, 1.0)
+			if hw > 60.0:
+				hw = 60.0
+				hh = hw * ts.y / maxf(ts.x, 1.0)
+			draw_texture_rect(_hero_portrait, Rect2(-2.0 - hw * 0.5, -3.0 - hh, hw, hh), false)
+		else:
+			var pcol: Color = Color("#2F6F9E")
+			if game.player != null:
+				pcol = game.player.hero_accent_color()
+			draw_circle(Vector2(-2, -1), 10.0, pcol)
+			draw_circle(Vector2(-2, -7), 7.0, Color("#F2C9A0"))
 		draw_line(Vector2(13, -3), Vector2(28, -12), Color("#E8F4FF"), 3.0, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if boarded and game != null:
