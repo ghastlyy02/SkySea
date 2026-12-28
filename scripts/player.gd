@@ -13,8 +13,15 @@ var faction: String = ""
 var stat_points: int = 0
 var stats: Dictionary = {"melee": 1, "defense": 1, "sword": 1, "fruit": 1}
 var current_fruit: String = ""
+var eaten_fruit_id: String = ""
+var held_fruit_id: String = ""
 var fruit_mastery: Dictionary = {}
 var sword_mastery: float = 0.0
+var owned_swords: Array[String] = []
+var equipped_sword: String = ""
+var active_slot: String = "fight"
+var sword_skill_cd: Array[float] = [0.0, 0.0]
+var sword_skill_max_cd: Array[float] = [1.0, 1.0]
 var fruit_inventory: Array[String] = []
 var owned_boats: Array[String] = ["sloop"]
 var active_boat_type: String = "sloop"
@@ -127,6 +134,88 @@ func has_fruit() -> bool:
 	return current_fruit != ""
 
 
+func has_sword() -> bool:
+	return equipped_sword != "" and not SwordData.sword(equipped_sword).is_empty()
+
+
+func can_select_slot(slot_id: String) -> bool:
+	if slot_id == "fight":
+		return true
+	if slot_id == "sword":
+		return has_sword()
+	if slot_id == "fruit":
+		return has_fruit()
+	return false
+
+
+func select_slot(slot_id: String) -> bool:
+	if not can_select_slot(slot_id):
+		if slot_id == "sword":
+			return false
+		if slot_id == "fruit":
+			return false
+		return false
+	if active_slot == slot_id:
+		return true
+	active_slot = slot_id
+	combo_index = 0
+	combo_window = 0.0
+	attack_lock = 0.0
+	queue_redraw()
+	return true
+
+
+func is_ice_trident_mode() -> bool:
+	return active_slot == "fruit" and current_fruit == "ice"
+
+
+func get_sword_skill_cooldown(slot: int) -> float:
+	if slot < 0 or slot >= sword_skill_cd.size():
+		return 0.0
+	return sword_skill_cd[slot]
+
+
+func get_active_skill_info(slot: int) -> Dictionary:
+	if active_slot == "sword":
+		var sdata: Dictionary = SwordData.sword(equipped_sword)
+		if sdata.is_empty():
+			return {}
+		var sskills: Array = sdata.get("skills", []) as Array
+		if slot < 0 or slot >= sskills.size():
+			return {}
+		var sw_sk: Dictionary = (sskills[slot] as Dictionary).duplicate()
+		sw_sk["name"] = String(sw_sk.get("name", "Навык"))
+		sw_sk["locked"] = false
+		sw_sk["source"] = "sword"
+		sw_sk["color"] = sw_sk.get("color", sdata.get("color", Color("#8CCBFF")))
+		if slot < sword_skill_cd.size():
+			sw_sk["cd"] = sword_skill_cd[slot]
+			sw_sk["cd_max"] = maxf(0.01, float(sword_skill_max_cd[slot]))
+		return sw_sk
+	if active_slot == "fruit" and current_fruit != "":
+		var fdata: Dictionary = FruitData.fruit(current_fruit)
+		if fdata.is_empty():
+			return {}
+		var fskills: Array = fdata.get("skills", []) as Array
+		if slot < 0 or slot >= fskills.size():
+			return {}
+		var fsk: Dictionary = (fskills[slot] as Dictionary).duplicate()
+		var mastery: float = get_fruit_mastery(current_fruit)
+		fsk["locked"] = mastery < FruitData.mastery_threshold(slot)
+		fsk["source"] = "fruit"
+		fsk["color"] = fdata.get("color", Color("#8CCBFF"))
+		var aim: Dictionary = FruitData.aim_info(String(fsk.get("kind", "")))
+		fsk["aim"] = String(aim.get("type", "aoe"))
+		fsk["range"] = float(aim.get("range", 150.0))
+		fsk["radius"] = float(aim.get("radius", 0.0))
+		fsk["half_angle"] = float(aim.get("half_angle", 0.0))
+		if slot < skill_cd.size():
+			fsk["cd"] = skill_cd[slot]
+			fsk["cd_max"] = maxf(0.01, float(skill_max_cd[slot]))
+		return fsk
+	return {}
+
+
 func is_flying() -> bool:
 	return flight_timer > 0.0
 
@@ -157,11 +246,15 @@ func add_fruit_mastery(fruit_id: String, amount: float) -> void:
 
 func set_current_fruit(fruit_id: String) -> void:
 	current_fruit = fruit_id
+	eaten_fruit_id = fruit_id
 	if fruit_id != "" and not fruit_mastery.has(fruit_id):
 		fruit_mastery[fruit_id] = 0.0
 	for i in range(3):
 		skill_cd[i] = 0.0
 		skill_max_cd[i] = 1.0
+	if fruit_id == "" and active_slot == "fruit":
+		active_slot = "fight"
+	queue_redraw()
 
 
 func set_home_point(island_id: String, pos: Vector2) -> void:
@@ -183,19 +276,26 @@ func _unhandled_input(event: InputEvent) -> void:
 		if ke.pressed and not ke.echo:
 			match ke.keycode:
 				KEY_Q:
-					try_dash()
+					if not game.dialogue_open:
+						try_dash()
 				KEY_SPACE:
-					try_jump()
+					if not game.dialogue_open:
+						try_jump()
 				KEY_Z:
-					use_skill(0)
+					if not game.dialogue_open:
+						use_skill(0)
 				KEY_X:
-					use_skill(1)
+					if not game.dialogue_open:
+						use_skill(1)
 				KEY_C:
-					use_skill(2)
+					if not game.dialogue_open:
+						use_skill(2)
 				KEY_E, KEY_F:
-					game.try_interact()
+					if not game.dialogue_open:
+						game.try_interact()
 				KEY_J, KEY_K:
-					attack()
+					if not game.dialogue_open:
+						attack()
 
 
 func _read_move_input() -> Vector2:
@@ -236,6 +336,13 @@ func _physics_process(delta: float) -> void:
 	for i in range(3):
 		if skill_cd[i] > 0.0:
 			skill_cd[i] = maxf(0.0, skill_cd[i] - delta)
+	for i in range(2):
+		if sword_skill_cd[i] > 0.0:
+			sword_skill_cd[i] = maxf(0.0, sword_skill_cd[i] - delta)
+	if active_slot == "sword" and not has_sword():
+		active_slot = "fight"
+	elif active_slot == "fruit" and current_fruit == "":
+		active_slot = "fight"
 	if dodge_charges < dodge_max_charges():
 		dodge_recharge_timer -= delta
 		if dodge_recharge_timer <= 0.0:
@@ -364,7 +471,7 @@ func _handle_water(delta: float) -> void:
 
 
 func try_dash() -> void:
-	if in_boat or game == null or game.is_modal_open() or not game.game_started or dead:
+	if in_boat or game == null or game.is_modal_open() or game.dialogue_open or not game.game_started or dead:
 		return
 	dodge_charges = min(dodge_charges, dodge_max_charges())
 	if dodge_charges <= 0:
@@ -390,7 +497,7 @@ func try_dash() -> void:
 
 
 func try_jump() -> void:
-	if in_boat or game == null or game.is_modal_open() or not game.game_started or dead:
+	if in_boat or game == null or game.is_modal_open() or game.dialogue_open or not game.game_started or dead:
 		return
 	if jump_height <= 0.0:
 		jump_vel = 255.0
@@ -413,43 +520,99 @@ func try_jump() -> void:
 
 
 func attack() -> void:
-	if in_boat or game == null or game.is_modal_open() or not game.game_started or dead or attack_lock > 0.08:
+	if in_boat or game == null or game.is_modal_open() or game.dialogue_open or not game.game_started or dead or attack_lock > 0.06:
 		return
+	var slot_mode: String = active_slot
+	if slot_mode == "sword" and not has_sword():
+		active_slot = "fight"
+		slot_mode = "fight"
+	elif slot_mode == "fruit" and current_fruit == "":
+		active_slot = "fight"
+		slot_mode = "fight"
 	if combo_window > 0.0:
 		combo_index = (combo_index + 1) % 3
 	else:
 		combo_index = 0
 	combo_window = 0.72
-	attack_lock = 0.25 if combo_index < 2 else 0.34
-	attack_anim = 0.27 if combo_index < 2 else 0.36
-	attack_timer = attack_lock
-	var mults: Array[float] = [1.0, 1.16, 1.68]
-	var ranges: Array[float] = [98.0, 108.0, 134.0]
-	var dmg: float = 16.0 + float(level) * 1.55 + float(int(stats.get("melee", 1))) * 3.1 + float(int(stats.get("sword", 1))) * 2.4 + sword_mastery * 0.13 + float(weapon_level) * 5.0
-	dmg *= mults[combo_index]
+	var is_ice: bool = slot_mode == "fruit" and current_fruit == "ice"
+	var base_dmg: float = 16.0 + float(level) * 1.55
+	var atk_range: float = 98.0
+	var slash_col: Color = Color("#E6F1FC")
+	var element: String = "physical"
+	var lock_time: float = 0.25
+	var range_mult: float = 1.0
+	var dmg_mult: float = 1.0
+	var stat_gain_sword: bool = false
+	match slot_mode:
+		"sword":
+			var sdata: Dictionary = SwordData.sword(equipped_sword)
+			if sdata.is_empty():
+				active_slot = "fight"
+				return
+			base_dmg = float(sdata.get("damage", 26.0)) + float(level) * 1.2 + float(int(stats.get("sword", 1))) * 4.2 + sword_mastery * 0.16 + float(weapon_level) * 4.0
+			atk_range = float(sdata.get("range", 118.0))
+			slash_col = sdata.get("color", Color("#E6F1FC")) as Color
+			lock_time = 0.21
+			range_mult = 1.0
+			dmg_mult = 1.12
+			stat_gain_sword = true
+		"fruit":
+			var fdata: Dictionary = FruitData.fruit(current_fruit)
+			base_dmg = 14.0 + float(level) * 1.3 + float(int(stats.get("fruit", 1))) * 3.6 + get_fruit_mastery(current_fruit) * 0.12
+			atk_range = 108.0
+			slash_col = fdata.get("color", Color("#8CCBFF")) as Color
+			element = "ice" if current_fruit == "ice" else "physical"
+			lock_time = 0.20
+			if is_ice:
+				atk_range = 122.0
+				slash_col = Color("#7CE8FF")
+				lock_time = 0.16
+		_:
+			base_dmg = 16.0 + float(level) * 1.55 + float(int(stats.get("melee", 1))) * 3.1 + float(weapon_level) * 1.5
+			atk_range = 98.0
+			slash_col = Color("#E6F1FC")
+			lock_time = 0.19
+			range_mult = 1.0
+	match combo_index:
+		1:
+			dmg_mult *= 1.16
+			lock_time += 0.02
+		2:
+			dmg_mult *= 1.68
+			range_mult *= 1.22
+			lock_time += 0.08
+	if is_ice:
+		slash_col = Color("#E6FBFF")
 	if aura_active:
-		dmg *= 1.38
-	var atk_range: float = ranges[combo_index]
+		base_dmg *= 1.30
+	atk_range *= range_mult
+	var dmg: float = base_dmg * dmg_mult
+	attack_lock = lock_time
+	attack_anim = maxf(0.18, lock_time + 0.04)
+	attack_timer = attack_lock
+	var third_opens: bool = combo_index == 2 and (slot_mode == "fight" or is_ice)
 	var hit_any: bool = false
-	var enemies_copy: Array[Enemy] = game.enemies.duplicate()
-	for enemy in enemies_copy:
+	var ei: int = game.enemies.size() - 1
+	while ei >= 0:
+		var enemy: Enemy = game.enemies[ei]
+		ei -= 1
 		if not is_instance_valid(enemy) or enemy.dead:
 			continue
 		var to_e: Vector2 = enemy.global_position - global_position
-		var dist: float = to_e.length()
-		if dist <= atk_range + enemy.body_radius:
-			if dist < 48.0 or facing.dot(to_e.normalized()) > 0.22:
-				var kb: Vector2 = to_e.normalized() * (150.0 if combo_index == 2 else 72.0)
-				enemy.take_damage(dmg, "physical", kb, 0.0, 0.18 if combo_index == 2 else 0.0)
+		var reach: float = atk_range + enemy.body_radius
+		if to_e.length_squared() <= reach * reach:
+			if to_e.length_squared() < 48.0 * 48.0 or facing.dot(to_e.normalized()) > 0.20:
+				var kb: Vector2 = to_e.normalized() * (155.0 if combo_index == 2 else 72.0)
+				enemy.take_damage(dmg, element, kb, 0.0, 0.18 if combo_index == 2 else 0.0, slot_mode, third_opens, false)
 				hit_any = true
-				sword_mastery += 0.55
+				if stat_gain_sword:
+					sword_mastery += 0.55
 	if hit_any:
-		game.fx.spawn_burst(global_position + facing * 46.0, Color("#D2E9FF"), 5, 150.0)
-	var slash_col: Color = Color("#E6F1FC")
-	if aura_active:
-		slash_col = Color("#B08CFF")
+		game.fx.spawn_burst(global_position + facing * 46.0, slash_col.lightened(0.25), 5, 150.0)
+	if is_ice:
+		# Ледяной трезубец: сияющие трёхзубые росчерки #7CE8FF / #E6FBFF.
+		game.fx.spawn_burst(global_position + facing * 42.0, Color("#E6FBFF"), 6, 150.0)
 	if combo_index == 2:
-		# Третий удар комбо: широкая серповидная дуга, ударная волна и тряска камеры.
 		game.fx.spawn_slash(global_position + facing * 22.0, facing.angle(), slash_col, atk_range * 1.18, 2.35, 0.34)
 		game.fx.spawn_slash(global_position + facing * 14.0, facing.angle() - 0.35, slash_col.lightened(0.35), atk_range * 0.86, 1.55, 0.28)
 		game.fx.spawn_shockwave(global_position, slash_col.lightened(0.12), atk_range * 1.16, 0.42)
@@ -457,15 +620,24 @@ func attack() -> void:
 		game.shake_camera(0.08, 8.5)
 	else:
 		game.fx.spawn_slash(global_position + facing * 24.0, facing.angle(), slash_col, atk_range, 1.25, 0.23)
+		if is_ice:
+			game.fx.spawn_slash(global_position + facing * 18.0, facing.angle() + 0.10, Color("#7CE8FF"), atk_range * 0.82, 1.45, 0.20)
+	game.save_game()
 
 
-func use_skill(slot: int) -> void:
-	if in_boat or game == null or game.is_modal_open() or not game.game_started or dead:
+func use_skill(slot: int, aim_dir: Vector2 = Vector2.ZERO, aim_point: Vector2 = Vector2.INF) -> void:
+	if in_boat or game == null or game.is_modal_open() or game.dialogue_open or not game.game_started or dead:
 		return
 	if slot < 0 or slot > 2:
 		return
+	if active_slot == "fight":
+		game.hud.toast("Выберите слот меча [2] или плода [3]")
+		return
+	if active_slot == "sword":
+		_use_sword_skill(slot, aim_dir, aim_point)
+		return
 	if current_fruit == "":
-		game.hud.toast("Нет физического плода")
+		game.hud.toast("Слот плода неактивен: сначала съешьте плод")
 		return
 	var mastery: float = get_fruit_mastery(current_fruit)
 	var threshold: float = FruitData.mastery_threshold(slot)
@@ -482,20 +654,70 @@ func use_skill(slot: int) -> void:
 	if slot >= skills.size():
 		return
 	var sk: Dictionary = skills[slot] as Dictionary
+	var aim: Dictionary = FruitData.aim_info(String(sk.get("kind", "")))
+	var srange: float = float(aim.get("range", 150.0))
+	var dir: Vector2 = aim_dir
+	if dir.length() < 0.05:
+		dir = game.get_auto_aim_direction(global_position, srange)
+	if dir.length() < 0.05:
+		dir = _read_move_input()
+	if dir.length() > 0.12:
+		dir = dir.normalized()
+		facing = dir
+	else:
+		dir = facing
+	var point: Vector2 = aim_point
+	if point == Vector2.INF and String(aim.get("type", "aoe")) == "aoe":
+		point = game.resolve_aim_point(global_position, dir, srange)
 	var cd: float = float(sk.get("cooldown", 3.0))
 	skill_cd[slot] = cd
 	skill_max_cd[slot] = cd
-	var dir: Vector2 = _read_move_input()
-	if dir.length() > 0.12:
-		facing = dir.normalized()
 	var before_mastery: float = mastery
 	add_fruit_mastery(current_fruit, 1.5)
-	game.cast_fruit_skill(current_fruit, slot, global_position, facing, self)
+	game.cast_fruit_skill(current_fruit, slot, global_position, dir, self, point)
 	for check_slot in range(3):
 		var th: float = FruitData.mastery_threshold(check_slot)
 		if before_mastery < th and get_fruit_mastery(current_fruit) >= th:
 			var unlocked_name: String = String(((skills[check_slot] as Dictionary).get("name", "Навык")))
 			game.hud.toast("Открыт навык: %s" % unlocked_name)
+	game.save_game()
+
+
+func _use_sword_skill(slot: int, aim_dir: Vector2, aim_point: Vector2) -> void:
+	if slot < 0 or slot > 1:
+		return
+	var sdata: Dictionary = SwordData.sword(equipped_sword)
+	if sdata.is_empty():
+		game.hud.toast("Сначала купите меч у Дилера мечей")
+		return
+	var sskills: Array = sdata.get("skills", []) as Array
+	if slot >= sskills.size():
+		return
+	var sk: Dictionary = sskills[slot] as Dictionary
+	var cd: float = float(sk.get("cooldown", 3.0))
+	if slot >= sword_skill_cd.size():
+		return
+	if sword_skill_cd[slot] > 0.0:
+		game.hud.toast("Навык меча перезаряжается: %.1f с" % sword_skill_cd[slot])
+		return
+	var srange: float = float(sk.get("range", 300.0))
+	var dir: Vector2 = aim_dir
+	if dir.length() < 0.05:
+		dir = game.get_auto_aim_direction(global_position, srange)
+	if dir.length() < 0.05:
+		dir = _read_move_input()
+	if dir.length() > 0.12:
+		dir = dir.normalized()
+		facing = dir
+	else:
+		dir = facing
+	var point: Vector2 = aim_point
+	if point == Vector2.INF and String(sk.get("aim", "linear")) == "aoe":
+		point = game.resolve_aim_point(global_position, dir, srange)
+	sword_skill_cd[slot] = cd
+	sword_skill_max_cd[slot] = cd
+	sword_mastery += 1.4
+	game.cast_sword_skill(equipped_sword, slot, global_position, dir, self, point)
 	game.save_game()
 
 
@@ -638,7 +860,7 @@ func leave_boat(drop_pos: Vector2) -> void:
 
 func to_save_dict() -> Dictionary:
 	return {
-		"version": 1,
+		"version": 2,
 		"level": level,
 		"xp": xp,
 		"coins": coins,
@@ -646,8 +868,13 @@ func to_save_dict() -> Dictionary:
 		"stats": stats.duplicate(true),
 		"stat_points": stat_points,
 		"current_fruit": current_fruit,
+		"eaten_fruit_id": eaten_fruit_id,
+		"held_fruit_id": held_fruit_id,
 		"fruit_mastery": fruit_mastery.duplicate(true),
 		"sword_mastery": sword_mastery,
+		"owned_swords": Array(owned_swords),
+		"equipped_sword": equipped_sword,
+		"active_slot": active_slot,
 		"fruit_storage": Array(fruit_inventory),
 		"owned_boats": Array(owned_boats),
 		"active_boat_type": active_boat_type,
@@ -673,12 +900,36 @@ func apply_save_dict(data: Dictionary) -> void:
 	var saved_stats: Dictionary = data.get("stats", {}) as Dictionary
 	for key in ["melee", "defense", "sword", "fruit"]:
 		stats[key] = maxi(1, int(saved_stats.get(key, 1)))
-	current_fruit = String(data.get("current_fruit", ""))
+	current_fruit = String(data.get("eaten_fruit_id", data.get("current_fruit", "")))
+	if current_fruit == "" or FruitData.fruit(current_fruit).is_empty():
+		current_fruit = ""
+	eaten_fruit_id = current_fruit
+	held_fruit_id = String(data.get("held_fruit_id", ""))
+	if held_fruit_id == "" or FruitData.fruit(held_fruit_id).is_empty():
+		held_fruit_id = ""
 	fruit_mastery = {}
 	var saved_mastery: Dictionary = data.get("fruit_mastery", {}) as Dictionary
 	for key in saved_mastery.keys():
 		fruit_mastery[String(key)] = maxf(0.0, float(saved_mastery[key]))
 	sword_mastery = maxf(0.0, float(data.get("sword_mastery", 0.0)))
+	owned_swords = []
+	var saved_swords: Array = data.get("owned_swords", []) as Array
+	for item in saved_swords:
+		var sid: String = String(item)
+		if sid != "" and not SwordData.sword(sid).is_empty() and not owned_swords.has(sid):
+			owned_swords.append(sid)
+	equipped_sword = String(data.get("equipped_sword", ""))
+	if equipped_sword != "" and not owned_swords.has(equipped_sword):
+		equipped_sword = ""
+	if equipped_sword == "" and not owned_swords.is_empty():
+		equipped_sword = owned_swords[0]
+	active_slot = String(data.get("active_slot", "fight"))
+	if not ["fight", "sword", "fruit"].has(active_slot):
+		active_slot = "fight"
+	if active_slot == "sword" and not has_sword():
+		active_slot = "fight"
+	if active_slot == "fruit" and current_fruit == "":
+		active_slot = "fight"
 	fruit_inventory = []
 	var saved_storage: Array = data.get("fruit_storage", []) as Array
 	for item in saved_storage:
@@ -719,6 +970,8 @@ func apply_save_dict(data: Dictionary) -> void:
 	dodge_charges = dodge_max_charges()
 	skill_cd = [0.0, 0.0, 0.0]
 	skill_max_cd = [1.0, 1.0, 1.0]
+	sword_skill_cd = [0.0, 0.0]
+	sword_skill_max_cd = [1.0, 1.0]
 
 
 func _ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:
@@ -827,19 +1080,110 @@ func _draw() -> void:
 	if not use_portrait:
 		draw_circle(Vector2(-18.0, body_y + 2.0), 5.5, hand_col)
 		draw_circle(Vector2(18.0, body_y + 2.0), 5.5, hand_col)
-	var sword_base: Vector2 = Vector2(18.0, body_y + 2.0)
-	var sword_tip: Vector2 = sword_base + facing * (38.0 + float(weapon_level) * 2.0) + Vector2(-facing.y, facing.x) * 8.0
-	draw_line(sword_base, sword_tip, Color("#E8F4FF"), 4.5, true)
-	draw_line(sword_base - Vector2(facing.y, -facing.x) * 5.0, sword_base + Vector2(facing.y, -facing.x) * 5.0, Color("#F2B84B"), 2.5, true)
+	var hand_r: Vector2 = Vector2(18.0, body_y + 2.0)
+	var hand_l: Vector2 = Vector2(-18.0, body_y + 2.0)
+	var fwd: Vector2 = facing if facing.length() > 0.1 else Vector2.RIGHT
+	var side: Vector2 = Vector2(-fwd.y, fwd.x)
+	if active_slot == "sword" and equipped_sword != "":
+		# Клинок из SwordData: форма и цвет зависят от купленного меча.
+		var sdata: Dictionary = SwordData.sword(equipped_sword)
+		var scol: Color = sdata.get("color", Color("#E8F4FF")) as Color
+		match equipped_sword:
+			"iron_mace":
+				var m_len: float = 52.0 + float(weapon_level) * 1.5
+				draw_line(hand_r, hand_r + fwd * m_len, Color("#8C7A66"), 5.0, true)
+				draw_circle(hand_r + fwd * m_len + side * 2.0, 10.5, scol)
+				draw_circle(hand_r + fwd * m_len - fwd * 2.0, 6.0, scol.lightened(0.25))
+			"pipe":
+				var p_len: float = 66.0 + float(weapon_level) * 1.5
+				draw_line(hand_r, hand_r + fwd * p_len, scol, 8.0, true)
+				draw_line(hand_r - side * 5.0, hand_r + side * 5.0, scol.darkened(0.25), 6.0, true)
+				draw_circle(hand_r + fwd * p_len, 6.5, scol.lightened(0.35))
+			"bo_staff":
+				var b_len: float = 74.0 + float(weapon_level) * 1.5
+				draw_line(hand_r - fwd * 24.0, hand_r + fwd * b_len, Color("#C9A86A"), 4.3, true)
+				draw_line(hand_r + fwd * b_len, hand_r + fwd * (b_len + 10.0), scol, 3.0, true)
+				draw_circle(hand_r + fwd * (b_len + 12.0), 4.5, scol.lightened(0.3))
+				draw_circle(hand_r - fwd * 24.0, 3.8, Color("#FFE680"))
+			"trident":
+				_draw_trident(hand_r, fwd, side, 58.0 + float(weapon_level) * 1.5, Color("#7CE8FF"), Color("#E6FBFF"))
+			"twin_blades":
+				var t_len: float = 36.0 + float(weapon_level) * 1.2
+				draw_line(hand_r, hand_r + fwd * t_len + side * 5.0, scol, 3.6, true)
+				draw_line(hand_l, hand_l + fwd * t_len - side * 5.0, scol.lightened(0.15), 3.6, true)
+			"triple_katana":
+				var k_len: float = 48.0 + float(weapon_level) * 1.4
+				draw_line(hand_r, hand_r + fwd * k_len + side * 7.0, scol, 3.2, true)
+				draw_line(hand_r, hand_r + fwd * (k_len + 4.0), scol.lightened(0.2), 3.4, true)
+				draw_line(hand_r, hand_r + fwd * k_len - side * 7.0, scol.darkened(0.12), 3.2, true)
+			"cutlass":
+				var c_len: float = 46.0 + float(weapon_level) * 1.5
+				var c_mid: Vector2 = hand_r + fwd * (c_len * 0.55)
+				var c_tip: Vector2 = hand_r + fwd * c_len + side * 10.0
+				draw_line(hand_r, c_mid, scol, 5.0, true)
+				draw_line(c_mid, c_tip, scol.lightened(0.2), 4.2, true)
+				draw_arc(hand_r + fwd * 2.0, 7.0, fwd.angle() + PI * 0.5, fwd.angle() + PI * 1.35, 10, Color("#F2B84B"), 2.4, true)
+			"spirit_blade":
+				var sp_len: float = 54.0 + float(weapon_level) * 2.0
+				var sp_glow: Color = scol
+				sp_glow.a = 0.32
+				draw_line(hand_r, hand_r + fwd * sp_len + side * 6.0, sp_glow, 14.0, true)
+				draw_line(hand_r, hand_r + fwd * sp_len + side * 6.0, scol, 4.8, true)
+				draw_circle(hand_r, 5.0, Color("#FFE680"))
+			_:
+				var s_len: float = 46.0 + float(weapon_level) * 2.0
+				draw_line(hand_r, hand_r + fwd * s_len + side * 6.0, scol, 4.4, true)
+				draw_line(hand_r, hand_r + fwd * s_len + side * 8.0, scol.lightened(0.4), 1.6, true)
+				draw_line(hand_r - side * 5.0, hand_r + side * 5.0, Color("#F2B84B"), 2.5, true)
+		# Плод в руке — единый процедурный рендерер.
+	elif active_slot == "fruit" and current_fruit == "ice":
+		# Ледяной кристальный трезубец #7CE8FF / #E6FBFF.
+		_draw_trident(hand_r, fwd, side, 50.0 + float(weapon_level) * 1.5, Color("#7CE8FF"), Color("#E6FBFF"))
+	elif active_slot == "fruit" and current_fruit != "":
+		FruitVisuals.draw_fruit_icon(self, current_fruit, Vector2(-20.0, body_y + 2.0), 34.0, bob_time)
+	else:
+		# Режим борьбы: обмотки на кулаках без оружия.
+		var wrap_col: Color = Color("#E8D2B0") if not is_akari else Color("#FFD9C4")
+		draw_arc(hand_r, 9.0, 0.0, TAU, 12, wrap_col, 3.4, true)
+		draw_arc(hand_l, 9.0, 0.0, TAU, 12, wrap_col, 3.4, true)
+		draw_circle(hand_r, 5.2, hand_col)
+		draw_circle(hand_l, 5.2, hand_col)
 	# Визуал удара.
 	if attack_anim > 0.0:
-		var progress: float = 1.0 - clampf(attack_anim / 0.36, 0.0, 1.0)
+		var anim_total: float = 0.36
+		if active_slot == "fruit" and current_fruit == "ice":
+			anim_total = 0.30
+		elif active_slot == "sword":
+			anim_total = 0.32
+		elif active_slot == "fight":
+			anim_total = 0.27
+		var progress: float = 1.0 - clampf(attack_anim / anim_total, 0.0, 1.0)
 		var col: Color = accent_col.lightened(0.45)
+		if active_slot == "fruit" and current_fruit == "ice":
+			col = Color("#7CE8FF")
+		elif active_slot == "sword":
+			col = (SwordData.sword(equipped_sword).get("color", Color("#E8F4FF")) as Color).lightened(0.15)
+		elif active_slot == "fruit" and current_fruit != "":
+			col = (FruitData.fruit(current_fruit).get("color", accent_col) as Color).lightened(0.3)
 		if aura_active:
 			col = Color("#B08CFF")
 		col.a = clampf(attack_anim * 3.2, 0.0, 0.9)
 		var radius: float = 55.0 + progress * 42.0
 		draw_arc(Vector2(0.0, body_y), radius, facing.angle() - 1.1, facing.angle() + 1.1, 20, col, 7.0, true)
-	# Плод в руке — единый процедурный рендерер.
-	if current_fruit != "":
-		FruitVisuals.draw_fruit_icon(self, current_fruit, Vector2(-20.0, body_y + 2.0), 34.0, bob_time)
+
+
+func _draw_trident(hand: Vector2, fwd: Vector2, side: Vector2, shaft_len: float, col_a: Color, col_b: Color) -> void:
+	# Древко и трёхзубая кристальная головка.
+	var glow: Color = col_a
+	glow.a = 0.26
+	draw_line(hand - fwd * 18.0, hand + fwd * shaft_len, glow, 9.0, true)
+	draw_line(hand - fwd * 18.0, hand + fwd * shaft_len, col_a, 3.6, true)
+	var head: Vector2 = hand + fwd * shaft_len
+	draw_line(head - side * 10.0, head + fwd * 16.0 - side * 10.0, col_a, 3.4, true)
+	draw_line(head + side * 10.0, head + fwd * 16.0 + side * 10.0, col_a, 3.4, true)
+	draw_line(head, head + fwd * 24.0, col_b, 4.2, true)
+	# Кристальные наконечники.
+	draw_colored_polygon(PackedVector2Array([head + fwd * 34.0, head + fwd * 20.0 - side * 5.0, head + fwd * 20.0 + side * 5.0]), col_b)
+	draw_colored_polygon(PackedVector2Array([head + fwd * 25.0 - side * 10.0, head + fwd * 12.0 - side * 14.0, head + fwd * 12.0 - side * 6.0]), col_a)
+	draw_colored_polygon(PackedVector2Array([head + fwd * 25.0 + side * 10.0, head + fwd * 12.0 + side * 14.0, head + fwd * 12.0 + side * 6.0]), col_a)
+	draw_circle(head, 4.0, col_b)

@@ -34,6 +34,9 @@ var stun_timer: float = 0.0
 var slow_timer: float = 0.0
 var flash_timer: float = 0.0
 var knockback_vel: Vector2 = Vector2.ZERO
+var combo_window: float = 0.0
+var combo_source_slot: String = ""
+var combo_count: int = 0
 var bob_time: float = 0.0
 var facing: Vector2 = Vector2.RIGHT
 var dead: bool = false
@@ -268,6 +271,11 @@ func _physics_process(delta: float) -> void:
 		slow_timer = maxf(0.0, slow_timer - delta)
 	if attack_timer > 0.0:
 		attack_timer = maxf(0.0, attack_timer - delta)
+	if combo_window > 0.0:
+		combo_window = maxf(0.0, combo_window - delta)
+		if combo_window <= 0.0:
+			combo_source_slot = ""
+			combo_count = 0
 	_update_cat_art()
 	if dead or game == null:
 		return
@@ -394,10 +402,21 @@ func _alert_nearby(radius: float) -> void:
 			other.attack_windup = 0.0
 
 
-func take_damage(amount: float, element: String = "physical", knockback: Vector2 = Vector2.ZERO, slow: float = 0.0, stun: float = 0.0) -> void:
+func take_damage(amount: float, element: String = "physical", knockback: Vector2 = Vector2.ZERO, slow: float = 0.0, stun: float = 0.0, source_slot: String = "", opens_combo: bool = false, is_skill: bool = false) -> void:
 	if dead:
 		return
+	var combo_hit: bool = combo_window > 0.0 and combo_source_slot != "" and source_slot != "" and source_slot != combo_source_slot
 	var dmg: float = maxf(1.0, amount)
+	if combo_hit:
+		dmg *= 1.25
+		combo_count += 1
+		combo_window = 1.15
+		combo_source_slot = source_slot
+		stun = stun + 0.55
+	elif opens_combo and source_slot != "":
+		combo_window = 1.15
+		combo_source_slot = source_slot
+		combo_count = 0
 	hp -= dmg
 	flash_timer = 0.16
 	hp_show_timer = 2.6
@@ -412,8 +431,16 @@ func take_damage(amount: float, element: String = "physical", knockback: Vector2
 	attack_windup = 0.0
 	if game != null:
 		if lod_tier == 0:
-			game.fx.spawn_damage(global_position + Vector2(0.0, -body_radius * 1.6), dmg, _element_color(element), is_boss or dmg > 45.0, element != "physical")
-			game.fx.spawn_burst(global_position, _element_color(element), 7, 170.0)
+			var col: Color = _element_color(element)
+			if combo_hit:
+				col = Color("#FFE680")
+			game.fx.spawn_damage(global_position + Vector2(0.0, -body_radius * 1.6), dmg, col, is_boss or dmg > 45.0 or combo_hit, element != "physical" or is_skill or combo_hit)
+			if combo_hit:
+				game.fx.spawn_combo_flash(global_position, Color("#FFE680"), body_radius * 2.4 + 34.0)
+				game.fx.spawn_combo_text(global_position + Vector2(0.0, -body_radius * 2.5 - 14.0), combo_count)
+				game.fx.spawn_burst(global_position, col, 5, 150.0)
+			else:
+				game.fx.spawn_burst(global_position, col, 7, 170.0)
 		_alert_nearby(120.0)
 	if hp <= 0.0:
 		_die()

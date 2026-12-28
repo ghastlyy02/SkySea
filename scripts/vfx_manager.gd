@@ -18,6 +18,7 @@ const K_INSTINCT := 7
 const K_AFTERIMAGE := 8
 const K_FRUIT_RING := 9
 const K_SPARK := 10
+const K_COMBO := 11
 
 var game: SkySeaMain = null
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -271,6 +272,29 @@ func spawn_fruit_vfx(fruit_id: String, slot: int, origin: Vector2, dir: Vector2,
 			spawn_burst(origin, color, 8 + slot * 2, 200.0, 3.4)
 
 
+func spawn_combo_flash(pos: Vector2, color: Color = Color("#FFE680"), radius: float = 96.0) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_COMBO, pos, color, radius, 0.34)
+	_ang[idx] = rng.randf_range(0.0, TAU)
+	_aux[idx] = 6.0
+
+
+func spawn_combo_text(pos: Vector2, count: int) -> void:
+	_wake()
+	if _n_life.size() != MAX_NUMBERS:
+		_alloc_pools()
+	var idx: int = _next_num
+	_next_num = (_next_num + 1) % MAX_NUMBERS
+	_n_pos[idx] = pos + Vector2(rng.randf_range(-8.0, 8.0), -10.0)
+	_n_life[idx] = 0.95
+	_n_lmax[idx] = 0.95
+	_n_size[idx] = 30.0
+	_n_vx[idx] = 0.0
+	_n_col[idx] = Color("#FFE680")
+	_n_text[idx] = "КОМБО x%d" % count
+	_num_active = mini(_num_active + 1, MAX_NUMBERS)
+
+
 func spawn_damage(pos: Vector2, amount: float, color: Color = Color.WHITE, crit: bool = false, skill: bool = false) -> void:
 	_wake()
 	if _n_life.size() != MAX_NUMBERS:
@@ -432,6 +456,18 @@ func _draw() -> void:
 					var fr: float = rad * (0.4 + 0.6 * t)
 					draw_arc(pos, fr, _ang[i] + time * 3.0, _ang[i] + time * 3.0 + PI * 1.4, 24, col, 5.0 * (1.0 - t * 0.5), true)
 					draw_arc(pos, fr * 0.7, -time * 4.0, -time * 4.0 + PI * 1.1, 18, Color(1.0, 1.0, 1.0, col.a * 0.7), 2.5, true)
+				K_COMBO:
+					# Вспышка стыковки комбо: яркое кольцо и скрещенные лучи.
+					col.a = clampf((1.0 - t) * 1.15, 0.0, 1.0)
+					var cr: float = rad * (0.35 + 0.65 * t)
+					var rot: float = _ang[i] + t * 1.4
+					draw_circle(pos, cr * 0.24 * (1.0 - t), Color(1.0, 1.0, 1.0, col.a * 0.55))
+					draw_arc(pos, cr, rot, rot + TAU, 28, col, 4.5 * (1.0 - t * 0.55), true)
+					draw_arc(pos, cr * 0.62, -rot, -rot + TAU, 20, Color(col.r, col.g, col.b, col.a * 0.7), 2.4, true)
+					var dx: Vector2 = Vector2(cos(rot), sin(rot)) * cr * 0.88
+					var dy: Vector2 = Vector2(-dx.y, dx.x)
+					draw_line(pos - dx, pos + dx, Color(1.0, 1.0, 0.92, col.a * 0.9), 3.0, true)
+					draw_line(pos - dy, pos + dy, Color(col.r, col.g, col.b, col.a * 0.85), 2.6, true)
 				_:
 					pass
 	if _n_life.size() == MAX_NUMBERS:

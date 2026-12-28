@@ -32,6 +32,8 @@ var _teal_col: Color = Color("#1E96D6")
 var _deep_soft: Color = Color(0.05, 0.36, 0.60, 0.22)
 var _teal_soft: Color = Color(0.12, 0.59, 0.84, 0.24)
 var _wave_col: Color = Color("#38B6E8")
+var _wave_soft: Color = Color(0.22, 0.71, 0.91, 0.10)
+var _deep_band: Color = Color(0.04, 0.29, 0.50, 0.16)
 var _foam_col: Color = Color("#EBF8FF")
 
 
@@ -84,6 +86,8 @@ func _process(delta: float) -> void:
 	_redraw_timer -= delta
 	if _redraw_timer <= 0.0:
 		_redraw_timer = REDRAW_INTERVAL
+		if not is_visible_in_tree():
+			return
 		_rebuild_geometry()
 		queue_redraw()
 
@@ -135,11 +139,9 @@ func _draw() -> void:
 		var bp: Vector2 = _blob_pos[i]
 		var br: float = _blob_radius[i]
 		var col_outer: Color = _teal_soft if i % 2 == 0 else _deep_soft
-		var col_inner: Color = _wave_col
-		col_inner.a = 0.10
 		draw_circle(bp, br, col_outer)
-		draw_circle(bp + Vector2(br * 0.18, -br * 0.08), br * 0.58, col_inner)
-	draw_rect(Rect2(0.0, h * 0.72, w, h * 0.28), Color(0.04, 0.29, 0.50, 0.16))
+		draw_circle(bp + Vector2(br * 0.18, -br * 0.08), br * 0.58, _wave_soft)
+	draw_rect(Rect2(0.0, h * 0.72, w, h * 0.28), _deep_band)
 	for i in range(WAVE_COUNT):
 		draw_polyline(_wave_pts[i], _wave_cols[i], 2.2, true)
 	for i in range(ARC_COUNT):

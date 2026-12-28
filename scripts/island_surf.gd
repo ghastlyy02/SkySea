@@ -125,12 +125,46 @@ func _build_dock_posts() -> void:
 			idx += 1
 
 
+func _in_view() -> bool:
+	var vp_node: Viewport = get_viewport()
+	if vp_node == null:
+		return true
+	var cam: Camera2D = vp_node.get_camera_2d()
+	if cam == null:
+		return true
+	var zoom_v: float = maxf(0.1, camera_safe_zoom(cam))
+	var vp: Vector2 = vp_node.get_visible_rect().size / zoom_v
+	var center: Vector2 = cam.get_screen_center_position()
+	var world_rect: Rect2 = Rect2(center - vp * 0.5, vp)
+	var cull_r: float = radius * 1.7 + 80.0
+	var away: Vector2 = global_position - world_rect.get_center()
+	var half: Vector2 = world_rect.size * 0.5
+	var dx: float = maxf(0.0, absf(away.x) - half.x)
+	var dy: float = maxf(0.0, absf(away.y) - half.y)
+	return dx * dx + dy * dy <= cull_r * cull_r
+
+
+func camera_safe_zoom(cam: Camera2D) -> float:
+	var z: Vector2 = cam.zoom
+	return (maxf(z.x, 0.01) + maxf(z.y, 0.01)) * 0.5
+
+
 func _process(delta: float) -> void:
 	_timer -= delta
-	if _timer <= 0.0:
-		_timer = REDRAW_INTERVAL
+	if _timer > 0.0:
+		return
+	_timer = REDRAW_INTERVAL
+	if not _in_view():
+		if visible:
+			visible = false
+		return
+	if not visible:
+		visible = true
 		_rebuild(REDRAW_INTERVAL)
 		queue_redraw()
+		return
+	_rebuild(REDRAW_INTERVAL)
+	queue_redraw()
 
 
 func _draw() -> void:

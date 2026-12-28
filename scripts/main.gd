@@ -11,7 +11,16 @@ const ENEMY_LOD_INTERVAL := 0.25
 const KILL_RESPAWN_DELAY := 25.0
 const CAMERA_OFFSET := Vector2(0.0, -26.0)
 const SPAWN_CLEAR_DIST := 260.0
-const HINT_UPDATE_INTERVAL := 0.1
+const HINT_UPDATE_INTERVAL := 1.0 / 12.0
+const ZOOM_MIN := 0.55
+const ZOOM_MAX := 2.35
+const DEFAULT_ZOOM := 0.92
+const DIALOGUE_ZOOM_MULT := 1.18
+const DIALOGUE_BLEND_TIME := 0.35
+const DIALOGUE_LEAVE_DIST := 190.0
+const NPC_INTERACT_DIST := 138.0
+const BOAT_INTERACT_DIST := 175.0
+const PICKUP_INTERACT_DIST := 96.0
 
 @onready var ocean_view: OceanView = $OceanLayer/Ocean
 @onready var camera: Camera2D = $Camera2D
@@ -53,6 +62,26 @@ var respawn_seq: int = 0
 var kills_since_save: int = 0
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
+# --- Камера / зум / кинематографичный диалог ---
+var user_zoom: float = DEFAULT_ZOOM
+var target_zoom: float = DEFAULT_ZOOM
+var _cam_blend: float = 0.0
+var _cam_blend_target: float = 0.0
+var _pinch_touches: Dictionary = {}
+var _pinch_last_dist: float = 0.0
+var dialogue_open: bool = false
+var dialogue_npc: Npc = null
+var dialogue_role: String = ""
+var dialogue_island: String = ""
+var dialogue_name: String = ""
+var dialogue_line_index: int = 0
+var dialogue_line: String = ""
+
+# --- Мировой прицел способностей ---
+var aim_preview: AimPreview = null
+var _pickup_sb: StyleBoxFlat = null
+var _ellipse_buf: PackedVector2Array = PackedVector2Array()
+
 
 func _ready() -> void:
 	rng.randomize()
@@ -78,14 +107,71 @@ func _ready() -> void:
 	game_started = player.faction != ""
 	_compass_level = player.level
 	_refresh_compass_target(false)
+	aim_preview = AimPreview.new()
+	add_child(aim_preview)
+	_pickup_sb = StyleBoxFlat.new()
+	_pickup_sb.bg_color = WorldData.palette()["card"] as Color
+	_pickup_sb.set_corner_radius_all(8)
+	user_zoom = DEFAULT_ZOOM
+	target_zoom = DEFAULT_ZOOM
 	if hud != null:
 		hud.bind_game(self)
 		if not game_started:
 			hud.open_modal("faction")
 	if camera != null:
+		camera.ignore_rotation = false
+		camera.rotation = 0.0
+		camera.zoom = Vector2(user_zoom, user_zoom)
 		camera.global_position = player.global_position + CAMERA_OFFSET
 		camera.reset_smoothing()
 	_update_enemy_activation()
+
+
+## Глобальный ввод камеры: pinch двумя пальцами по миру и колесо мыши.
+func _input(event: InputEvent) -> void:
+	if hud != null and (hud.is_modal_open() or not game_started):
+		return
+	if event is InputEventScreenTouch:
+		var te: InputEventScreenTouch = event as InputEventScreenTouch
+		if te.pressed:
+			var over_ui: bool = hud != null and hud.is_touch_ui_point(te.position)
+			if not over_ui:
+				_pinch_touches[te.index] = te.position
+				if _pinch_touches.size() >= 2:
+					_pinch_last_dist = _pinch_current_dist()
+		else:
+			_pinch_touches.erase(te.index)
+			if _pinch_touches.size() < 2:
+				_pinch_last_dist = 0.0
+	elif event is InputEventScreenDrag:
+		var de: InputEventScreenDrag = event as InputEventScreenDrag
+		if _pinch_touches.has(de.index):
+			_pinch_touches[de.index] = de.position
+			if _pinch_touches.size() >= 2:
+				var dist: float = _pinch_current_dist()
+				if _pinch_last_dist > 1.0 and dist > 1.0:
+					var factor: float = dist / _pinch_last_dist
+					target_zoom = clampf(target_zoom * factor, ZOOM_MIN, ZOOM_MAX)
+					user_zoom = target_zoom
+				_pinch_last_dist = dist
+	elif event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.pressed:
+			if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+				target_zoom = clampf(target_zoom * 1.08, ZOOM_MIN, ZOOM_MAX)
+				user_zoom = target_zoom
+			elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				target_zoom = clampf(target_zoom / 1.08, ZOOM_MIN, ZOOM_MAX)
+				user_zoom = target_zoom
+
+
+func _pinch_current_dist() -> float:
+	var keys: Array = _pinch_touches.keys()
+	if keys.size() < 2:
+		return 0.0
+	var a: Vector2 = _pinch_touches[keys[0]] as Vector2
+	var b: Vector2 = _pinch_touches[keys[1]] as Vector2
+	return a.distance_to(b)
 
 
 func _build_island_views() -> void:
@@ -657,37 +743,40 @@ func request_boat(island_id: String, type_id: String) -> String:
 # ---------------------------------------------------------------------------
 
 func _find_interaction() -> Dictionary:
-	if player == null:
+	if player == null or dialogue_open:
 		return {}
 	if player.in_boat:
 		return {"type": "leave_boat", "hint": "Сойти на берег"}
+	var ppos: Vector2 = player.global_position
 	var best: Dictionary = {}
-	var npc_best: float = 138.0
+	var npc_best_d2: float = NPC_INTERACT_DIST * NPC_INTERACT_DIST
 	for npc in npcs:
 		if not is_instance_valid(npc):
 			continue
-		var ndist: float = npc.global_position.distance_to(player.global_position)
-		if ndist < npc_best:
-			npc_best = ndist
+		var nd2: float = npc.global_position.distance_squared_to(ppos)
+		if nd2 < npc_best_d2:
+			npc_best_d2 = nd2
 			best = {"type": "npc", "npc": npc, "hint": "Говорить: %s" % npc.display_name}
-	var boat_best: float = 175.0
+	var boat_best_d2: float = BOAT_INTERACT_DIST * BOAT_INTERACT_DIST
 	for boat in boats:
 		if not is_instance_valid(boat) or boat.boarded:
 			continue
-		var bdist: float = boat.global_position.distance_to(player.global_position)
-		if bdist < boat_best:
-			boat_best = bdist
+		var bd2: float = boat.global_position.distance_squared_to(ppos)
+		if bd2 < boat_best_d2:
+			boat_best_d2 = bd2
 			best = {"type": "boat", "boat": boat, "hint": "Сесть в лодку"}
+	var pickup_best_d2: float = PICKUP_INTERACT_DIST * PICKUP_INTERACT_DIST
 	for i in range(pickups.size()):
 		var pk: Dictionary = pickups[i]
-		var pdist: float = (pk["pos"] as Vector2).distance_to(player.global_position)
-		if pdist < 96.0:
+		var pd2: float = (pk["pos"] as Vector2).distance_squared_to(ppos)
+		if pd2 < pickup_best_d2:
+			pickup_best_d2 = pd2
 			best = {"type": "pickup", "index": i, "hint": "Подобрать: %s" % FruitData.fruit_name(String(pk["fruit_id"]))}
 	return best
 
 
 func try_interact() -> void:
-	if player == null or hud == null or hud.is_modal_open() or not game_started:
+	if player == null or hud == null or hud.is_modal_open() or not game_started or dialogue_open:
 		return
 	var it: Dictionary = _find_interaction()
 	if it.is_empty():
@@ -718,21 +807,196 @@ func _leave_boat_to_shore() -> void:
 
 
 func _talk_to_npc(npc: Npc) -> void:
-	if npc == null:
+	if npc == null or player == null:
 		return
-	if npc.role == "home_point":
-		var hp: Vector2 = _landing_point(WorldData.island_by_id(npc.island_id), (npc.global_position - _island_center(npc.island_id)) + Vector2(0.0, 58.0))
-		player.set_home_point(npc.island_id, hp)
-		player.heal_full()
-		if hud != null:
-			hud.toast("Точка дома установлена: Центральный город")
-		if fx != null:
-			fx.spawn_ring(npc.global_position, Color("#8CCBFF"), 150.0, 0.55)
-			fx.spawn_burst(npc.global_position, Color("#CBE6FF"), 20, 220.0)
-		save_game()
+	if hud != null and hud.is_modal_open():
 		return
+	begin_dialogue(npc)
+
+
+func begin_dialogue(npc: Npc) -> void:
+	if npc == null or player == null or not game_started:
+		return
+	if hud != null and hud.is_modal_open():
+		return
+	if dialogue_open and dialogue_npc == npc:
+		return
+	dialogue_open = true
+	dialogue_npc = npc
+	dialogue_role = npc.role
+	dialogue_island = npc.island_id
+	dialogue_name = npc.display_name
+	dialogue_line_index = 0
+	dialogue_line = _dialogue_line_for(dialogue_role, 0)
+	_cam_blend_target = 1.0
+	if aim_preview != null:
+		aim_preview.clear_aim()
 	if hud != null:
-		hud.open_npc_modal(npc.role, npc.island_id, npc.display_name)
+		hud.on_dialogue_opened()
+	queue_redraw()
+
+
+func end_dialogue() -> void:
+	if not dialogue_open:
+		return
+	dialogue_open = false
+	dialogue_npc = null
+	dialogue_role = ""
+	dialogue_island = ""
+	dialogue_name = ""
+	dialogue_line_index = 0
+	dialogue_line = ""
+	_cam_blend_target = 0.0
+	if camera != null:
+		camera.rotation = 0.0
+	if aim_preview != null:
+		aim_preview.clear_aim()
+	if hud != null:
+		hud.on_dialogue_closed()
+	queue_redraw()
+
+
+func _dialogue_lines_for(role: String) -> Array:
+	match role:
+		"boat":
+			return [
+				"Лодки у причала всегда готовы. Выбирай корпус по душе и отправляйся в море.",
+				"Скорость важна в бою, а прочность — в шторм. Не забудь проверить свой выбор.",
+				"Новая лодка сразу появится у этого острова. Возвращайся, когда накопишь монет."
+			]
+		"fruit_spinner":
+			return [
+				"Барабан редкостей любит смелых! Один оборот — и в твоих руках новый плод.",
+				"Обычные, необычные, редкие и легендарные — каждый плод хранит три техники Z, X и C.",
+				"Съешь плод сразу или положи в сумку: физический плод можно хранить только один."
+			]
+		"sword_dealer":
+			return [
+				"Клинок должен продолжать руку. Смотри, что есть в моём арсенале сегодня.",
+				"У каждого меча свой характер и два навыка. Выбирай под свой стиль боя.",
+				"Говорят, с Громовержца падает особый боевой шест. Но и у меня он тоже найдётся."
+			]
+		"technique_teacher":
+			return [
+				"Сила приходит к тому, кто умеет её направлять. Аура, Инстинкт, Воздушный прыжок — выбирай.",
+				"Аура усиливает плоды, Инстинкт даёт рывки и уклонение, а прыжок поднимает над землёй.",
+				"Изученные техники можно включать и выключать в меню «Техники»."
+			]
+		"weapon_merchant":
+			return [
+				"Заточка делает меч острее и быстрее. Каждый следующий уровень стоит дороже.",
+				"Если раны дают о себе знать, я быстро поставлю тебя на ноги за скромную плату.",
+				"Хороший клинок — надёжный спутник в любом плавании."
+			]
+		"fruit_merchant":
+			return [
+				"Свежие плоды с самого моря! Каждый даёт свою стихию и три уникальных навыка.",
+				"Купленный плод отправится в сумку, а если она занята — в сундук.",
+				"Попробуй ледяной трезубец: быстрое комбо и лёд под ногами."
+			]
+		"home_point":
+			return [
+				"Здесь пульсирует тёплый свет Первого моря. Это твой дом, куда можно вернуться.",
+				"Активируй точку дома, и после поражения ты снова окажешься у этого фонтана.",
+				"Рядом с домом всегда спокойно. Восстанови силы и продолжай путь."
+			]
+		"arena":
+			return [
+				"Арена ждёт смельчаков! Гладиаторы уже разминаются у ворот.",
+				"Побеждай противников и возвращайся за наградой — испытание можно повторить.",
+				"Слава достаётся тому, кто не боится выйти на песок."
+			]
+		_:
+			return [
+				"Рад видеть тебя на этом острове. Осмотрись, здесь всегда найдётся дело.",
+				"Местные жители говорят, что в глубине острова неспокойно. Будь начеку.",
+				"Возьми задание в журнале — награда не заставит себя ждать."
+			]
+
+
+func _dialogue_line_for(role: String, index: int) -> String:
+	var lines: Array = _dialogue_lines_for(role)
+	if lines.is_empty():
+		return "..."
+	return String(lines[posmod(index, lines.size())])
+
+
+func dialogue_role_name() -> String:
+	match dialogue_role:
+		"boat":
+			return "Торговец лодок"
+		"fruit_spinner":
+			return "Крутильщик плодов"
+		"sword_dealer":
+			return "Дилер мечей"
+		"technique_teacher":
+			return "Учитель техник"
+		"weapon_merchant":
+			return "Торговец оружием"
+		"fruit_merchant":
+			return "Торговец плодами"
+		"home_point":
+			return "Точка дома"
+		"arena":
+			return "Распорядитель арены"
+		_:
+			return "Квестодатель"
+
+
+func dialogue_has_shop() -> bool:
+	return dialogue_role in ["boat", "fruit_spinner", "sword_dealer", "technique_teacher", "weapon_merchant", "fruit_merchant"]
+
+
+func dialogue_has_quest() -> bool:
+	return dialogue_role == "quest" or dialogue_role == "arena"
+
+
+func dialogue_action(action: String) -> void:
+	if not dialogue_open:
+		return
+	match action:
+		"talk":
+			dialogue_line_index += 1
+			dialogue_line = _dialogue_line_for(dialogue_role, dialogue_line_index)
+			if hud != null:
+				hud.queue_redraw()
+		"leave":
+			end_dialogue()
+		"quest":
+			var q_island: String = dialogue_island
+			var q_name: String = dialogue_name
+			end_dialogue()
+			if hud != null:
+				hud.open_modal("quest", q_island, q_name)
+		"shop":
+			var s_role: String = dialogue_role
+			var s_island: String = dialogue_island
+			var s_name: String = dialogue_name
+			end_dialogue()
+			if hud != null:
+				hud.open_npc_modal(s_role, s_island, s_name)
+		"home":
+			_apply_home_point_action()
+		_:
+			pass
+
+
+func _apply_home_point_action() -> void:
+	if player == null or dialogue_npc == null or not is_instance_valid(dialogue_npc):
+		return
+	var npc: Npc = dialogue_npc
+	var hp: Vector2 = _landing_point(WorldData.island_by_id(npc.island_id), (npc.global_position - _island_center(npc.island_id)) + Vector2(0.0, 58.0))
+	player.set_home_point(npc.island_id, hp)
+	player.heal_full()
+	if hud != null:
+		hud.toast("Точка дома установлена: %s" % String(WorldData.island_by_id(npc.island_id).get("name", "Центральный город")))
+	if fx != null:
+		fx.spawn_ring(npc.global_position, Color("#8CCBFF"), 150.0, 0.55)
+		fx.spawn_burst(npc.global_position, Color("#CBE6FF"), 20, 220.0)
+	dialogue_line = "Точка дома установлена. Теперь ты всегда сможешь вернуться сюда."
+	if hud != null:
+		hud.queue_redraw()
+	save_game()
 
 
 func _island_center(island_id: String) -> Vector2:
@@ -750,9 +1014,13 @@ func _pickup_fruit(index: int) -> void:
 	var fid: String = String(pk.get("fruit_id", ""))
 	if fid == "":
 		return
-	player.fruit_inventory.append(fid)
+	var was_held_empty: bool = player.held_fruit_id == ""
+	grant_fruit_item(fid, false)
 	if hud != null:
-		hud.toast("Подобран плод: %s (в сундук)" % FruitData.fruit_name(fid))
+		if was_held_empty:
+			hud.toast("Подобран плод: %s (в сумку — слот [4])" % FruitData.fruit_name(fid))
+		else:
+			hud.toast("Подобран плод: %s (в сундук)" % FruitData.fruit_name(fid))
 	if fx != null:
 		var fcol: Color = Color("#8CCBFF")
 		var fd: Dictionary = FruitData.fruit(fid)
@@ -1010,20 +1278,33 @@ func buy_fruit(fruit_id: String) -> String:
 	if player.coins < price:
 		return "Не хватает монет: нужно %d" % price
 	player.coins -= price
-	player.fruit_inventory.append(fruit_id)
-	if hud != null:
-		hud.toast("Куплен плод: %s (в сундук)" % String(fd.get("name", "Плод")))
+	grant_fruit_item(fruit_id, true)
 	save_game()
 	return ""
 
 
-func eat_fruit_from_storage(index: int) -> bool:
+## Правило 1 физического плода: пустая сумка получает плод, иначе он уходит в сундук.
+func grant_fruit_item(fruit_id: String, announce: bool = true) -> String:
 	if player == null:
-		return false
-	if index < 0 or index >= player.fruit_inventory.size():
-		return false
-	var fid: String = player.fruit_inventory[index]
-	player.fruit_inventory.remove_at(index)
+		return ""
+	if fruit_id == "" or FruitData.fruit(fruit_id).is_empty():
+		return ""
+	var into_bag: bool = player.held_fruit_id == ""
+	if into_bag:
+		player.held_fruit_id = fruit_id
+	else:
+		player.fruit_inventory.append(fruit_id)
+	if announce and hud != null:
+		if into_bag:
+			hud.toast("Получен плод: %s (в сумку — слот [4])" % FruitData.fruit_name(fruit_id))
+		else:
+			hud.toast("Получен плод: %s (в сундук)" % FruitData.fruit_name(fruit_id))
+	return "held" if into_bag else "storage"
+
+
+func _consume_fruit(fid: String) -> void:
+	if player == null or fid == "":
+		return
 	var old_fruit: String = player.current_fruit
 	if old_fruit != "":
 		player.fruit_inventory.append(old_fruit)
@@ -1038,6 +1319,16 @@ func eat_fruit_from_storage(index: int) -> bool:
 		fx.spawn_ring(player.global_position, fcol, 110.0, 0.45)
 		fx.spawn_burst(player.global_position, fcol, 14, 220.0)
 	save_game()
+
+
+func eat_fruit_from_storage(index: int) -> bool:
+	if player == null:
+		return false
+	if index < 0 or index >= player.fruit_inventory.size():
+		return false
+	var fid: String = player.fruit_inventory[index]
+	player.fruit_inventory.remove_at(index)
+	_consume_fruit(fid)
 	return true
 
 
@@ -1053,9 +1344,53 @@ func drop_fruit_from_storage(index: int) -> bool:
 	return true
 
 
+func drop_held_fruit() -> bool:
+	if player == null or player.held_fruit_id == "":
+		return false
+	var fid: String = player.held_fruit_id
+	player.held_fruit_id = ""
+	_drop_fruit_at_player(fid)
+	save_game()
+	return true
+
+
+func eat_held_fruit() -> bool:
+	if player == null or player.held_fruit_id == "":
+		return false
+	var fid: String = player.held_fruit_id
+	player.held_fruit_id = ""
+	_consume_fruit(fid)
+	return true
+
+
+func store_held_fruit() -> bool:
+	if player == null or player.held_fruit_id == "":
+		return false
+	var fid: String = player.held_fruit_id
+	player.held_fruit_id = ""
+	player.fruit_inventory.append(fid)
+	if hud != null:
+		hud.toast("Плод убран в сундук: %s" % FruitData.fruit_name(fid))
+	save_game()
+	return true
+
+
+func store_fruit_id(fruit_id: String) -> bool:
+	if player == null or fruit_id == "":
+		return false
+	if player.held_fruit_id == fruit_id:
+		return store_held_fruit()
+	if player.fruit_inventory.has(fruit_id):
+		save_game()
+		return true
+	return false
+
+
 func drop_fruit_id(fruit_id: String) -> bool:
 	if player == null:
 		return false
+	if player.held_fruit_id == fruit_id:
+		return drop_held_fruit()
 	var idx: int = player.fruit_inventory.find(fruit_id)
 	if idx < 0:
 		return false
@@ -1067,7 +1402,8 @@ func _drop_fruit_at_player(fid: String) -> void:
 		return
 	var pos: Vector2 = player.global_position + player.facing * 42.0
 	if not _is_solid_ground(pos):
-		pos = _landing_point(WorldData.island_by_id(_nearest_island_id(player.global_position)), pos - _island_center(_nearest_island_id(player.global_position)))
+		var nid: String = _nearest_island_id(player.global_position)
+		pos = _landing_point(WorldData.island_by_id(nid), pos - _island_center(nid))
 	if not _is_solid_ground(pos):
 		pos = player.global_position
 	pickups.append({"pos": pos, "fruit_id": fid})
@@ -1081,10 +1417,58 @@ func _drop_fruit_at_player(fid: String) -> void:
 func eat_fruit_id(fruit_id: String) -> bool:
 	if player == null:
 		return false
+	if player.held_fruit_id == fruit_id:
+		return eat_held_fruit()
 	var idx: int = player.fruit_inventory.find(fruit_id)
 	if idx < 0:
 		return false
 	return eat_fruit_from_storage(idx)
+
+
+func buy_sword(sword_id: String) -> String:
+	if player == null:
+		return "Игрок не готов"
+	var sdata: Dictionary = SwordData.sword(sword_id)
+	if sdata.is_empty():
+		return "Неизвестный меч"
+	if player.owned_swords.has(sword_id):
+		return "Этот меч уже куплен"
+	var price: int = int(sdata.get("price", 0))
+	if player.coins < price:
+		return "Не хватает монет: нужно %s" % str(price)
+	player.coins -= price
+	player.owned_swords.append(sword_id)
+	if player.equipped_sword == "":
+		player.equipped_sword = sword_id
+	if player.active_slot == "fight":
+		player.select_slot("sword")
+	if hud != null:
+		hud.toast("Куплен меч: %s" % String(sdata.get("name", "Меч")))
+	if fx != null:
+		var scol: Color = sdata.get("color", Color("#E8F4FF")) as Color
+		fx.spawn_ring(player.global_position, scol, 120.0, 0.48)
+		fx.spawn_burst(player.global_position, scol.lightened(0.2), 16, 220.0)
+	player.queue_redraw()
+	save_game()
+	return ""
+
+
+func equip_sword(sword_id: String) -> String:
+	if player == null:
+		return "Игрок не готов"
+	if not player.owned_swords.has(sword_id):
+		return "Сначала купите меч"
+	var sdata: Dictionary = SwordData.sword(sword_id)
+	if sdata.is_empty():
+		return "Неизвестный меч"
+	if player.equipped_sword == sword_id:
+		return ""
+	player.equipped_sword = sword_id
+	if hud != null:
+		hud.toast("Экипирован меч: %s" % String(sdata.get("name", "Меч")))
+	player.queue_redraw()
+	save_game()
+	return ""
 
 
 func _technique_price(tech: String) -> int:
@@ -1216,6 +1600,17 @@ func on_enemy_killed(enemy: Enemy) -> void:
 		fx.spawn_damage(enemy.global_position + Vector2(0.0, -58.0), float(coin_gain), Color("#F2C14E"), enemy.is_boss)
 	if enemy.is_boss and hud != null:
 		hud.toast("Босс повержен: %s Lv.%d · +%d монет" % [enemy.display_name, enemy.level, coin_gain])
+	if enemy.kind == "thunderer" and player != null and not player.owned_swords.has("bo_staff"):
+		# С Громовержца выпадает Боевой шест.
+		player.owned_swords.append("bo_staff")
+		if player.equipped_sword == "":
+			player.equipped_sword = "bo_staff"
+		if hud != null:
+			hud.toast("Выпал меч: Боевой шест! (слот [2])")
+		if fx != null:
+			fx.spawn_ring(enemy.global_position, Color("#FFE680"), 170.0, 0.6)
+			fx.spawn_burst(enemy.global_position, Color("#FFE680"), 24, 300.0)
+		player.queue_redraw()
 	if player != null and active_quest_id != "" and active_quest_island == enemy.island_id:
 		_complete_active_quest(enemy)
 	var rdata: Dictionary = {"kind": enemy.kind, "name": enemy.display_name, "level": enemy.level}
@@ -1254,12 +1649,259 @@ func teleport_to_island(island_id: String) -> void:
 		fx.spawn_ring(dest, Color("#8C7BFF"), 160.0, 0.55)
 		fx.spawn_burst(dest, Color("#B8A6FF"), 22, 270.0)
 	if camera != null:
+		camera.rotation = 0.0
+		camera.zoom = Vector2(user_zoom, user_zoom)
 		camera.global_position = dest + CAMERA_OFFSET
 		camera.reset_smoothing()
 	spawn_boat(island_id, player.active_boat_type, true)
 	if hud != null:
 		hud.toast("Портальный переход: %s" % String(island.get("name", "")))
 	save_game()
+
+
+# ---------------------------------------------------------------------------
+# Прицеливание способностей и авто-цель
+# ---------------------------------------------------------------------------
+
+func _auto_aim_enemy(origin: Vector2, max_dist: float) -> Enemy:
+	var best: Enemy = null
+	var best_d2: float = max_dist * max_dist
+	for e in enemies:
+		if not is_instance_valid(e) or e.dead:
+			continue
+		var reach: float = max_dist + e.body_radius
+		var d2: float = e.global_position.distance_squared_to(origin)
+		if d2 <= reach * reach and d2 < best_d2:
+			best_d2 = d2
+			best = e
+	return best
+
+
+func get_auto_aim_direction(origin: Vector2, p_range: float) -> Vector2:
+	var e: Enemy = _auto_aim_enemy(origin, p_range)
+	if e == null:
+		return Vector2.ZERO
+	var to_e: Vector2 = e.global_position - origin
+	if to_e.length() < 0.1:
+		return Vector2.ZERO
+	return to_e.normalized()
+
+
+func resolve_aim_point(origin: Vector2, dir: Vector2, p_range: float) -> Vector2:
+	var d: Vector2 = dir
+	if d.length() < 0.01:
+		d = Vector2.RIGHT
+	d = d.normalized()
+	var best: Enemy = null
+	var best_d2: float = INF
+	for e in enemies:
+		if not is_instance_valid(e) or e.dead:
+			continue
+		var to_e: Vector2 = e.global_position - origin
+		var dist: float = to_e.length()
+		if dist > p_range + e.body_radius or dist < 0.1:
+			continue
+		if dist > 40.0 and d.dot(to_e / dist) < 0.35:
+			continue
+		var d2: float = dist * dist
+		if d2 < best_d2:
+			best_d2 = d2
+			best = e
+	if best != null:
+		return best.global_position
+	return origin + d * p_range
+
+
+func _snap_enemy_on_line(origin: Vector2, dir: Vector2, p_range: float, width: float) -> Enemy:
+	var perp: Vector2 = Vector2(-dir.y, dir.x)
+	var best: Enemy = null
+	var best_score: float = INF
+	for e in enemies:
+		if not is_instance_valid(e) or e.dead:
+			continue
+		var rel: Vector2 = e.global_position - origin
+		var along: float = rel.dot(dir)
+		if along < -e.body_radius or along > p_range + e.body_radius:
+			continue
+		var side: float = absf(rel.dot(perp))
+		if side > width + e.body_radius:
+			continue
+		if along > 40.0 and side > (along * 0.42 + e.body_radius):
+			continue
+		var score: float = side * 4.0 + along * 0.12
+		if score < best_score:
+			best_score = score
+			best = e
+	return best
+
+
+func _snap_enemy_in_cone(origin: Vector2, dir: Vector2, p_range: float, half_angle: float) -> Enemy:
+	var best: Enemy = null
+	var best_d2: float = INF
+	for e in enemies:
+		if not is_instance_valid(e) or e.dead:
+			continue
+		var to_e: Vector2 = e.global_position - origin
+		var dist: float = to_e.length()
+		if dist > p_range + e.body_radius:
+			continue
+		if dist > 36.0 and absf(dir.angle_to(to_e)) > half_angle + 0.16:
+			continue
+		var d2: float = dist * dist
+		if d2 < best_d2:
+			best_d2 = d2
+			best = e
+	return best
+
+
+func _compute_aim(slot: int, anchor_screen: Vector2, pointer_screen: Vector2) -> Dictionary:
+	if player == null:
+		return {}
+	var info: Dictionary = player.get_active_skill_info(slot)
+	if info.is_empty():
+		return {}
+	var kind: String = String(info.get("aim", "aoe"))
+	var p_range: float = maxf(40.0, float(info.get("range", 300.0)))
+	var p_radius: float = float(info.get("radius", 0.0))
+	var half: float = float(info.get("half_angle", 0.6))
+	var col: Color = info.get("color", Color("#8CCBFF")) as Color
+	var zoom_v: float = camera.zoom.x if camera != null else 1.0
+	zoom_v = maxf(zoom_v, 0.1)
+	var origin: Vector2 = player.global_position
+	var screen_off: Vector2 = pointer_screen - anchor_screen
+	var world_off: Vector2 = screen_off / zoom_v
+	var dir: Vector2 = world_off
+	if dir.length() < 1.0:
+		dir = player.facing
+	if dir.length() < 0.1:
+		dir = Vector2.RIGHT
+	dir = dir.normalized()
+	var snapped: bool = false
+	var point: Vector2 = origin
+	var self_aoe: bool = false
+	if kind == "linear":
+		var snap_e: Enemy = _snap_enemy_on_line(origin, dir, p_range, maxf(26.0, p_radius * 0.7))
+		if snap_e != null:
+			var se: Vector2 = snap_e.global_position - origin
+			if se.length() > 0.5:
+				dir = se.normalized()
+				point = origin + dir * minf(p_range, se.length())
+				snapped = true
+		if not snapped:
+			point = origin + dir * p_range
+	elif kind == "cone":
+		var cone_e: Enemy = _snap_enemy_in_cone(origin, dir, p_range, half)
+		if cone_e != null:
+			var ce: Vector2 = cone_e.global_position - origin
+			if ce.length() > 0.5:
+				dir = ce.normalized()
+				snapped = true
+		point = origin + dir * p_range
+	else:
+		self_aoe = p_radius >= p_range * 0.95
+		if self_aoe:
+			point = origin
+		else:
+			var want_dist: float = clampf(world_off.length(), 24.0, p_range)
+			point = origin + dir * want_dist
+	return {
+		"type": kind, "dir": dir, "point": point, "range": p_range,
+		"radius": p_radius, "half_angle": half, "color": col,
+		"snapped": snapped, "self_aoe": self_aoe
+	}
+
+
+func aim_preview_slot(slot: int, anchor_screen: Vector2, pointer_screen: Vector2, canceled: bool) -> void:
+	if aim_preview == null or player == null:
+		return
+	var c: Dictionary = _compute_aim(slot, anchor_screen, pointer_screen)
+	if c.is_empty():
+		aim_preview.clear_aim()
+		return
+	var origin: Vector2 = player.global_position
+	var kind: String = String(c["type"])
+	var point: Vector2 = c["point"] as Vector2
+	var dir: Vector2 = c["dir"] as Vector2
+	var p_range: float = float(c["range"])
+	var end_pos: Vector2 = point
+	if kind != "aoe":
+		end_pos = origin + dir * p_range
+	elif bool(c["self_aoe"]):
+		end_pos = origin
+	aim_preview.set_aim(kind, origin, end_pos, dir, p_range, float(c["radius"]), float(c["half_angle"]), c["color"] as Color, bool(c["snapped"]), canceled)
+
+
+func set_aim_preview(kind: String, origin: Vector2, end_pos: Vector2, dir: Vector2, p_range: float, radius: float, half_angle: float, color: Color, snapped: bool, canceled: bool = false) -> void:
+	if aim_preview != null:
+		aim_preview.set_aim(kind, origin, end_pos, dir, p_range, radius, half_angle, color, snapped, canceled)
+
+
+func clear_aim_preview() -> void:
+	if aim_preview != null:
+		aim_preview.clear_aim()
+
+
+func cast_slot_aimed(slot: int, anchor_screen: Vector2, pointer_screen: Vector2, canceled: bool) -> void:
+	if player == null:
+		return
+	if canceled:
+		clear_aim_preview()
+		return
+	if not game_started or player.dead or player.in_boat or dialogue_open or is_modal_open():
+		clear_aim_preview()
+		return
+	var c: Dictionary = _compute_aim(slot, anchor_screen, pointer_screen)
+	clear_aim_preview()
+	if c.is_empty():
+		return
+	var kind: String = String(c["type"])
+	var aim_point: Vector2 = Vector2.INF
+	if kind == "aoe":
+		aim_point = c["point"] as Vector2
+	player.use_skill(slot, c["dir"] as Vector2, aim_point)
+
+
+func tap_cast_slot(slot: int) -> void:
+	if player == null:
+		return
+	clear_aim_preview()
+	if not game_started or player.dead or player.in_boat or dialogue_open or is_modal_open():
+		return
+	var info: Dictionary = player.get_active_skill_info(slot)
+	if info.is_empty():
+		player.use_skill(slot)
+		return
+	var origin: Vector2 = player.global_position
+	var p_range: float = maxf(40.0, float(info.get("range", 300.0)))
+	var kind: String = String(info.get("aim", "aoe"))
+	var target_e: Enemy = _auto_aim_enemy(origin, p_range)
+	var dir: Vector2 = player.facing
+	if target_e != null:
+		var to_e: Vector2 = target_e.global_position - origin
+		if to_e.length() > 0.1:
+			dir = to_e.normalized()
+	if dir.length() < 0.1:
+		dir = Vector2.RIGHT
+	dir = dir.normalized()
+	var aim_point: Vector2 = Vector2.INF
+	if kind == "aoe":
+		var p_radius: float = float(info.get("radius", 0.0))
+		if p_radius >= p_range * 0.95:
+			aim_point = origin
+		elif target_e != null:
+			aim_point = target_e.global_position
+		else:
+			aim_point = origin + dir * p_range
+	player.use_skill(slot, dir, aim_point)
+
+
+func _clamp_aim_point(origin: Vector2, dir: Vector2, aim_point: Vector2, p_range: float, fallback_frac: float = 1.0) -> Vector2:
+	if aim_point != Vector2.INF and is_finite(aim_point.x) and is_finite(aim_point.y):
+		var rel: Vector2 = aim_point - origin
+		if rel.length() > p_range:
+			return origin + rel.normalized() * p_range
+		return aim_point
+	return origin + dir * p_range * fallback_frac
 
 
 # ---------------------------------------------------------------------------
@@ -1279,8 +1921,42 @@ func shake_camera(duration: float, strength: float) -> void:
 
 func _process(delta: float) -> void:
 	world_time += delta
+	if dialogue_open:
+		if dialogue_npc == null or not is_instance_valid(dialogue_npc) or player == null:
+			end_dialogue()
+		else:
+			var ld2: float = dialogue_npc.global_position.distance_squared_to(player.global_position)
+			if ld2 > DIALOGUE_LEAVE_DIST * DIALOGUE_LEAVE_DIST:
+				end_dialogue()
+	if _cam_blend != _cam_blend_target:
+		var step: float = delta / DIALOGUE_BLEND_TIME
+		if _cam_blend < _cam_blend_target:
+			_cam_blend = minf(_cam_blend_target, _cam_blend + step)
+		else:
+			_cam_blend = maxf(_cam_blend_target, _cam_blend - step)
 	if player != null and camera != null:
-		camera.global_position = player.global_position + CAMERA_OFFSET
+		target_zoom = clampf(target_zoom, ZOOM_MIN, ZOOM_MAX)
+		if not dialogue_open:
+			user_zoom = target_zoom
+		var eased: float = _cam_blend * _cam_blend * (3.0 - 2.0 * _cam_blend)
+		var vp: Vector2 = get_viewport_rect().size
+		var dzoom: float = clampf(user_zoom * DIALOGUE_ZOOM_MULT, ZOOM_MIN, ZOOM_MAX)
+		var cam_target_pos: Vector2 = player.global_position + CAMERA_OFFSET
+		if eased > 0.001:
+			var vw: float = vp.x / maxf(dzoom, 0.1)
+			var vh: float = vp.y / maxf(dzoom, 0.1)
+			# Героиня левее и чуть ниже центра; нижняя треть кадра свободна под карточку.
+			var dlg_pos: Vector2 = player.global_position + Vector2(vw * 0.10, -vh * 0.05)
+			cam_target_pos = cam_target_pos.lerp(dlg_pos, eased)
+		camera.global_position = cam_target_pos
+		if not dialogue_open:
+			camera.rotation = 0.0
+		var eff_zoom: float = lerpf(user_zoom, dzoom, eased)
+		var cur_z: float = camera.zoom.x
+		var new_z: float = lerpf(cur_z, eff_zoom, 1.0 - exp(-10.0 * delta))
+		if absf(new_z - eff_zoom) < 0.0005:
+			new_z = eff_zoom
+		camera.zoom = Vector2(new_z, new_z)
 		if shake_timer > 0.0:
 			shake_timer = maxf(0.0, shake_timer - delta)
 			var sk: float = clampf(shake_timer / maxf(shake_duration, 0.01), 0.0, 1.0)
@@ -1306,7 +1982,7 @@ func _process(delta: float) -> void:
 	hint_timer -= delta
 	if hint_timer <= 0.0:
 		hint_timer = HINT_UPDATE_INTERVAL
-		if game_started and not is_modal_open() and player != null:
+		if game_started and not is_modal_open() and not dialogue_open and player != null:
 			interaction_hint = String(_find_interaction().get("hint", ""))
 		else:
 			interaction_hint = ""
@@ -1372,7 +2048,7 @@ func _update_auto_board() -> void:
 	for boat in boats:
 		if not is_instance_valid(boat) or boat.boarded:
 			continue
-		if boat.global_position.distance_to(player.global_position) < 46.0:
+		if boat.global_position.distance_squared_to(player.global_position) < 46.0 * 46.0:
 			player.board_boat(boat)
 			break
 
@@ -1408,13 +2084,14 @@ func _update_respawns() -> void:
 # Проектили
 # ---------------------------------------------------------------------------
 
-func _launch_projectile(origin: Vector2, dir: Vector2, speed: float, color: Color, radius: float, damage: float, life: float, element: String, aoe: float = 0.0, pierce: bool = false, knockback: float = 120.0, slow: float = 0.0, stun: float = 0.0) -> void:
+func _launch_projectile(origin: Vector2, dir: Vector2, speed: float, color: Color, radius: float, damage: float, life: float, element: String, aoe: float = 0.0, pierce: bool = false, knockback: float = 120.0, slow: float = 0.0, stun: float = 0.0, source_slot: String = "fruit", is_skill: bool = true, opens_combo: bool = true) -> void:
 	if fx != null:
 		fx.wake()
 	projectiles.append({
 		"pos": origin, "vel": dir.normalized() * speed, "color": color, "radius": radius,
 		"damage": damage, "life": life, "element": element, "aoe": aoe, "pierce": pierce,
-		"knockback": knockback, "slow": slow, "stun": stun, "hit": {}, "exploded": false
+		"knockback": knockback, "slow": slow, "stun": stun, "hit": {}, "exploded": false,
+		"source_slot": source_slot, "is_skill": is_skill, "opens_combo": opens_combo
 	})
 
 
@@ -1439,15 +2116,19 @@ func _update_projectiles(delta: float) -> void:
 			var eid: int = enemy.get_instance_id()
 			if hit_map.has(eid):
 				continue
-			if enemy.global_position.distance_to(pos) > prad + enemy.body_radius:
+			var reach: float = prad + enemy.body_radius
+			if enemy.global_position.distance_squared_to(pos) > reach * reach:
 				continue
 			hit_map[eid] = true
 			var kb: Vector2 = vel.normalized() * float(p["knockback"])
-			enemy.take_damage(float(p["damage"]), String(p["element"]), kb, float(p["slow"]), float(p["stun"]))
+			var pslot: String = String(p.get("source_slot", "fruit"))
+			var pskill: bool = bool(p.get("is_skill", true))
+			var popen: bool = bool(p.get("opens_combo", true))
+			enemy.take_damage(float(p["damage"]), String(p["element"]), kb, float(p["slow"]), float(p["stun"]), pslot, popen, pskill)
 			var aoe: float = float(p["aoe"])
 			if aoe > 0.0 and not bool(p.get("exploded", false)):
 				p["exploded"] = true
-				_explode_at(pos, aoe, float(p["damage"]) * 0.65, String(p["element"]), float(p["knockback"]) * 0.8, p["color"] as Color)
+				_explode_at(pos, aoe, float(p["damage"]) * 0.65, String(p["element"]), float(p["knockback"]) * 0.8, p["color"] as Color, 0.0, 0.0, pslot, pskill, false)
 			if not bool(p["pierce"]):
 				removed = true
 				break
@@ -1455,7 +2136,7 @@ func _update_projectiles(delta: float) -> void:
 			var aoe2: float = float(p["aoe"])
 			if aoe2 > 0.0 and not bool(p.get("exploded", false)):
 				p["exploded"] = true
-				_explode_at(pos, aoe2, float(p["damage"]) * 0.65, String(p["element"]), float(p["knockback"]) * 0.8, p["color"] as Color)
+				_explode_at(pos, aoe2, float(p["damage"]) * 0.65, String(p["element"]), float(p["knockback"]) * 0.8, p["color"] as Color, 0.0, 0.0, String(p.get("source_slot", "fruit")), bool(p.get("is_skill", true)), false)
 			removed = true
 		if removed:
 			projectiles.remove_at(i)
@@ -1466,7 +2147,7 @@ func _update_projectiles(delta: float) -> void:
 		i -= 1
 
 
-func _explode_at(pos: Vector2, radius: float, damage: float, element: String, knockback: float, color: Color, slow: float = 0.0, stun: float = 0.0) -> void:
+func _explode_at(pos: Vector2, radius: float, damage: float, element: String, knockback: float, color: Color, slow: float = 0.0, stun: float = 0.0, source_slot: String = "", is_skill: bool = false, opens_combo: bool = false) -> void:
 	if fx != null:
 		fx.spawn_ring(pos, color, radius, 0.36)
 		fx.spawn_burst(pos, color, 12, 240.0)
@@ -1476,11 +2157,12 @@ func _explode_at(pos: Vector2, radius: float, damage: float, element: String, kn
 		i -= 1
 		if not is_instance_valid(e) or e.dead:
 			continue
-		if e.global_position.distance_to(pos) <= radius + e.body_radius:
+		var rr: float = radius + e.body_radius
+		if e.global_position.distance_squared_to(pos) <= rr * rr:
 			var d: Vector2 = e.global_position - pos
-			if d.length() < 1.0:
+			if d.length_squared() < 1.0:
 				d = Vector2.RIGHT
-			e.take_damage(damage, element, d.normalized() * knockback, slow, stun)
+			e.take_damage(damage, element, d.normalized() * knockback, slow, stun, source_slot, opens_combo, is_skill)
 
 
 # ---------------------------------------------------------------------------
@@ -1502,32 +2184,34 @@ func _travel_point(origin: Vector2, dir: Vector2, max_dist: float) -> Vector2:
 
 func _nearest_enemy(origin: Vector2, max_dist: float) -> Enemy:
 	var best: Enemy = null
-	var best_d: float = max_dist
+	var best_d2: float = max_dist * max_dist
 	for e in enemies:
 		if not is_instance_valid(e) or e.dead:
 			continue
-		var d: float = e.global_position.distance_to(origin)
-		if d <= best_d:
-			best_d = d
+		var reach: float = max_dist + e.body_radius
+		var d2: float = e.global_position.distance_squared_to(origin)
+		if d2 <= reach * reach and d2 < best_d2:
+			best_d2 = d2
 			best = e
 	return best
 
 
-func _hit_circle(center: Vector2, radius: float, damage: float, element: String, knockback: float, slow: float = 0.0, stun: float = 0.0) -> void:
+func _hit_circle(center: Vector2, radius: float, damage: float, element: String, knockback: float, slow: float = 0.0, stun: float = 0.0, source_slot: String = "", is_skill: bool = false, opens_combo: bool = false) -> void:
 	var i: int = enemies.size() - 1
 	while i >= 0:
 		var e: Enemy = enemies[i]
 		i -= 1
 		if not is_instance_valid(e) or e.dead:
 			continue
-		if e.global_position.distance_to(center) <= radius + e.body_radius:
+		var rr: float = radius + e.body_radius
+		if e.global_position.distance_squared_to(center) <= rr * rr:
 			var d: Vector2 = e.global_position - center
-			if d.length() < 1.0:
+			if d.length_squared() < 1.0:
 				d = Vector2.RIGHT
-			e.take_damage(damage, element, d.normalized() * knockback, slow, stun)
+			e.take_damage(damage, element, d.normalized() * knockback, slow, stun, source_slot, opens_combo, is_skill)
 
 
-func _hit_cone(origin: Vector2, dir: Vector2, radius: float, half_angle: float, damage: float, element: String, knockback: float, slow: float = 0.0, stun: float = 0.0) -> void:
+func _hit_cone(origin: Vector2, dir: Vector2, radius: float, half_angle: float, damage: float, element: String, knockback: float, slow: float = 0.0, stun: float = 0.0, source_slot: String = "", is_skill: bool = false, opens_combo: bool = false) -> void:
 	var i: int = enemies.size() - 1
 	while i >= 0:
 		var e: Enemy = enemies[i]
@@ -1540,10 +2224,10 @@ func _hit_cone(origin: Vector2, dir: Vector2, radius: float, half_angle: float, 
 			continue
 		if dist > 30.0 and absf(dir.angle_to(to_e)) > half_angle:
 			continue
-		e.take_damage(damage, element, dir * knockback, slow, stun)
+		e.take_damage(damage, element, dir * knockback, slow, stun, source_slot, opens_combo, is_skill)
 
 
-func _hit_segment(a: Vector2, b: Vector2, width: float, damage: float, element: String, knockback: float, slow: float = 0.0, stun: float = 0.0) -> void:
+func _hit_segment(a: Vector2, b: Vector2, width: float, damage: float, element: String, knockback: float, slow: float = 0.0, stun: float = 0.0, source_slot: String = "", is_skill: bool = false, opens_combo: bool = false) -> void:
 	var ab: Vector2 = b - a
 	var len_sq: float = maxf(ab.length_squared(), 0.001)
 	var ndir: Vector2 = ab.normalized()
@@ -1557,11 +2241,115 @@ func _hit_segment(a: Vector2, b: Vector2, width: float, damage: float, element: 
 			continue
 		var t: float = clampf((e.global_position - a).dot(ab) / len_sq, 0.0, 1.0)
 		var closest: Vector2 = a + ab * t
-		if e.global_position.distance_to(closest) <= width + e.body_radius:
-			e.take_damage(damage, element, ndir * knockback, slow, stun)
+		var ww: float = width + e.body_radius
+		if e.global_position.distance_squared_to(closest) <= ww * ww:
+			e.take_damage(damage, element, ndir * knockback, slow, stun, source_slot, opens_combo, is_skill)
 
 
-func cast_fruit_skill(fruit_id: String, slot: int, origin: Vector2, dir: Vector2, caster: Player) -> void:
+# ---------------------------------------------------------------------------
+# Навыки мечей (Z / X у каждого из 9 мечей)
+# ---------------------------------------------------------------------------
+
+func cast_sword_skill(sword_id: String, slot: int, origin: Vector2, dir: Vector2, caster: Player, aim_point: Vector2 = Vector2.INF) -> void:
+	if caster == null:
+		return
+	if dir.length() < 0.01:
+		dir = Vector2.RIGHT
+	dir = dir.normalized()
+	var sdata: Dictionary = SwordData.sword(sword_id)
+	if sdata.is_empty():
+		return
+	var sskills: Array = sdata.get("skills", []) as Array
+	if slot < 0 or slot >= sskills.size():
+		return
+	var sk: Dictionary = sskills[slot] as Dictionary
+	var kind: String = String(sk.get("kind", ""))
+	var p_range: float = maxf(40.0, float(sk.get("range", 300.0)))
+	var radius: float = float(sk.get("radius", 0.0))
+	var half_angle: float = float(sk.get("half_angle", 0.6))
+	var mult: float = float(sk.get("dmg_mult", 1.0))
+	var scol: Color = sk.get("color", sdata.get("color", Color("#E8F4FF"))) as Color
+	var base_dmg: float = float(sdata.get("damage", 24.0)) + float(caster.level) * 1.2 + float(int(caster.stats.get("sword", 1))) * 4.2 + caster.sword_mastery * 0.16 + float(caster.weapon_level) * 4.0
+	if caster.aura_active:
+		base_dmg *= 1.3
+	var dmg: float = base_dmg * mult
+	match kind:
+		"slash_wave":
+			var speed: float = 640.0
+			var life: float = clampf(p_range / speed, 0.35, 1.1)
+			_launch_projectile(origin + dir * 34.0, dir, speed, scol, maxf(20.0, radius), dmg, life, "physical", 0.0, true, 150.0, 0.0, 0.0, "sword", true, false)
+			if fx != null:
+				fx.spawn_slash(origin + dir * 26.0, dir.angle(), scol, 150.0, 1.3, 0.26)
+				fx.spawn_ring(origin + dir * 30.0, scol, 90.0, 0.26)
+		"spin_slash":
+			var sc: Vector2 = origin
+			if aim_point != Vector2.INF and is_finite(aim_point.x) and is_finite(aim_point.y):
+				if aim_point.distance_squared_to(origin) < (p_range + radius) * (p_range + radius):
+					sc = origin
+			_hit_circle(sc, radius, dmg, "physical", 170.0, 0.0, 0.18, "sword", true, false)
+			if fx != null:
+				fx.spawn_slash(origin, dir.angle(), scol, radius * 1.15, 2.6, 0.32)
+				fx.spawn_slash(origin, dir.angle() + PI, scol.lightened(0.2), radius * 1.05, 2.2, 0.3)
+				fx.spawn_ring(origin, scol, radius * 1.05, 0.34)
+				fx.spawn_burst(origin, scol, 12, 240.0)
+		"cleave":
+			_hit_cone(origin, dir, p_range, half_angle, dmg, "physical", 240.0, 0.0, 0.2, "sword", true, false)
+			if fx != null:
+				fx.spawn_slash(origin + dir * 24.0, dir.angle(), scol, p_range, 2.3, 0.3)
+				fx.spawn_shockwave(origin + dir * 20.0, scol, p_range * 0.9, 0.34)
+				fx.spawn_burst(origin + dir * 60.0, scol, 10, 210.0)
+		"dash_strike":
+			var dtarget: Vector2 = _travel_point(origin, dir, p_range)
+			_hit_segment(origin, dtarget, maxf(radius, 52.0), dmg, "physical", 220.0, 0.0, 0.22, "sword", true, false)
+			caster.global_position = dtarget
+			caster.invuln_timer = maxf(caster.invuln_timer, 0.36)
+			if fx != null:
+				for k in range(1, 5):
+					fx.spawn_afterimage(origin.lerp(dtarget, float(k) / 4.0), dir, scol, 0.26)
+				fx.spawn_slash(dtarget, dir.angle(), scol, maxf(radius, 60.0) * 1.8, 1.0, 0.28)
+				fx.spawn_ring(dtarget, scol, maxf(radius, 60.0) * 1.4, 0.34)
+				fx.spawn_burst(dtarget, scol, 12, 230.0)
+		"ground_breaker":
+			var gpoint: Vector2 = _clamp_aim_point(origin, dir, aim_point, p_range, 0.62)
+			_hit_circle(gpoint, radius, dmg, "physical", 300.0, 0.0, 0.45, "sword", true, false)
+			if fx != null:
+				fx.spawn_ring(gpoint, scol, radius, 0.42)
+				fx.spawn_shockwave(gpoint, scol, radius * 1.25, 0.48)
+				fx.spawn_burst(gpoint, scol, 18, 290.0)
+				fx.spawn_burst(origin.lerp(gpoint, 0.4), scol.darkened(0.15), 8, 180.0)
+		"cross_cut":
+			_hit_cone(origin, dir, p_range, half_angle, dmg, "physical", 180.0, 0.0, 0.12, "sword", true, false)
+			if fx != null:
+				var perp_c: Vector2 = dir.orthogonal()
+				fx.spawn_slash(origin + dir * 20.0, dir.angle(), scol, p_range, 1.5, 0.28)
+				fx.spawn_slash(origin + dir * 20.0, dir.angle() + 0.55, scol.lightened(0.22), p_range * 0.92, 1.3, 0.3)
+				fx.spawn_slash(origin + dir * 20.0, dir.angle() - 0.55, scol.lightened(0.32), p_range * 0.88, 1.2, 0.32)
+				fx.spawn_burst(origin + dir * 70.0 + perp_c * 6.0, scol, 12, 230.0)
+		"tempest":
+			var tpoint: Vector2 = _clamp_aim_point(origin, dir, aim_point, p_range, 0.58)
+			_hit_circle(tpoint, radius, dmg, "physical", 230.0, 0.0, 0.35, "sword", true, false)
+			if fx != null:
+				fx.spawn_ring(tpoint, scol, radius, 0.45)
+				fx.spawn_ring(tpoint, scol.lightened(0.25), radius * 0.72, 0.38)
+				fx.spawn_slash(tpoint, dir.angle(), scol, radius * 0.95, 2.8, 0.36)
+				fx.spawn_slash(tpoint, dir.angle() + PI * 0.5, scol.lightened(0.18), radius * 0.82, 2.4, 0.34)
+				fx.spawn_burst(tpoint, scol, 20, 280.0)
+		"piercing_thrust":
+			var end_pos: Vector2 = origin + dir * p_range
+			var narrow: float = maxf(24.0, radius)
+			_hit_segment(origin, end_pos, narrow, dmg, "physical", 190.0, 0.0, 0.2, "sword", true, false)
+			if fx != null:
+				fx.spawn_bolt(origin + dir * 12.0, end_pos, scol, 0.28)
+				fx.spawn_slash(origin + dir * 28.0, dir.angle(), scol, 170.0, 0.6, 0.28)
+				for k in range(1, 4):
+					fx.spawn_ring(origin.lerp(end_pos, float(k) / 3.0), scol, narrow * 1.8, 0.26)
+		_:
+			_hit_circle(origin, maxf(radius, 90.0), dmg, "physical", 160.0, 0.0, 0.0, "sword", true, false)
+	if fx != null:
+		fx.spawn_fruit_vfx(sword_id, slot, origin, dir, 130.0 + float(slot) * 18.0, scol)
+
+
+func cast_fruit_skill(fruit_id: String, slot: int, origin: Vector2, dir: Vector2, caster: Player, aim_point: Vector2 = Vector2.INF) -> void:
 	if caster == null:
 		return
 	if dir.length() < 0.01:
@@ -1581,42 +2369,42 @@ func cast_fruit_skill(fruit_id: String, slot: int, origin: Vector2, dir: Vector2
 	var fcol: Color = fdata.get("color", Color("#8CCBFF")) as Color
 	match kind:
 		"whirlwind":
-			_hit_circle(origin, 138.0, base_dmg, "wind", 190.0)
+			_hit_circle(origin, 138.0, base_dmg, "wind", 190.0, 0.0, 0.0, "fruit", true, true)
 			if fx != null:
 				fx.spawn_ring(origin, fcol, 140.0, 0.36)
 				fx.spawn_burst(origin, fcol, 16, 260.0)
 				fx.spawn_slash(origin, dir.angle(), fcol, 132.0, 6.0, 0.3)
 		"burst":
-			_hit_cone(origin, dir, 200.0, 0.75, base_dmg * 1.15, "wind", 440.0, 0.0, 0.15)
+			_hit_cone(origin, dir, 200.0, 0.75, base_dmg * 1.15, "wind", 440.0, 0.0, 0.15, "fruit", true, true)
 			if fx != null:
 				fx.spawn_ring(origin + dir * 70.0, fcol, 150.0, 0.32)
 				fx.spawn_burst(origin + dir * 80.0, fcol, 14, 300.0)
 		"tornado":
-			_launch_projectile(origin + dir * 44.0, dir, 150.0, fcol, 52.0, base_dmg * 1.3, 1.25, "wind", 0.0, true, 120.0, 0.8, 0.0)
+			_launch_projectile(origin + dir * 44.0, dir, 150.0, fcol, 52.0, base_dmg * 1.3, 1.25, "wind", 0.0, true, 120.0, 0.8, 0.0, "fruit", true, true)
 			if fx != null:
 				fx.spawn_ring(origin, fcol, 170.0, 0.4)
 		"slash":
-			_hit_cone(origin, dir, 162.0, 0.72, base_dmg * 1.05, "physical", 120.0)
+			_hit_cone(origin, dir, 162.0, 0.72, base_dmg * 1.05, "physical", 120.0, 0.0, 0.0, "fruit", true, true)
 			if fx != null:
 				fx.spawn_slash(origin, dir.angle(), fcol, 150.0, 1.6, 0.26)
 		"cross":
 			var perp: Vector2 = dir.rotated(PI * 0.5)
-			_hit_cone(origin, dir, 185.0, 0.42, base_dmg * 1.15, "physical", 160.0)
-			_hit_cone(origin, perp, 185.0, 0.42, base_dmg * 1.15, "physical", 160.0)
-			_hit_cone(origin, -perp, 185.0, 0.42, base_dmg * 1.15, "physical", 160.0)
+			_hit_cone(origin, dir, 185.0, 0.42, base_dmg * 1.15, "physical", 160.0, 0.0, 0.0, "fruit", true, true)
+			_hit_cone(origin, perp, 185.0, 0.42, base_dmg * 1.15, "physical", 160.0, 0.0, 0.0, "fruit", true, true)
+			_hit_cone(origin, -perp, 185.0, 0.42, base_dmg * 1.15, "physical", 160.0, 0.0, 0.0, "fruit", true, true)
 			if fx != null:
 				fx.spawn_slash(origin, dir.angle(), fcol, 170.0, 1.0, 0.28)
 				fx.spawn_slash(origin, perp.angle(), fcol, 170.0, 1.0, 0.28)
 		"flurry":
 			for k in range(3):
 				var fk: float = float(k)
-				_hit_cone(origin, dir, 205.0, 1.0, base_dmg * 0.62, "physical", 110.0 + fk * 20.0)
+				_hit_cone(origin, dir, 205.0, 1.0, base_dmg * 0.62, "physical", 110.0 + fk * 20.0, 0.0, 0.0, "fruit", true, true)
 				if fx != null:
 					fx.spawn_slash(origin + dir * 10.0, dir.angle() + (fk - 1.0) * 0.35, fcol, 190.0 - fk * 14.0, 1.5, 0.3 + fk * 0.08)
 			if fx != null:
 				fx.spawn_ring(origin, fcol, 150.0, 0.35)
 		"fireball":
-			_launch_projectile(origin + dir * 34.0, dir, 560.0, fcol, 16.0, base_dmg * 1.15, 1.5, "fire", 88.0, false, 150.0)
+			_launch_projectile(origin + dir * 34.0, dir, 560.0, fcol, 16.0, base_dmg * 1.15, 1.5, "fire", 88.0, false, 150.0, 0.0, 0.0, "fruit", true, true)
 		"fire_dash":
 			var target: Vector2 = _travel_point(origin, dir, 190.0)
 			caster.global_position = target
@@ -1625,21 +2413,21 @@ func cast_fruit_skill(fruit_id: String, slot: int, origin: Vector2, dir: Vector2
 				for k in range(1, 5):
 					fx.spawn_burst(origin.lerp(target, float(k) / 4.0), fcol, 6, 130.0)
 				fx.spawn_ring(target, fcol, 120.0, 0.34)
-			_hit_circle(origin.lerp(target, 0.5), 122.0, base_dmg * 1.1, "fire", 180.0)
+			_hit_circle(origin.lerp(target, 0.5), 122.0, base_dmg * 1.1, "fire", 180.0, 0.0, 0.0, "fruit", true, true)
 		"inferno":
-			var center: Vector2 = _travel_point(origin, dir, 80.0)
-			_hit_circle(center, 255.0, base_dmg * 1.4, "fire", 260.0, 2.0)
+			var center: Vector2 = _clamp_aim_point(origin, dir, aim_point, 300.0, 80.0 / 300.0)
+			_hit_circle(center, 255.0, base_dmg * 1.4, "fire", 260.0, 2.0, 0.0, "fruit", true, true)
 			if fx != null:
-				fx.spawn_ring(origin, fcol, 250.0, 0.5)
+				fx.spawn_ring(center, fcol, 250.0, 0.5)
 				var perp2: Vector2 = dir.orthogonal()
 				for k in range(3):
 					var off: Vector2 = dir * (float(k - 1) * 80.0) + perp2 * (float((k + 1) % 3 - 1) * 70.0)
 					fx.spawn_ring(center + off, Color("#FFB35C"), 120.0, 0.42)
 					fx.spawn_burst(center + off, fcol, 10, 230.0)
 		"ice_shard":
-			_launch_projectile(origin + dir * 30.0, dir, 640.0, fcol, 12.0, base_dmg * 1.05, 1.15, "ice", 0.0, false, 120.0, 2.6, 0.25)
+			_launch_projectile(origin + dir * 30.0, dir, 640.0, fcol, 12.0, base_dmg * 1.05, 1.15, "ice", 0.0, false, 120.0, 2.6, 0.25, "fruit", true, true)
 		"frost_nova":
-			_hit_circle(origin, 195.0, base_dmg * 0.9, "ice", 80.0, 3.0, 0.9)
+			_hit_circle(origin, 195.0, base_dmg * 0.9, "ice", 80.0, 3.0, 0.9, "fruit", true, true)
 			if fx != null:
 				fx.spawn_ring(origin, fcol, 195.0, 0.45)
 				fx.spawn_burst(origin, fcol, 20, 280.0)
@@ -1656,58 +2444,67 @@ func cast_fruit_skill(fruit_id: String, slot: int, origin: Vector2, dir: Vector2
 			if fx != null:
 				fx.spawn_bolt(origin, end, fcol, 0.3)
 				fx.spawn_slash(origin, dir.angle(), fcol, 200.0, 0.5, 0.3)
-			_hit_segment(origin, end, 44.0, base_dmg * 1.1, "light", 140.0)
+			_hit_segment(origin, end, 44.0, base_dmg * 1.1, "light", 140.0, 0.0, 0.0, "fruit", true, true)
 		"flash":
-			_hit_circle(origin, 225.0, base_dmg * 0.8, "light", 280.0, 0.0, 1.3)
+			_hit_circle(origin, 225.0, base_dmg * 0.8, "light", 280.0, 0.0, 1.3, "fruit", true, true)
 			if fx != null:
 				fx.spawn_ring(origin, Color("#FFE680"), 225.0, 0.45)
 				fx.spawn_burst(origin, Color("#FFF2B8"), 24, 320.0)
 		"flight":
 			caster.start_flight(6.5)
 		"magma_ball":
-			_launch_projectile(origin + dir * 34.0, dir, 430.0, fcol, 24.0, base_dmg * 1.2, 1.5, "magma", 125.0, false, 220.0, 1.0, 0.0)
+			_launch_projectile(origin + dir * 34.0, dir, 430.0, fcol, 24.0, base_dmg * 1.2, 1.5, "magma", 125.0, false, 220.0, 1.0, 0.0, "fruit", true, true)
 		"lava_wave":
-			_hit_cone(origin, dir, 285.0, 0.55, base_dmg * 1.2, "magma", 230.0, 1.5)
+			_hit_cone(origin, dir, 285.0, 0.55, base_dmg * 1.2, "magma", 230.0, 1.5, 0.0, "fruit", true, true)
 			if fx != null:
 				var wc: Vector2 = origin + dir * 120.0
 				fx.spawn_slash(wc, dir.angle(), fcol, 150.0, 1.5, 0.35)
 				fx.spawn_burst(wc, fcol, 18, 280.0)
 		"eruption":
+			var ec: Vector2 = _clamp_aim_point(origin, dir, aim_point, 360.0, 0.45)
 			var pdir: Vector2 = dir.orthogonal()
 			for k in range(3):
-				var ep: Vector2 = origin + dir * (120.0 + float(k) * 95.0) + pdir * (float(k - 1) * 95.0)
-				_hit_circle(ep, 108.0, base_dmg * 0.85, "magma", 200.0)
+				var ep: Vector2 = ec + dir * (float(k - 1) * 88.0) + pdir * (float(k - 1) * 46.0)
+				_hit_circle(ep, 108.0, base_dmg * 0.85, "magma", 200.0, 0.0, 0.0, "fruit", true, true)
 				if fx != null:
 					fx.spawn_ring(ep, fcol, 108.0, 0.38)
 					fx.spawn_burst(ep, Color("#FFB35C"), 12, 230.0)
 		"bolt":
-			var target_e: Enemy = _nearest_enemy(origin, 560.0)
-			if target_e != null:
-				var tp: Vector2 = target_e.global_position
-				if fx != null:
-					fx.spawn_bolt(tp + Vector2(0.0, -320.0), tp, fcol, 0.28)
-					fx.spawn_ring(tp, fcol, 80.0, 0.3)
-				target_e.take_damage(base_dmg * 1.2, "thunder", Vector2.ZERO, 0.0, 0.65)
+			var has_aim_b: bool = aim_point != Vector2.INF and is_finite(aim_point.x) and is_finite(aim_point.y)
+			var target_e: Enemy = null
+			if not has_aim_b:
+				target_e = _nearest_enemy(origin, 560.0)
+			var bp: Vector2
+			if has_aim_b:
+				bp = _clamp_aim_point(origin, dir, aim_point, 560.0)
+			elif target_e != null:
+				bp = target_e.global_position
 			else:
-				var fp: Vector2 = origin + dir * 280.0
-				if fx != null:
-					fx.spawn_bolt(fp + Vector2(0.0, -320.0), fp, fcol, 0.28)
-					fx.spawn_ring(fp, fcol, 70.0, 0.3)
+				bp = origin + dir * 280.0
+			if fx != null:
+				fx.spawn_bolt(bp + Vector2(0.0, -320.0), bp, fcol, 0.28)
+				fx.spawn_ring(bp, fcol, 80.0, 0.3)
+			if target_e != null:
+				target_e.take_damage(base_dmg * 1.2, "thunder", Vector2.ZERO, 0.0, 0.65, "fruit", true, true)
+			else:
+				_hit_circle(bp, 80.0, base_dmg * 1.2, "thunder", 0.0, 0.0, 0.65, "fruit", true, true)
 		"shock":
-			_hit_circle(origin, 235.0, base_dmg * 0.95, "thunder", 210.0, 0.0, 0.85)
+			_hit_circle(origin, 235.0, base_dmg * 0.95, "thunder", 210.0, 0.0, 0.85, "fruit", true, true)
 			if fx != null:
 				fx.spawn_ring(origin, fcol, 235.0, 0.4)
 				fx.spawn_burst(origin, fcol, 18, 300.0)
 		"storm":
+			var scenter: Vector2 = _clamp_aim_point(origin, dir, aim_point, 600.0, 260.0 / 600.0)
+			var storm_r2: float = 600.0 * 600.0
 			for pick in range(6):
 				var best: Enemy = null
-				var best_d: float = 600.0
+				var best_d2: float = storm_r2
 				for e in enemies:
 					if not is_instance_valid(e) or e.dead:
 						continue
-					var d: float = e.global_position.distance_to(origin)
-					if d <= best_d and float(e.get_meta("storm_pick", 0.0)) < world_time:
-						best_d = d
+					var d2: float = e.global_position.distance_squared_to(scenter)
+					if d2 <= best_d2 and float(e.get_meta("storm_pick", 0.0)) < world_time:
+						best_d2 = d2
 						best = e
 				if best == null:
 					break
@@ -1716,22 +2513,21 @@ func cast_fruit_skill(fruit_id: String, slot: int, origin: Vector2, dir: Vector2
 				if fx != null:
 					fx.spawn_bolt(tp2 + Vector2(float(pick % 3 - 1) * 46.0, -330.0), tp2, fcol, 0.3 + float(pick) * 0.05)
 					fx.spawn_ring(tp2, fcol, 76.0, 0.3)
-				best.take_damage(base_dmg * 1.0, "thunder", Vector2.ZERO, 0.0, 0.55)
+				best.take_damage(base_dmg, "thunder", Vector2.ZERO, 0.0, 0.55, "fruit", true, true)
 			var any_storm: bool = false
 			for e in enemies:
-				if is_instance_valid(e) and not e.dead and e.global_position.distance_to(origin) <= 600.0:
+				if is_instance_valid(e) and not e.dead and e.global_position.distance_squared_to(scenter) <= storm_r2:
 					any_storm = true
 					break
 			if not any_storm:
-				var fp2: Vector2 = origin + dir * 260.0
 				if fx != null:
-					fx.spawn_bolt(fp2 + Vector2(0.0, -320.0), fp2, fcol, 0.28)
-					fx.spawn_ring(fp2, fcol, 76.0, 0.3)
+					fx.spawn_bolt(scenter + Vector2(0.0, -320.0), scenter, fcol, 0.28)
+					fx.spawn_ring(scenter, fcol, 76.0, 0.3)
 		"portal_strike":
 			var pdest: Vector2 = _travel_point(origin, dir, 180.0)
 			caster.global_position = pdest
 			caster.invuln_timer = maxf(caster.invuln_timer, 0.3)
-			_hit_segment(origin, pdest, 70.0, base_dmg * 1.25, "portal", 180.0, 0.0, 0.1)
+			_hit_segment(origin, pdest, 70.0, base_dmg * 1.25, "portal", 180.0, 0.0, 0.1, "fruit", true, true)
 			if fx != null:
 				fx.spawn_ring(origin, fcol, 100.0, 0.32)
 				fx.spawn_ring(pdest, fcol, 130.0, 0.36)
@@ -1757,16 +2553,17 @@ func cast_fruit_skill(fruit_id: String, slot: int, origin: Vector2, dir: Vector2
 # ---------------------------------------------------------------------------
 
 func _draw_ellipse_poly(center: Vector2, rx: float, ry: float, color: Color, steps: int = 22) -> void:
-	var pts: PackedVector2Array = PackedVector2Array()
+	if _ellipse_buf.size() != steps:
+		_ellipse_buf.resize(steps)
 	for i in range(steps):
 		var a: float = TAU * float(i) / float(steps)
-		pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
-	draw_colored_polygon(pts, color)
+		_ellipse_buf[i] = center + Vector2(cos(a) * rx, sin(a) * ry)
+	draw_colored_polygon(_ellipse_buf, color)
 
 func _draw() -> void:
 	if islands_list.is_empty():
 		return
-	var view_center: Vector2 = player.global_position if player != null else Vector2.ZERO
+	var view_center: Vector2 = camera.global_position if camera != null else (player.global_position if player != null else Vector2.ZERO)
 	var vis: Vector2 = get_viewport_rect().size
 	var zoom_v: float = camera.zoom.x if camera != null else 1.0
 	var half: Vector2 = vis / maxf(zoom_v, 0.1) * 0.5 + Vector2(430.0, 430.0)
@@ -1809,10 +2606,11 @@ func _draw_pickup(pk: Dictionary) -> void:
 	var f: Font = ThemeDB.fallback_font
 	var tw: float = f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x + 22.0
 	var box_rect: Rect2 = Rect2(pos.x - tw * 0.5, pos.y - 74.0 + bob, tw, 24.0)
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = pal["card"] as Color
-	sb.set_corner_radius_all(8)
-	draw_style_box(sb, box_rect)
+	if _pickup_sb != null:
+		_pickup_sb.bg_color = pal["card"] as Color
+		draw_style_box(_pickup_sb, box_rect)
+	else:
+		draw_rect(box_rect, pal["card"] as Color)
 	draw_string(f, Vector2(box_rect.position.x, box_rect.position.y + 16.0), label, HORIZONTAL_ALIGNMENT_CENTER, tw, 12, pal["text"] as Color)
 
 

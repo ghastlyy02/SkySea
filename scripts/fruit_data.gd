@@ -137,6 +137,55 @@ static func fruit_name(fruit_id: String) -> String:
 	return String(data.get("name", "Плод"))
 
 
+## Геометрия прицела и радиус действия для каждого вида навыка.
+static func aim_info(kind: String) -> Dictionary:
+	match kind:
+		"tornado":
+			return {"type": "linear", "range": 420.0, "radius": 52.0, "half_angle": 0.0}
+		"fireball", "magma_ball":
+			return {"type": "linear", "range": 420.0, "radius": 32.0, "half_angle": 0.0}
+		"ice_shard":
+			return {"type": "linear", "range": 440.0, "radius": 20.0, "half_angle": 0.0}
+		"light_beam":
+			return {"type": "linear", "range": 540.0, "radius": 44.0, "half_angle": 0.0}
+		"fire_dash":
+			return {"type": "linear", "range": 190.0, "radius": 60.0, "half_angle": 0.0}
+		"portal_strike":
+			return {"type": "linear", "range": 180.0, "radius": 70.0, "half_angle": 0.0}
+		"portal_shift":
+			return {"type": "linear", "range": 320.0, "radius": 50.0, "half_angle": 0.0}
+		"ice_bridge":
+			return {"type": "linear", "range": 560.0, "radius": 74.0, "half_angle": 0.0}
+		"burst":
+			return {"type": "cone", "range": 200.0, "radius": 0.0, "half_angle": 0.75}
+		"slash":
+			return {"type": "cone", "range": 162.0, "radius": 0.0, "half_angle": 0.72}
+		"cross":
+			return {"type": "cone", "range": 185.0, "radius": 0.0, "half_angle": 0.72}
+		"flurry":
+			return {"type": "cone", "range": 205.0, "radius": 0.0, "half_angle": 1.0}
+		"lava_wave":
+			return {"type": "cone", "range": 285.0, "radius": 0.0, "half_angle": 0.55}
+		"inferno":
+			return {"type": "aoe", "range": 300.0, "radius": 255.0, "half_angle": 0.0}
+		"eruption":
+			return {"type": "aoe", "range": 360.0, "radius": 108.0, "half_angle": 0.0}
+		"bolt":
+			return {"type": "aoe", "range": 560.0, "radius": 80.0, "half_angle": 0.0}
+		"storm":
+			return {"type": "aoe", "range": 600.0, "radius": 120.0, "half_angle": 0.0}
+		"whirlwind":
+			return {"type": "aoe", "range": 138.0, "radius": 138.0, "half_angle": 0.0}
+		"frost_nova":
+			return {"type": "aoe", "range": 195.0, "radius": 195.0, "half_angle": 0.0}
+		"flash":
+			return {"type": "aoe", "range": 225.0, "radius": 225.0, "half_angle": 0.0}
+		"shock":
+			return {"type": "aoe", "range": 235.0, "radius": 235.0, "half_angle": 0.0}
+		_:
+			return {"type": "aoe", "range": 150.0, "radius": 120.0, "half_angle": 0.0}
+
+
 static func gacha_roll(rng: RandomNumberGenerator) -> Dictionary:
 	var roll: float = rng.randf()
 	var rarity: String = "common"

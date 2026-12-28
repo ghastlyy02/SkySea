@@ -240,7 +240,8 @@ static func _compact_islands() -> Array[Dictionary]:
 		],
 		"npcs": [
 			{"id": "boat_start", "name": "Торговец лодок", "role": "boat", "pos": Vector2(350, 250)},
-			{"id": "quest_start", "name": "Смотритель острова", "role": "quest", "pos": Vector2(55, -40)}
+			{"id": "quest_start", "name": "Смотритель острова", "role": "quest", "pos": Vector2(55, -40)},
+			{"id": "sword_dealer_start", "name": "Дилер мечей", "role": "sword_dealer", "pos": Vector2(-170, 70)}
 		],
 		"enemies": [
 			{"kind": "battle_cat", "name": "Боевой кот", "level": 5, "count": 3}
@@ -306,7 +307,8 @@ static func _compact_islands() -> Array[Dictionary]:
 		],
 		"npcs": [
 			{"id": "boat_pirate", "name": "Торговец лодок", "role": "boat", "pos": Vector2(365, 235)},
-			{"id": "quest_pirate", "name": "Боцман", "role": "quest", "pos": Vector2(0, 25)}
+			{"id": "quest_pirate", "name": "Боцман", "role": "quest", "pos": Vector2(0, 25)},
+			{"id": "sword_dealer_pirate", "name": "Дилер мечей", "role": "sword_dealer", "pos": Vector2(-185, 65)}
 		],
 		"enemies": [
 			{"kind": "pirate", "name": "Пират", "level": 35, "count": 4},
@@ -339,7 +341,8 @@ static func _compact_islands() -> Array[Dictionary]:
 		],
 		"npcs": [
 			{"id": "boat_desert", "name": "Торговец лодок", "role": "boat", "pos": Vector2(-80, 380)},
-			{"id": "quest_desert", "name": "Караванщик", "role": "quest", "pos": Vector2(20, 30)}
+			{"id": "quest_desert", "name": "Караванщик", "role": "quest", "pos": Vector2(20, 30)},
+			{"id": "sword_dealer_desert", "name": "Дилер мечей", "role": "sword_dealer", "pos": Vector2(-170, -20)}
 		],
 		"enemies": [
 			{"kind": "desert_bandit", "name": "Пустынный бандит", "level": 60, "count": 4},
@@ -371,7 +374,8 @@ static func _compact_islands() -> Array[Dictionary]:
 		"npcs": [
 			{"id": "boat_winter", "name": "Торговец лодок", "role": "boat", "pos": Vector2(-350, 170)},
 			{"id": "quest_winter", "name": "Хранитель льдов", "role": "quest", "pos": Vector2(-10, -35)},
-			{"id": "teacher_winter", "name": "Учитель техник", "role": "technique_teacher", "pos": Vector2(35, 50)}
+			{"id": "teacher_winter", "name": "Учитель техник", "role": "technique_teacher", "pos": Vector2(35, 50)},
+			{"id": "sword_dealer_winter", "name": "Дилер мечей", "role": "sword_dealer", "pos": Vector2(165, 20)}
 		],
 		"enemies": [
 			{"kind": "snow_bandit", "name": "Снежный бандит", "level": 90, "count": 4},
@@ -408,7 +412,8 @@ static func _compact_islands() -> Array[Dictionary]:
 			{"id": "quest_central", "name": "Глава города", "role": "quest", "pos": Vector2(80, -90)},
 			{"id": "home_central", "name": "Home Point", "role": "home_point", "pos": Vector2(0, 135)},
 			{"id": "weapon_central", "name": "Торговец оружием", "role": "weapon_merchant", "pos": Vector2(-245, 50)},
-			{"id": "fruit_central", "name": "Торговец плодами", "role": "fruit_merchant", "pos": Vector2(245, 50)}
+			{"id": "fruit_central", "name": "Торговец плодами", "role": "fruit_merchant", "pos": Vector2(245, 50)},
+			{"id": "sword_dealer_central", "name": "Дилер мечей", "role": "sword_dealer", "pos": Vector2(-160, -25)}
 		],
 		"enemies": [],
 		"bosses": [
@@ -593,7 +598,8 @@ static func _compact_islands() -> Array[Dictionary]:
 		],
 		"npcs": [
 			{"id": "boat_underwater", "name": "Торговец лодок", "role": "boat", "pos": Vector2(320, 255)},
-			{"id": "quest_underwater", "name": "Хранитель рифа", "role": "quest", "pos": Vector2(10, 20)}
+			{"id": "quest_underwater", "name": "Хранитель рифа", "role": "quest", "pos": Vector2(10, 20)},
+			{"id": "sword_dealer_underwater", "name": "Дилер мечей", "role": "sword_dealer", "pos": Vector2(-170, 10)}
 		],
 		"enemies": [
 			{"kind": "reef_warrior", "name": "Рифовый воин", "level": 400, "count": 5}
@@ -658,7 +664,8 @@ static func _compact_islands() -> Array[Dictionary]:
 		],
 		"npcs": [
 			{"id": "boat_fountain", "name": "Торговец лодок", "role": "boat", "pos": Vector2(-320, 330)},
-			{"id": "quest_fountain", "name": "Смотритель фонтанов", "role": "quest", "pos": Vector2(-20, 150)}
+			{"id": "quest_fountain", "name": "Смотритель фонтанов", "role": "quest", "pos": Vector2(-20, 150)},
+			{"id": "sword_dealer_fountain", "name": "Дилер мечей", "role": "sword_dealer", "pos": Vector2(-170, -30)}
 		],
 		"enemies": [
 			{"kind": "fountain_guard", "name": "Страж фонтанов", "level": 550, "count": 4},

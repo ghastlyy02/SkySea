@@ -20,6 +20,49 @@ var wake_timer: float = 0.0
 var _redraw_accum: float = 0.0
 var _hero_portrait: Texture2D = null
 var _hero_portrait_key: String = ""
+var _ellipse_buf: PackedVector2Array = PackedVector2Array()
+var _font: Font = null
+var _pal_shadow: Color = Color(0.06, 0.18, 0.29, 0.18)
+var _pal_foam: Color = Color("#EBF8FF")
+var _pal_text: Color = Color("#0E1C2A")
+var _hull_speed: PackedVector2Array = PackedVector2Array()
+var _stripe_speed: PackedVector2Array = PackedVector2Array()
+var _hull_sail: PackedVector2Array = PackedVector2Array()
+var _stripe_sail: PackedVector2Array = PackedVector2Array()
+var _sail_main: PackedVector2Array = PackedVector2Array()
+var _sail_left: PackedVector2Array = PackedVector2Array()
+var _hull_sloop: PackedVector2Array = PackedVector2Array()
+var _stripe_sloop: PackedVector2Array = PackedVector2Array()
+
+
+func _ready() -> void:
+	_cache_visuals()
+
+
+func _cache_visuals() -> void:
+	var pal: Dictionary = WorldData.palette()
+	_pal_shadow = pal["shadow"] as Color
+	_pal_foam = pal["foam"] as Color
+	_pal_text = pal["text"] as Color
+	_font = ThemeDB.fallback_font
+	_ellipse_buf.resize(16)
+	_hull_speed = PackedVector2Array([
+		Vector2(52, 0), Vector2(30, -15), Vector2(-32, -16), Vector2(-47, -8),
+		Vector2(-47, 8), Vector2(-32, 16), Vector2(30, 15)
+	])
+	_stripe_speed = PackedVector2Array([Vector2(36, 0), Vector2(19, -9), Vector2(-31, -8), Vector2(-31, 8), Vector2(19, 9)])
+	_hull_sail = PackedVector2Array([
+		Vector2(44, 0), Vector2(24, -18), Vector2(-25, -17), Vector2(-39, 0),
+		Vector2(-25, 17), Vector2(24, 18)
+	])
+	_stripe_sail = PackedVector2Array([Vector2(30, 0), Vector2(15, -10), Vector2(-22, -9), Vector2(-22, 9), Vector2(15, 10)])
+	_sail_main = PackedVector2Array([Vector2(-1, -43), Vector2(24, -10), Vector2(-1, -12)])
+	_sail_left = PackedVector2Array([Vector2(-7, -39), Vector2(-26, -10), Vector2(-7, -12)])
+	_hull_sloop = PackedVector2Array([
+		Vector2(39, 0), Vector2(22, -17), Vector2(-25, -16), Vector2(-35, 0),
+		Vector2(-25, 16), Vector2(22, 17)
+	])
+	_stripe_sloop = PackedVector2Array([Vector2(24, 0), Vector2(11, -9), Vector2(-20, -8), Vector2(-20, 8), Vector2(11, 9)])
 
 
 func _refresh_hero_portrait() -> void:
@@ -93,9 +136,10 @@ func _physics_process(delta: float) -> void:
 			desired = inp.limit_length(1.0) * max_speed
 		var accel: float = 360.0 if type_id != "speed" else 520.0
 		velocity = velocity.move_toward(desired, accel * delta)
-		if velocity.length() > 12.0:
+		var spd_sq: float = velocity.length_squared()
+		if spd_sq > 144.0:
 			heading = lerp_angle(heading, velocity.angle(), clampf(delta * (4.6 if type_id == "speed" else 3.4), 0.0, 1.0))
-		if velocity.length() > 28.0:
+		if spd_sq > 784.0:
 			var next_pos: Vector2 = global_position + velocity * delta
 			if not game.is_on_land(next_pos):
 				global_position = next_pos
@@ -110,8 +154,9 @@ func _physics_process(delta: float) -> void:
 					velocity.x *= 0.45
 				else:
 					velocity *= 0.3
+			spd_sq = velocity.length_squared()
 		wake_timer -= delta
-		if velocity.length() > 70.0 and wake_timer <= 0.0:
+		if spd_sq > 4900.0 and wake_timer <= 0.0:
 			wake_timer = 0.065 if type_id == "speed" else 0.11
 			var vdir: Vector2 = velocity.normalized()
 			var back: Vector2 = -vdir
@@ -146,19 +191,26 @@ func _update_wake(delta: float) -> void:
 
 
 func _ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:
-	var pts: PackedVector2Array = PackedVector2Array()
-	for i in range(20):
-		var a: float = TAU * float(i) / 20.0
-		pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
-	draw_colored_polygon(pts, color)
+	if _ellipse_buf.size() != 16:
+		_ellipse_buf.resize(16)
+	for i in range(16):
+		var a: float = TAU * float(i) / 16.0
+		_ellipse_buf[i] = center + Vector2(cos(a) * rx, sin(a) * ry)
+	draw_colored_polygon(_ellipse_buf, color)
+
+
+func _draw_wake_side(lp: Vector2, side_v: Vector2, spread: float, side: float, rad: float, t: float) -> void:
+	var c: Color = _pal_foam
+	c.a = t * (0.52 if side > 0.0 else 0.32)
+	var p: Vector2 = lp + side_v * spread * side
+	_ellipse(p, rad * (1.15 - t * 0.35), rad * 0.46, c)
 
 
 func _draw() -> void:
-	var pal: Dictionary = WorldData.palette()
+	if _hull_sloop.is_empty():
+		_cache_visuals()
 	var bob: float = sin(bob_time * 2.4) * 2.2
-	var shadow_col: Color = pal["shadow"]
-	_ellipse(Vector2(4.0, 13.0), 37.0 * size_scale, 15.0 * size_scale, Color(shadow_col.r, shadow_col.g, shadow_col.b, shadow_col.a * 0.55))
-	var foam: Color = pal["foam"]
+	_ellipse(Vector2(4.0, 13.0), 37.0 * size_scale, 15.0 * size_scale, Color(_pal_shadow.r, _pal_shadow.g, _pal_shadow.b, _pal_shadow.a * 0.55))
 	# V-образный пенный след: две расходящиеся линии из рассекающих воду овалов.
 	for w in wake:
 		var t: float = clampf(float(w["life"]) / float(w["life_max"]), 0.0, 1.0)
@@ -167,43 +219,27 @@ func _draw() -> void:
 		var side_v: Vector2 = w["side"] as Vector2
 		var rad: float = float(w["radius"])
 		var spread: float = 10.0 + age * 54.0
-		for side in [1.0, -0.65]:
-			var c: Color = foam
-			c.a = t * (0.52 if float(side) > 0.0 else 0.32)
-			var p: Vector2 = lp + side_v * spread * float(side)
-			_ellipse(p, rad * (1.15 - t * 0.35), rad * 0.46, c)
-		var core: Color = foam
+		_draw_wake_side(lp, side_v, spread, 1.0, rad, t)
+		_draw_wake_side(lp, side_v, spread, -0.65, rad, t)
+		var core: Color = _pal_foam
 		core.a = t * 0.28
 		_ellipse(lp, rad * 0.55, rad * 0.34, core)
 	draw_set_transform(Vector2(0.0, bob), heading, Vector2(size_scale, size_scale))
 	if type_id == "speed":
-		var hull: PackedVector2Array = PackedVector2Array([
-			Vector2(52, 0), Vector2(30, -15), Vector2(-32, -16), Vector2(-47, -8),
-			Vector2(-47, 8), Vector2(-32, 16), Vector2(30, 15)
-		])
-		draw_colored_polygon(hull, accent_color)
-		var stripe: Color = accent_color.lightened(0.42)
-		draw_colored_polygon(PackedVector2Array([Vector2(36, 0), Vector2(19, -9), Vector2(-31, -8), Vector2(-31, 8), Vector2(19, 9)]), stripe)
+		draw_colored_polygon(_hull_speed, accent_color)
+		draw_colored_polygon(_stripe_speed, accent_color.lightened(0.42))
 		draw_rect(Rect2(-12, -8, 20, 16), accent_color.darkened(0.25))
 		draw_circle(Vector2(36, -15), 3.0, Color("#FFFFFF"))
 		draw_circle(Vector2(36, 15), 3.0, Color("#FFFFFF"))
 	elif type_id == "sail":
-		var hull2: PackedVector2Array = PackedVector2Array([
-			Vector2(44, 0), Vector2(24, -18), Vector2(-25, -17), Vector2(-39, 0),
-			Vector2(-25, 17), Vector2(24, 18)
-		])
-		draw_colored_polygon(hull2, accent_color.darkened(0.08))
-		draw_colored_polygon(PackedVector2Array([Vector2(30, 0), Vector2(15, -10), Vector2(-22, -9), Vector2(-22, 9), Vector2(15, 10)]), accent_color.lightened(0.32))
+		draw_colored_polygon(_hull_sail, accent_color.darkened(0.08))
+		draw_colored_polygon(_stripe_sail, accent_color.lightened(0.32))
 		draw_line(Vector2(-4, -4), Vector2(-4, -45), Color("#E8F4FF"), 3.0, true)
-		draw_colored_polygon(PackedVector2Array([Vector2(-1, -43), Vector2(24, -10), Vector2(-1, -12)]), Color("#F4FBFF"))
-		draw_colored_polygon(PackedVector2Array([Vector2(-7, -39), Vector2(-26, -10), Vector2(-7, -12)]), Color("#CBE6FF"))
+		draw_colored_polygon(_sail_main, Color("#F4FBFF"))
+		draw_colored_polygon(_sail_left, Color("#CBE6FF"))
 	else:
-		var hull3: PackedVector2Array = PackedVector2Array([
-			Vector2(39, 0), Vector2(22, -17), Vector2(-25, -16), Vector2(-35, 0),
-			Vector2(-25, 16), Vector2(22, 17)
-		])
-		draw_colored_polygon(hull3, accent_color)
-		draw_colored_polygon(PackedVector2Array([Vector2(24, 0), Vector2(11, -9), Vector2(-20, -8), Vector2(-20, 8), Vector2(11, 9)]), accent_color.lightened(0.38))
+		draw_colored_polygon(_hull_sloop, accent_color)
+		draw_colored_polygon(_stripe_sloop, accent_color.lightened(0.38))
 		draw_line(Vector2(1, 0), Vector2(-20, 0), accent_color.darkened(0.25), 3.0, true)
 		draw_line(Vector2(-12, -7), Vector2(8, 0), Color("#F4FBFF"), 2.0, true)
 		draw_line(Vector2(-12, 7), Vector2(8, 0), Color("#F4FBFF"), 2.0, true)
@@ -226,4 +262,4 @@ func _draw() -> void:
 		draw_line(Vector2(13, -3), Vector2(28, -12), Color("#E8F4FF"), 3.0, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if boarded and game != null:
-		draw_string(ThemeDB.fallback_font, Vector2(-80, -48), display_name, HORIZONTAL_ALIGNMENT_CENTER, 160.0, 13, pal["text"] as Color)
+		draw_string(_font if _font != null else ThemeDB.fallback_font, Vector2(-80, -48), display_name, HORIZONTAL_ALIGNMENT_CENTER, 160.0, 13, _pal_text)

@@ -38,6 +38,7 @@ var pointers: Dictionary = {}
 var joy_pointer: int = -1
 var joy_vector: Vector2 = Vector2.ZERO
 var joy_knob: Vector2 = Vector2.ZERO
+var held_menu_open: bool = false
 
 # --- Визуальные таймеры ---
 var press_timers: Dictionary = {}
@@ -70,6 +71,9 @@ func open_modal(kind: String, island_id: String = "", npc_name: String = "") -> 
 	if kind == "":
 		close_modal()
 		return
+	if game != null and game.dialogue_open:
+		game.end_dialogue()
+	held_menu_open = false
 	modal_kind = kind
 	modal_island = island_id
 	modal_npc = npc_name
@@ -79,6 +83,8 @@ func open_modal(kind: String, island_id: String = "", npc_name: String = "") -> 
 	spin_result = {}
 	land_t = 1.0
 	_reset_pointers()
+	if game != null:
+		game.clear_aim_preview()
 	queue_redraw()
 
 
@@ -88,6 +94,8 @@ func open_npc_modal(role: String, island_id: String, npc_name: String) -> void:
 			open_modal("boat_shop", island_id, npc_name)
 		"fruit_spinner":
 			open_modal("spinner", island_id, npc_name)
+		"sword_dealer":
+			open_modal("sword_dealer", island_id, npc_name)
 		"technique_teacher":
 			open_modal("teacher", island_id, npc_name)
 		"weapon_merchant":
@@ -99,6 +107,7 @@ func open_npc_modal(role: String, island_id: String, npc_name: String) -> void:
 
 
 func close_modal() -> void:
+	held_menu_open = false
 	modal_kind = ""
 	modal_island = ""
 	modal_npc = ""
@@ -107,7 +116,38 @@ func close_modal() -> void:
 	spin_result = {}
 	land_t = 1.0
 	_reset_pointers()
+	if game != null:
+		game.clear_aim_preview()
 	queue_redraw()
+
+
+func on_dialogue_opened() -> void:
+	held_menu_open = false
+	_reset_pointers()
+	if game != null:
+		game.clear_aim_preview()
+	queue_redraw()
+
+
+func on_dialogue_closed() -> void:
+	if game != null:
+		game.clear_aim_preview()
+	queue_redraw()
+
+
+## Точка касания принадлежит HUD (кнопки, джойстик, хотбар, карточка диалога, модалка).
+func is_touch_ui_point(pos: Vector2) -> bool:
+	if modal_kind != "":
+		return true
+	if not _hit_region(pos).is_empty():
+		return true
+	if _joy_zone().has_point(pos):
+		return true
+	if _hotbar_bounds().has_point(pos):
+		return true
+	if game != null and game.dialogue_open and _dialogue_card_rect().has_point(pos):
+		return true
+	return false
 
 
 func is_modal_open() -> bool:
@@ -158,24 +198,85 @@ func _input(event: InputEvent) -> void:
 			_pointer_move(MOUSE_POINTER, mm.position)
 
 
+func _skill_slot_center(slot: int) -> Vector2:
+	var sw: float = size.x
+	var sh: float = size.y
+	match slot:
+		0:
+			return Vector2(sw - 448.0, sh - 280.0)
+		1:
+			return Vector2(sw - 420.0, sh - 196.0)
+		_:
+			return Vector2(sw - 382.0, sh - 118.0)
+
+
+func _active_skill_pointer_slot() -> int:
+	for key in pointers.keys():
+		var pd: Dictionary = pointers[key] as Dictionary
+		var sl: int = int(pd.get("skill", -1))
+		if sl >= 0:
+			return sl
+	return -1
+
+
+func _hotbar_bounds() -> Rect2:
+	var sw: float = size.x
+	var sh: float = size.y
+	var total_w: float = 4.0 * 54.0 + 3.0 * 6.0
+	var x0: float = (sw - total_w) * 0.5
+	return Rect2(x0 - 6.0, sh - 114.0, total_w + 12.0, 110.0)
+
+
+func _dialogue_card_rect() -> Rect2:
+	var sw: float = size.x
+	var sh: float = size.y
+	var right: float = sw - 24.0
+	var left: float = maxf(280.0, sw * 0.24)
+	if left > right - 220.0:
+		left = maxf(12.0, right - 220.0)
+	return Rect2(left, sh - 196.0, maxf(220.0, right - left), 180.0)
+
+
+func _held_menu_rect() -> Rect2:
+	var sw: float = size.x
+	var sh: float = size.y
+	var w: float = 282.0
+	var h: float = 124.0
+	var bar: Rect2 = _hotbar_bounds()
+	return Rect2((sw - w) * 0.5, bar.position.y - h - 10.0, w, h)
+
+
 func _pointer_down(index: int, pos: Vector2) -> void:
 	if pointers.has(index):
 		return
 	if modal_kind != "":
 		var hit_modal: Dictionary = _hit_region(pos)
 		if not hit_modal.is_empty():
-			pointers[index] = {"pos": pos, "joy": false}
+			pointers[index] = {"pos": pos, "joy": false, "skill": -1}
 			_trigger(hit_modal)
 		return
 	if game == null or not game.game_started:
 		return
 	var hit: Dictionary = _hit_region(pos)
+	if held_menu_open:
+		var hid_cur: String = String(hit.get("id", "")) if not hit.is_empty() else ""
+		if not hid_cur.begins_with("held_") and hid_cur != "slot_4":
+			held_menu_open = false
+			queue_redraw()
 	if not hit.is_empty():
-		pointers[index] = {"pos": pos, "joy": false}
+		var hid: String = String(hit.get("id", ""))
+		if hid.begins_with("skill_"):
+			var slot_s: int = int(hid.trim_prefix("skill_"))
+			pointers[index] = {"pos": pos, "joy": false, "skill": slot_s, "start": pos, "start_ms": Time.get_ticks_msec(), "aiming": true}
+			press_timers[hid] = 0.16
+			game.aim_preview_slot(slot_s, _skill_slot_center(slot_s), pos, false)
+			queue_redraw()
+			return
+		pointers[index] = {"pos": pos, "joy": false, "skill": -1}
 		_trigger(hit)
 		return
 	if _joy_zone().has_point(pos):
-		pointers[index] = {"pos": pos, "joy": true}
+		pointers[index] = {"pos": pos, "joy": true, "skill": -1}
 		joy_pointer = index
 		joy_knob = Vector2.ZERO
 		joy_vector = Vector2.ZERO
@@ -191,6 +292,13 @@ func _pointer_move(index: int, pos: Vector2) -> void:
 	pointers[index] = p
 	if bool(p.get("joy", false)) and index == joy_pointer:
 		_update_joy(pos)
+	elif int(p.get("skill", -1)) >= 0 and game != null:
+		var sl: int = int(p["skill"])
+		var anchor: Vector2 = _skill_slot_center(sl)
+		var canceled: bool = pos.distance_to(anchor) > 115.0
+		p["aiming"] = true
+		pointers[index] = p
+		game.aim_preview_slot(sl, anchor, pos, canceled)
 	queue_redraw()
 
 
@@ -202,6 +310,20 @@ func _pointer_up(index: int) -> void:
 		joy_pointer = -1
 		joy_vector = Vector2.ZERO
 		joy_knob = Vector2.ZERO
+	elif int(p.get("skill", -1)) >= 0 and game != null:
+		var sl: int = int(p["skill"])
+		var anchor: Vector2 = _skill_slot_center(sl)
+		var start_pos: Vector2 = p.get("start", anchor) as Vector2
+		var end_pos: Vector2 = p.get("pos", start_pos) as Vector2
+		var elapsed: int = Time.get_ticks_msec() - int(p.get("start_ms", 0))
+		var moved: float = end_pos.distance_to(start_pos)
+		var canceled: bool = end_pos.distance_to(anchor) > 115.0
+		if canceled:
+			game.cast_slot_aimed(sl, anchor, end_pos, true)
+		elif moved < 14.0 or elapsed < 140:
+			game.tap_cast_slot(sl)
+		else:
+			game.cast_slot_aimed(sl, anchor, end_pos, false)
 	pointers.erase(index)
 	queue_redraw()
 
@@ -211,6 +333,8 @@ func _reset_pointers() -> void:
 	joy_pointer = -1
 	joy_vector = Vector2.ZERO
 	joy_knob = Vector2.ZERO
+	if game != null:
+		game.clear_aim_preview()
 
 
 func _update_joy(pos: Vector2) -> void:
@@ -330,15 +454,27 @@ func _activate(id: String, meta: Dictionary) -> void:
 			game.drop_fruit_from_storage(idx_d)
 			_clamp_fruit_page()
 		return
+	if id.begins_with("buy_sword_"):
+		var sid_b: String = id.trim_prefix("buy_sword_")
+		var err_sb: String = game.buy_sword(sid_b)
+		if err_sb != "":
+			toast(err_sb)
+		return
+	if id.begins_with("equip_sword_"):
+		var sid_e: String = id.trim_prefix("equip_sword_")
+		var err_se: String = game.equip_sword(sid_e)
+		if err_se != "":
+			toast(err_se)
+		return
 	match id:
 		"attack":
-			if p != null and not game.is_modal_open():
+			if p != null and not game.is_modal_open() and not game.dialogue_open:
 				p.attack()
 		"jump":
-			if p != null and not game.is_modal_open():
+			if p != null and not game.is_modal_open() and not game.dialogue_open:
 				p.try_jump()
 		"dash":
-			if p != null and not game.is_modal_open():
+			if p != null and not game.is_modal_open() and not game.dialogue_open:
 				p.try_dash()
 		"skill_0":
 			_use_skill_slot(0)
@@ -348,6 +484,46 @@ func _activate(id: String, meta: Dictionary) -> void:
 			_use_skill_slot(2)
 		"interact":
 			game.try_interact()
+		"dialogue_talk":
+			game.dialogue_action("talk")
+		"dialogue_quest":
+			game.dialogue_action("quest")
+		"dialogue_shop":
+			game.dialogue_action("shop")
+		"dialogue_leave":
+			game.dialogue_action("leave")
+		"dialogue_home":
+			game.dialogue_action("home")
+		"slot_1":
+			if p != null:
+				p.select_slot("fight")
+		"slot_2":
+			if p != null:
+				if p.has_sword():
+					p.select_slot("sword")
+				else:
+					toast("Слот [2] откроется после покупки меча у Дилера мечей")
+		"slot_3":
+			if p != null:
+				if p.has_fruit():
+					p.select_slot("fruit")
+				else:
+					toast("Слот [3] откроется после того, как вы съедите плод")
+		"slot_4":
+			if p != null:
+				if p.held_fruit_id != "":
+					held_menu_open = not held_menu_open
+				else:
+					toast("Сумка пуста: подберите или купите плод")
+		"held_eat":
+			game.eat_held_fruit()
+			held_menu_open = false
+		"held_drop":
+			game.drop_held_fruit()
+			held_menu_open = false
+		"held_store":
+			game.store_held_fruit()
+			held_menu_open = false
 		"open_character":
 			open_modal("character")
 		"open_fruits":
@@ -391,7 +567,7 @@ func _activate(id: String, meta: Dictionary) -> void:
 
 
 func _use_skill_slot(slot: int) -> void:
-	if game.is_modal_open() or game.player == null:
+	if game.is_modal_open() or game.dialogue_open or game.player == null:
 		return
 	game.player.use_skill(slot)
 
@@ -425,7 +601,7 @@ func _start_spin() -> void:
 	spin_result = res
 	var fid: String = String(res.get("id", ""))
 	if fid != "":
-		p.fruit_inventory.append(fid)
+		game.grant_fruit_item(fid, true)
 	spin_state = "spinning"
 	spin_t = 0.0
 	spin_speed = 1500.0
@@ -442,6 +618,9 @@ func _spin_resolve(action: String) -> void:
 	elif action == "drop":
 		if fid != "":
 			game.drop_fruit_id(fid)
+	elif action == "store":
+		if fid != "":
+			game.store_fruit_id(fid)
 	spin_state = "idle"
 	spin_t = 0.0
 	spin_result = {}
@@ -503,6 +682,9 @@ func _process(delta: float) -> void:
 		need_redraw = true
 		if spin_state == "spinning" or (spin_state == "result" and land_t < 1.0):
 			_update_spinner(delta)
+	if held_menu_open and (game == null or game.player == null or game.player.held_fruit_id == ""):
+		held_menu_open = false
+		need_redraw = true
 	_state_check_timer -= delta
 	if _state_check_timer <= 0.0:
 		_state_check_timer = HUD_STATE_CHECK_INTERVAL
@@ -523,6 +705,8 @@ func _hud_state_signature() -> String:
 	parts.append(spin_state)
 	parts.append(str(spin_result.get("id", "")))
 	parts.append(str(joy_pointer != -1))
+	parts.append(str(held_menu_open))
+	parts.append(str(_active_skill_pointer_slot()))
 	if game != null:
 		parts.append(str(game.game_started))
 		parts.append(game.interaction_hint)
@@ -532,6 +716,10 @@ func _hud_state_signature() -> String:
 		parts.append(str(game.quest_progress))
 		parts.append(str(game.quest_target))
 		parts.append(str(game.completed_quests))
+		parts.append(str(game.dialogue_open))
+		parts.append(game.dialogue_role)
+		parts.append(game.dialogue_name)
+		parts.append(game.dialogue_line)
 		var p: Player = game.player
 		if p != null:
 			parts.append(str(p.level))
@@ -545,6 +733,13 @@ func _hud_state_signature() -> String:
 			parts.append(str(p.stat_points))
 			parts.append(str(p.stats))
 			parts.append(p.current_fruit)
+			parts.append(p.eaten_fruit_id)
+			parts.append(p.held_fruit_id)
+			parts.append(p.active_slot)
+			parts.append(p.equipped_sword)
+			parts.append(str(p.owned_swords))
+			parts.append(str(int(round(p.sword_mastery))))
+			parts.append(str(p.sword_skill_cd))
 			parts.append(str(p.fruit_mastery))
 			parts.append(str(p.fruit_inventory))
 			parts.append(str(p.owned_boats))
@@ -868,11 +1063,14 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 		var xpw: float = maxf(9.0, xp_bar.size.x * xp_ratio)
 		_card(Rect2(xp_bar.position.x, xp_bar.position.y, minf(xpw, xp_bar.size.x), xp_bar.size.y), pal["xp"] as Color, 5)
 	# Нижняя строка: меч и плод
-	_label(Vector2(94.0, 93.0), "Меч +%d" % p.weapon_level, 11, muted)
+	var sword_status: String = "Меч: нет"
+	if p.has_sword():
+		sword_status = "Меч: %s" % SwordData.sword_name(p.equipped_sword)
+	_label(Vector2(94.0, 93.0), _fit_text(sword_status, 11, 108.0), 11, muted)
 	var fruit_label: String = "Плод: нет"
 	if p.has_fruit():
 		fruit_label = "Плод: %s" % FruitData.fruit_name(p.current_fruit)
-	_label(Vector2(176.0, 93.0), _fit_text(fruit_label, 11, 170.0), 11, muted)
+	_label(Vector2(206.0, 93.0), _fit_text(fruit_label, 11, 140.0), 11, muted)
 
 	# --- Активные эффекты ---
 	_draw_buff_chips(pal, Vector2(14.0, 112.0))
@@ -905,6 +1103,16 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 	# --- Джойстик ---
 	_draw_joystick(pal, interactive)
 
+	# --- Кинематографичный диалог: нижний хотбар и боевые кнопки скрыты ---
+	if game.dialogue_open:
+		_draw_dialogue_card(pal)
+		return
+
+	# --- Хотбар боевых слотов [1]-[4] ---
+	_draw_hotbar(pal, interactive)
+	if interactive and held_menu_open:
+		_draw_held_menu(pal, interactive)
+
 	# --- Кнопки действий ---
 	var hint: String = game.interaction_hint if interactive else ""
 	_draw_skill_button(sw - 448.0, sh - 280.0, 0, "Z", pal, interactive)
@@ -918,6 +1126,188 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 	# --- Подсказка взаимодействия ---
 	if hint != "":
 		_draw_hint(pal, hint, Vector2(sw - 196.0, sh - 293.0))
+
+	# --- Кольцо прицеливания и «Отмена» ---
+	_draw_aim_overlay(pal)
+
+
+# ---------------------------------------------------------------------------
+# Хотбар [1]-[4], меню плода в сумке, диалоговая карточка, прицел
+# ---------------------------------------------------------------------------
+
+func _draw_hotbar(pal: Dictionary, interactive: bool) -> void:
+	var p: Player = game.player
+	if p == null:
+		return
+	var sw: float = size.x
+	var sh: float = size.y
+	var total_w: float = 4.0 * 54.0 + 3.0 * 6.0
+	var x0: float = (sw - total_w) * 0.5
+	var y: float = sh - 64.0
+	var labels: Array[String] = ["Борьба", "Меч", "Плод", "Плод в сумке"]
+	var active_col: Color = Color("#CBE6FF")
+	var off_col: Color = Color("#DCE8F2")
+	var text_col: Color = pal["text"] as Color
+	var on_active: Color = Color("#063B61")
+	var muted: Color = pal["muted"] as Color
+	for i in range(4):
+		var r: Rect2 = Rect2(x0 + float(i) * 60.0, y, 54.0, 54.0)
+		var avail: bool = true
+		var is_active: bool = false
+		match i:
+			0:
+				is_active = p.active_slot == "fight"
+			1:
+				avail = p.has_sword()
+				is_active = p.active_slot == "sword"
+			2:
+				avail = p.eaten_fruit_id != ""
+				is_active = p.active_slot == "fruit"
+			_:
+				avail = p.held_fruit_id != ""
+				is_active = held_menu_open and avail
+		var id: String = "slot_%d" % (i + 1)
+		var ps: float = _press_scale(id)
+		_begin_scale(r.get_center(), ps)
+		var bg: Color = active_col if is_active else (pal["card"] as Color if avail else off_col)
+		var fg: Color = on_active if is_active else (text_col if avail else muted)
+		_card(r, bg, 12)
+		# Номер слота в маленьком кружке.
+		var nb: Vector2 = Vector2(r.position.x + 12.0, r.position.y + 12.0)
+		draw_circle(nb, 8.0, on_active if is_active else (pal["accent"] as Color if avail else off_col))
+		_label(Vector2(nb.x, nb.y + 3.5), str(i + 1), 10, Color("#FFFFFF") if not is_active else pal["on_active"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+		# Мини-иконка и подпись.
+		var ic: Vector2 = Vector2(r.position.x + 27.0, r.position.y + 24.0)
+		_draw_hotbar_icon(ic, i, fg if avail else muted, p)
+		if i == 3:
+			_label(Vector2(r.position.x + 27.0, r.position.y + 44.0), "Плод", 9, fg, HORIZONTAL_ALIGNMENT_CENTER)
+			_label(Vector2(r.position.x + 27.0, r.position.y + 53.0), "в сумке", 9, fg, HORIZONTAL_ALIGNMENT_CENTER)
+		else:
+			_label(Vector2(r.position.x + 27.0, r.position.y + 50.0), _fit_text(labels[i], 9, 50.0), 9, fg, HORIZONTAL_ALIGNMENT_CENTER)
+		_end_scale()
+		if interactive:
+			_push_region(id, r)
+
+
+func _draw_hotbar_icon(center: Vector2, idx: int, col: Color, p: Player) -> void:
+	match idx:
+		0:
+			# Кулак / рукопашный бой.
+			draw_circle(center + Vector2(0.0, 1.0), 7.0, col)
+			draw_line(center + Vector2(-7.0, -1.0), center + Vector2(-7.0, 5.0), col, 2.6, true)
+			draw_line(center + Vector2(-3.0, -5.0), center + Vector2(-3.0, 3.0), col, 2.2, true)
+			draw_line(center + Vector2(2.0, -6.0), center + Vector2(2.0, 3.0), col, 2.2, true)
+		1:
+			# Меч.
+			draw_line(center + Vector2(-9.0, 9.0), center + Vector2(9.0, -9.0), col, 3.6, true)
+			draw_line(center + Vector2(-11.0, 5.0), center + Vector2(-5.0, 11.0), col, 2.6, true)
+			draw_circle(center + Vector2(-10.0, 10.0), 2.4, col)
+		2:
+			if p != null and p.eaten_fruit_id == "ice":
+				# Ледяной кристальный трезубец #7CE8FF / #E6FBFF.
+				draw_line(center + Vector2(0.0, 11.0), center + Vector2(0.0, -10.0), Color("#7CE8FF"), 2.6, true)
+				draw_line(center + Vector2(-8.0, -2.0), center + Vector2(8.0, -2.0), Color("#7CE8FF"), 2.4, true)
+				draw_line(center + Vector2(-8.0, -2.0), center + Vector2(-8.0, -10.0), Color("#7CE8FF"), 2.4, true)
+				draw_line(center + Vector2(8.0, -2.0), center + Vector2(8.0, -10.0), Color("#7CE8FF"), 2.4, true)
+				draw_circle(center + Vector2(0.0, -11.0), 2.6, Color("#E6FBFF"))
+				draw_circle(center + Vector2(-8.0, -11.0), 2.2, Color("#E6FBFF"))
+				draw_circle(center + Vector2(8.0, -11.0), 2.2, Color("#E6FBFF"))
+			elif p != null and p.eaten_fruit_id != "":
+				FruitVisuals.draw_fruit_icon(self, p.eaten_fruit_id, center, 20.0, _now_t())
+			else:
+				draw_arc(center, 7.0, 0.0, TAU, 18, col, 2.0, true)
+				draw_line(center + Vector2(-5.0, 0.0), center + Vector2(5.0, 0.0), col, 2.0, true)
+		_:
+			if p != null and p.held_fruit_id != "":
+				FruitVisuals.draw_fruit_icon(self, p.held_fruit_id, center + Vector2(0.0, -1.0), 18.0, _now_t() + 0.4)
+				# Маленькая ручка сумки.
+				draw_arc(center + Vector2(0.0, -2.0), 10.0, PI * 1.15, PI * 1.85, 10, col, 1.8, true)
+			else:
+				draw_arc(center + Vector2(0.0, 1.0), 7.0, 0.0, TAU, 16, col, 2.0, true)
+				draw_line(center + Vector2(-5.0, 8.0), center + Vector2(5.0, 8.0), col, 2.0, true)
+
+
+func _draw_held_menu(pal: Dictionary, interactive: bool) -> void:
+	var p: Player = game.player
+	if p == null or p.held_fruit_id == "":
+		return
+	var rect: Rect2 = _held_menu_rect()
+	_card(rect, pal["card"] as Color, 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 8, Vector2(0.0, 4.0))
+	_push_region("held_menu", rect)
+	var fd: Dictionary = FruitData.fruit(p.held_fruit_id)
+	var fname: String = String(fd.get("name", "Плод"))
+	var rarity: String = String(fd.get("rarity", "common"))
+	_label(Vector2(rect.position.x + 18.0, rect.position.y + 28.0), _fit_text("В сумке: %s" % fname, 15, rect.size.x - 130.0), 15, pal["text"] as Color)
+	_label(Vector2(rect.end.x - 18.0, rect.position.y + 28.0), FruitData.rarity_name(rarity), 11, FruitData.rarity_color(rarity).darkened(0.28), HORIZONTAL_ALIGNMENT_RIGHT)
+	var gap: float = 8.0
+	var bw: float = (rect.size.x - 36.0 - gap * 2.0) / 3.0
+	var by: float = rect.end.y - 54.0
+	var bh: float = 38.0
+	_btn(Rect2(rect.position.x + 18.0, by, bw, bh), "held_eat", "Съесть", "primary", pal, {}, 13)
+	_btn(Rect2(rect.position.x + 18.0 + bw + gap, by, bw, bh), "held_drop", "Выбросить", "danger", pal, {}, 13)
+	_btn(Rect2(rect.position.x + 18.0 + (bw + gap) * 2.0, by, bw, bh), "held_store", "В стор", "secondary", pal, {}, 13)
+
+
+func _draw_dialogue_card(pal: Dictionary) -> void:
+	var rect: Rect2 = _dialogue_card_rect()
+	# Карточка #F7FBFF, скругление 22px, без stroke и стекла.
+	_card(rect, Color("#F7FBFF"), 22)
+	_push_region("dialogue_card", rect)
+	var tx: float = rect.position.x + 20.0
+	var name_txt: String = game.dialogue_name if game.dialogue_name != "" else "Житель острова"
+	_label(Vector2(tx, rect.position.y + 30.0), _fit_text(name_txt, 18, rect.size.x - 40.0), 18, Color("#0E1C2A"))
+	var role_txt: String = game.dialogue_role_name()
+	var isl_txt: String = _island_name(game.dialogue_island)
+	if isl_txt != "":
+		role_txt = "%s · %s" % [role_txt, isl_txt]
+	_label(Vector2(tx, rect.position.y + 48.0), _fit_text(role_txt, 12, rect.size.x - 40.0), 12, Color("#0B67A3"))
+	_wrap(Rect2(tx, rect.position.y + 58.0, rect.size.x - 40.0, 52.0), game.dialogue_line, 14, Color("#24384A"), 2)
+	var btns: Array[Dictionary] = [{"id": "dialogue_talk", "label": "Поговорить", "style": "primary"}]
+	if game.dialogue_has_quest():
+		btns.append({"id": "dialogue_quest", "label": "Квесты", "style": "secondary"})
+	if game.dialogue_has_shop():
+		btns.append({"id": "dialogue_shop", "label": "Магазин", "style": "secondary"})
+	if game.dialogue_role == "home_point":
+		btns.append({"id": "dialogue_home", "label": "Точка дома", "style": "secondary"})
+	btns.append({"id": "dialogue_leave", "label": "Уйти", "style": "danger"})
+	var gap: float = 8.0
+	var n: int = btns.size()
+	var avail_w: float = rect.size.x - 40.0
+	var bw: float = (avail_w - gap * float(n - 1)) / float(n)
+	var bh: float = 38.0
+	var by: float = rect.end.y - 50.0
+	for i in range(n):
+		var bd: Dictionary = btns[i]
+		_btn(Rect2(tx + float(i) * (bw + gap), by, bw, bh), String(bd["id"]), String(bd["label"]), String(bd["style"]), pal, {}, 13)
+
+
+func _draw_aim_overlay(pal: Dictionary) -> void:
+	if game == null or game.player == null:
+		return
+	for key in pointers.keys():
+		var pd: Dictionary = pointers[key] as Dictionary
+		var sl: int = int(pd.get("skill", -1))
+		if sl < 0:
+			continue
+		var anchor: Vector2 = _skill_slot_center(sl)
+		var pos: Vector2 = pd.get("pos", anchor) as Vector2
+		var info: Dictionary = game.player.get_active_skill_info(sl)
+		var col: Color = info.get("color", pal["accent"] as Color) as Color
+		var off: Vector2 = pos - anchor
+		var dist: float = off.length()
+		var canceled: bool = dist > 115.0
+		var dirv: Vector2 = off / dist if dist > 0.5 else Vector2.ZERO
+		# Кольцо-джойстик 52px (радиус 26) у кнопки способности.
+		draw_circle(anchor, 27.0, Color(col.r, col.g, col.b, 0.16))
+		draw_arc(anchor, 26.0, 0.0, TAU, 32, Color(col.r, col.g, col.b, 0.95), 3.0, true)
+		var knob: Vector2 = anchor + dirv * minf(dist, 26.0)
+		draw_circle(knob, 8.5, col.lightened(0.22))
+		draw_arc(knob, 8.5, 0.0, TAU, 18, Color(1.0, 1.0, 1.0, 0.9), 2.0, true)
+		if canceled:
+			draw_circle(pos, 21.0, Color(0.72, 0.24, 0.24, 0.94))
+			draw_line(pos + Vector2(-8.0, -8.0), pos + Vector2(8.0, 8.0), Color("#FFFFFF"), 3.4, true)
+			draw_line(pos + Vector2(8.0, -8.0), pos + Vector2(-8.0, 8.0), Color("#FFFFFF"), 3.4, true)
+			_label(Vector2(pos.x, pos.y - 28.0), "Отмена", 12, Color("#B63C3C"), HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _draw_buff_chips(pal: Dictionary, origin: Vector2) -> void:
@@ -1104,36 +1494,32 @@ func _draw_skill_button(cx: float, cy: float, slot: int, key_label: String, pal:
 	var active: Color = pal["active"] as Color
 	var muted: Color = pal["muted"] as Color
 	draw_circle(center + Vector2(0.0, 4.0), radius, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.1))
-	var bg: Color = card
-	var border: Color = active
-	var fg: Color = muted
-	var skill_name: String = ""
-	var locked: bool = true
-	var cd: float = 0.0
-	var cd_max: float = 1.0
 	var p: Player = game.player
-	if p != null and p.has_fruit():
-		var fid: String = p.current_fruit
-		var fd: Dictionary = FruitData.fruit(fid)
-		var skills: Array = fd.get("skills", []) as Array
-		if slot < skills.size():
-			var sk: Dictionary = skills[slot] as Dictionary
-			skill_name = String(sk.get("name", "Навык"))
-			border = fd.get("color", active) as Color
-			fg = pal["text"] as Color
-			var mastery: float = p.get_fruit_mastery(fid)
-			locked = mastery < FruitData.mastery_threshold(slot)
-			cd = p.get_skill_cooldown(slot)
-			if slot < p.skill_max_cd.size():
-				cd_max = maxf(0.01, float(p.skill_max_cd[slot]))
-	draw_circle(center, radius, bg)
+	var info: Dictionary = p.get_active_skill_info(slot) if p != null else {}
+	if info.is_empty():
+		# Слот не активен (режим «Борьба» или у меча только два навыка Z/X).
+		draw_circle(center, radius, card)
+		draw_arc(center, radius - 1.5, 0.0, TAU, 36, active, 4.0, true)
+		draw_line(center + Vector2(-12.0, 0.0), center + Vector2(12.0, 0.0), muted, 3.0, true)
+		var badge_e: Vector2 = center + Vector2(-radius * 0.72, -radius * 0.72)
+		draw_circle(badge_e, 11.5, active)
+		_label(Vector2(badge_e.x, badge_e.y + 4.0), key_label, 11, pal["on_active"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+		_end_scale()
+		return
+	var border: Color = info.get("color", active) as Color
+	var fg: Color = pal["text"] as Color
+	var locked: bool = bool(info.get("locked", false))
+	var skill_name: String = String(info.get("name", "Навык"))
+	var cd: float = float(info.get("cd", 0.0))
+	var cd_max: float = maxf(0.01, float(info.get("cd_max", 1.0)))
+	draw_circle(center, radius, card)
 	draw_arc(center, radius - 1.5, 0.0, TAU, 36, border, 4.0, true)
 	if locked:
 		# замок
 		var lc: Color = muted
 		draw_arc(center + Vector2(0.0, -3.0), 6.5, PI, TAU, 12, lc, 2.6, true)
 		_card(Rect2(center.x - 9.0, center.y - 3.0, 18.0, 14.0), lc, 8)
-		draw_circle(center + Vector2(0.0, 4.0), 2.2, bg)
+		draw_circle(center + Vector2(0.0, 4.0), 2.2, card)
 	else:
 		var lines: Array[String] = _split_two_lines(skill_name, 11, radius * 1.62)
 		if lines.size() == 1:
@@ -1154,7 +1540,6 @@ func _draw_skill_button(cx: float, cy: float, slot: int, key_label: String, pal:
 	# Бейдж клавиши
 	var badge: Vector2 = center + Vector2(-radius * 0.72, -radius * 0.72)
 	draw_circle(badge, 11.5, active)
-	draw_arc(badge, 11.5, 0.0, TAU, 20, border, 1.6, true)
 	_label(Vector2(badge.x, badge.y + 4.0), key_label, 11, pal["on_active"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
 	_end_scale()
 	if interactive:
@@ -1209,6 +1594,9 @@ func _panel_for(kind: String) -> Rect2:
 		"fruit_shop":
 			want_w = 920.0
 			want_h = 620.0
+		"sword_dealer":
+			want_w = 900.0
+			want_h = 600.0
 		"quest":
 			want_w = 860.0
 			want_h = 640.0
@@ -1248,6 +1636,8 @@ func _draw_modal_layer(pal: Dictionary) -> void:
 			_modal_weapon(panel, pal)
 		"fruit_shop":
 			_modal_fruit_shop(panel, pal)
+		"sword_dealer":
+			_modal_sword_dealer(panel, pal)
 		"quest":
 			_modal_quest(panel, pal)
 		_:
@@ -1569,12 +1959,18 @@ func _modal_character(panel: Rect2, pal: Dictionary) -> void:
 		ty += 44.0
 	var by: float = ty + 2.0
 	var boat_name: String = String(Boat.type_info(p.active_boat_type).get("name", "Лодка"))
-	var fruit_txt: String = FruitData.fruit_name(p.current_fruit) if p.has_fruit() else "нет"
+	var sword_txt: String = "нет (купите у Дилера мечей)"
+	if p.has_sword():
+		sword_txt = "%s · заточка +%d" % [SwordData.sword_name(p.equipped_sword), p.weapon_level]
+	var eaten_txt: String = FruitData.fruit_name(p.eaten_fruit_id) if p.eaten_fruit_id != "" else "нет"
+	var held_txt: String = FruitData.fruit_name(p.held_fruit_id) if p.held_fruit_id != "" else "пусто"
 	var info_lines: Array[String] = [
-		"Меч: +%d" % p.weapon_level,
-		"Лодка: %s" % boat_name,
-		"Плод: %s" % fruit_txt,
+		"Меч: %s" % sword_txt,
+		"Мастерство меча: %.0f" % p.sword_mastery,
+		"Съеденный плод [3]: %s" % eaten_txt,
+		"Плод в сумке [4]: %s" % held_txt,
 		"Плоды в сундуке: %d" % p.fruit_inventory.size(),
+		"Лодка: %s" % boat_name,
 		"Выполнено квестов: %d" % _quests_done_total()
 	]
 	for ln in info_lines:
@@ -1921,8 +2317,9 @@ func _modal_fruits(panel: Rect2, pal: Dictionary) -> void:
 	var p: Player = game.player
 	if p == null:
 		return
-	var cur_name: String = FruitData.fruit_name(p.current_fruit) if p.has_fruit() else "нет"
-	var sub: String = "Текущий плод: %s · Сундук: %d" % [cur_name, p.fruit_inventory.size()]
+	var cur_name: String = FruitData.fruit_name(p.eaten_fruit_id) if p.eaten_fruit_id != "" else "нет"
+	var held_name: String = FruitData.fruit_name(p.held_fruit_id) if p.held_fruit_id != "" else "пусто"
+	var sub: String = "Съеден [3]: %s · В сумке [4]: %s · Сундук: %d" % [cur_name, held_name, p.fruit_inventory.size()]
 	_modal_header(panel, "Плоды", sub, pal, true)
 	var top: float = panel.position.y + 84.0
 	var col_h: float = panel.end.y - 22.0 - top
@@ -1930,18 +2327,18 @@ func _modal_fruits(panel: Rect2, pal: Dictionary) -> void:
 	var left: Rect2 = Rect2(panel.position.x + 28.0, top, left_w, col_h)
 	_card(left, pal["active"] as Color, 22)
 	var lx: float = left.position.x + 18.0
-	_label(Vector2(lx, left.position.y + 32.0), "Текущий плод", 15, pal["text"] as Color)
-	if p.has_fruit():
-		var fd: Dictionary = FruitData.fruit(p.current_fruit)
+	_label(Vector2(lx, left.position.y + 32.0), "Съеденный плод · слот [3]", 15, pal["text"] as Color)
+	if p.eaten_fruit_id != "":
+		var fd: Dictionary = FruitData.fruit(p.eaten_fruit_id)
 		var col: Color = fd.get("color", Color("#8CCBFF")) as Color
 		var rarity: String = String(fd.get("rarity", "common"))
 		var fc: Vector2 = Vector2(lx + 22.0, left.position.y + 62.0)
-		FruitVisuals.draw_fruit_icon(self, p.current_fruit, fc, 42.0, _now_t())
+		FruitVisuals.draw_fruit_icon(self, p.eaten_fruit_id, fc, 42.0, _now_t())
 		_label(Vector2(lx + 50.0, left.position.y + 62.0), _fit_text(String(fd.get("name", "Плод")), 19, left.size.x - 86.0), 19, pal["text"] as Color)
 		var rc: Color = FruitData.rarity_color(rarity).darkened(0.28)
 		_label(Vector2(lx + 50.0, left.position.y + 80.0), FruitData.rarity_name(rarity), 12, rc)
 		_wrap(Rect2(lx, left.position.y + 98.0, left.size.x - 36.0, 54.0), String(fd.get("desc", "")), 12, pal["muted"] as Color, 3)
-		var mastery: float = p.get_fruit_mastery(p.current_fruit)
+		var mastery: float = p.get_fruit_mastery(p.eaten_fruit_id)
 		var my: float = left.position.y + 168.0
 		_label(Vector2(lx, my), "Мастерство: %.0f" % mastery, 13, pal["text"] as Color)
 		var mbar: Rect2 = Rect2(lx, my + 10.0, left.size.x - 36.0, 10.0)
@@ -1962,9 +2359,9 @@ func _modal_fruits(panel: Rect2, pal: Dictionary) -> void:
 			_label(Vector2(left.end.x - 18.0, sy), th_txt, 11, pal["accent"] as Color if open_s else pal["muted"] as Color, HORIZONTAL_ALIGNMENT_RIGHT)
 			sy += 24.0
 		var hint_y: float = maxf(sy + 2.0, left.end.y - 42.0)
-		_wrap(Rect2(lx, hint_y, left.size.x - 36.0, 42.0), "Съешьте другой плод из сундука, чтобы заменить текущий.", 11, pal["muted"] as Color, 3)
+		_wrap(Rect2(lx, hint_y, left.size.x - 36.0, 42.0), "Навыки Z/X/C — в слоте [3]. Съешьте другой плод, чтобы заменить текущий.", 11, pal["muted"] as Color, 3)
 	else:
-		_wrap(Rect2(lx, left.position.y + 48.0, left.size.x - 36.0, 96.0), "Герой пока не съел ни одного плода. Купите плод у торговца или покрутите барабан у Крутильщика.", 13, pal["muted"] as Color, 5)
+		_wrap(Rect2(lx, left.position.y + 48.0, left.size.x - 36.0, 120.0), "Герой пока не съел ни одного плода. Подберите или купите плод: он попадёт в сумку [4], оттуда его можно съесть и открыть слот [3].", 13, pal["muted"] as Color, 6)
 
 	var right: Rect2 = Rect2(left.end.x + 16.0, top, panel.end.x - 28.0 - (left.end.x + 16.0), col_h)
 	_card(right, pal["active"] as Color, 22)
@@ -1974,7 +2371,7 @@ func _modal_fruits(panel: Rect2, pal: Dictionary) -> void:
 	_label(Vector2(right.end.x - 16.0, right.position.y + 30.0), "Стр. %d / %d" % [fruit_page + 1, pages], 12, pal["muted"] as Color, HORIZONTAL_ALIGNMENT_RIGHT)
 	var inv: Array[String] = p.fruit_inventory
 	if inv.is_empty():
-		_wrap(Rect2(rx, right.position.y + 50.0, right.size.x - 32.0, 96.0), "Сундук пуст. Все новые плоды сначала попадают сюда — их можно съесть, хранить или выбросить.", 13, pal["muted"] as Color, 4)
+		_wrap(Rect2(rx, right.position.y + 50.0, right.size.x - 32.0, 120.0), "Сундук пуст. Новый плод сначала попадает в сумку [4] (только один), а если она занята — сюда. Отсюда плод можно съесть или выбросить.", 13, pal["muted"] as Color, 6)
 	else:
 		var grid_top: float = right.position.y + 44.0
 		var page_bottom: float = right.end.y - 58.0
@@ -2010,6 +2407,87 @@ func _modal_fruits(panel: Rect2, pal: Dictionary) -> void:
 		var next_r: Rect2 = Rect2(right.end.x - 16.0 - nav_w, nav_y, nav_w, 36.0)
 		_btn(prev_r, "fruit_page_prev", "‹ Назад", "secondary", pal, {}, 13, fruit_page > 0)
 		_btn(next_r, "fruit_page_next", "Вперёд ›", "secondary", pal, {}, 13, fruit_page < pages - 1)
+
+
+# ---------------------------------------------------------------------------
+# Модалка: Дилер мечей
+# ---------------------------------------------------------------------------
+
+func _modal_sword_dealer(panel: Rect2, pal: Dictionary) -> void:
+	var p: Player = game.player
+	if p == null:
+		return
+	var sub: String = "%s · %s · Монеты: %s" % [modal_npc if modal_npc != "" else "Дилер мечей", _island_name(modal_island), _fmt(p.coins)]
+	_modal_header(panel, "Дилер мечей", sub, pal, true)
+	var stock: Array[String] = SwordData.dealer_stock(modal_island)
+	if stock.is_empty():
+		_wrap(Rect2(panel.position.x + 28.0, panel.position.y + 100.0, panel.size.x - 56.0, 80.0), "Сегодня клинков в продаже нет. Загляните к дилеру на другом острове.", 15, pal["muted"] as Color, 3)
+		return
+	var gap: float = 12.0
+	var n: int = stock.size()
+	var cols: int = 1 if n == 1 else 2
+	var rows: int = int(ceil(float(n) / float(cols)))
+	var top: float = panel.position.y + 84.0
+	var avail_h: float = panel.end.y - top - 22.0
+	var cw: float = (panel.size.x - 56.0 - gap * float(cols - 1)) / float(cols)
+	if cols == 1:
+		cw = minf(cw, 460.0)
+	var ch: float = (avail_h - gap * float(rows - 1)) / float(rows)
+	var start_x: float = panel.position.x + 28.0
+	if cols == 1:
+		start_x = panel.get_center().x - cw * 0.5
+	for i in range(n):
+		var sid: String = stock[i]
+		var sdata: Dictionary = SwordData.sword(sid)
+		if sdata.is_empty():
+			continue
+		var rr: int = i / cols
+		var cc: int = i % cols
+		var cr: Rect2 = Rect2(start_x + float(cc) * (cw + gap), top + float(rr) * (ch + gap), cw, ch)
+		_card(cr, pal["active"] as Color, 22)
+		var pad: float = 18.0
+		var ix: float = cr.position.x + pad
+		var iy: float = cr.position.y + pad
+		var scol: Color = sdata.get("color", Color("#E8F4FF")) as Color
+		var icon_rect: Rect2 = Rect2(ix, iy, 56.0, 56.0)
+		_card(icon_rect, pal["card"] as Color, 16)
+		var ic: Vector2 = icon_rect.get_center()
+		draw_line(ic + Vector2(-14.0, 16.0), ic + Vector2(14.0, -16.0), scol.darkened(0.25), 4.2, true)
+		draw_line(ic + Vector2(-16.0, 8.0), ic + Vector2(-8.0, 16.0), scol.darkened(0.35), 3.0, true)
+		draw_circle(ic + Vector2(-15.0, 17.0), 3.2, scol.darkened(0.35))
+		var sname: String = String(sdata.get("name", "Меч"))
+		var rarity: String = String(sdata.get("rarity", "common"))
+		var price: int = int(sdata.get("price", 0))
+		_label(Vector2(ix + 70.0, iy + 22.0), _fit_text(sname, 18, cr.size.x - 190.0), 18, pal["text"] as Color)
+		_label(Vector2(ix + 70.0, iy + 42.0), SwordData.rarity_name(rarity), 11, SwordData.rarity_color(rarity).darkened(0.28))
+		_label(Vector2(cr.end.x - pad, iy + 22.0), "%s мон." % _fmt(price), 14, Color("#C98A12"), HORIZONTAL_ALIGNMENT_RIGHT)
+		_label(Vector2(ix, iy + 84.0), "Урон %.0f · Дальность %.0f" % [float(sdata.get("damage", 0.0)), float(sdata.get("range", 0.0))], 12, pal["text"] as Color)
+		_wrap(Rect2(ix, iy + 94.0, cr.size.x - pad * 2.0, 36.0), String(sdata.get("desc", "")), 12, pal["muted"] as Color, 2)
+		var btn_y: float = cr.end.y - 54.0
+		var btn_h: float = 40.0
+		var sk_top: float = iy + 140.0
+		var sk_area_h: float = maxf(40.0, btn_y - sk_top - 6.0)
+		var skills: Array = sdata.get("skills", []) as Array
+		var row_h: float = clampf(sk_area_h / maxf(1.0, float(skills.size())), 34.0, 58.0)
+		var keys_s: Array[String] = ["Z", "X"]
+		for s in range(skills.size()):
+			var sk: Dictionary = skills[s] as Dictionary
+			var sy: float = sk_top + float(s) * row_h
+			var sk_col: Color = sk.get("color", scol) as Color
+			draw_circle(Vector2(ix + 10.0, sy + 15.0), 9.5, pal["card"] as Color)
+			_label(Vector2(ix + 10.0, sy + 19.0), keys_s[s % 2], 10, sk_col.darkened(0.35), HORIZONTAL_ALIGNMENT_CENTER)
+			_label(Vector2(ix + 26.0, sy + 19.0), _fit_text(String(sk.get("name", "Навык")), 13, cr.size.x - pad * 2.0 - 26.0), 13, pal["text"] as Color)
+			if row_h >= 46.0:
+				_wrap(Rect2(ix + 26.0, sy + 24.0, cr.size.x - pad * 2.0 - 26.0, row_h - 26.0), String(sk.get("desc", "")), 11, pal["muted"] as Color, 1)
+		var btn_rect: Rect2 = Rect2(cr.position.x + pad, btn_y, cr.size.x - pad * 2.0, btn_h)
+		if p.owned_swords.has(sid):
+			if p.equipped_sword == sid:
+				_btn(btn_rect, "equip_sword_%s" % sid, "Экипирован", "disabled", pal, {}, 15, false)
+			else:
+				_btn(btn_rect, "equip_sword_%s" % sid, "Экипировать", "secondary", pal, {}, 15)
+		else:
+			var buy_style: String = "gold" if p.coins >= price else "secondary"
+			_btn(btn_rect, "buy_sword_%s" % sid, "Купить · %s" % _fmt(price), buy_style, pal, {}, 15)
 
 
 # ---------------------------------------------------------------------------
@@ -2090,7 +2568,8 @@ func _modal_spinner(panel: Rect2, pal: Dictionary) -> void:
 		FruitVisuals.draw_fruit_icon(self, rfid, Vector2(rdx, res_rect.position.y + 54.0), 64.0, _now_t())
 		_label(Vector2(rdx + 52.0, res_rect.position.y + 38.0), _fit_text("Выпал плод: %s" % FruitData.fruit_name(rfid), 20, res_rect.size.x - 140.0), 20, text)
 		var rrcol: Color = FruitData.rarity_color(rrar).darkened(0.28)
-		_label(Vector2(rdx + 52.0, res_rect.position.y + 58.0), "%s · добавлен в сундук" % FruitData.rarity_name(rrar), 13, rrcol)
+		var where_txt: String = "в сумку · слот [4]" if p.held_fruit_id == rfid else "в сундук"
+		_label(Vector2(rdx + 52.0, res_rect.position.y + 58.0), "%s · %s" % [FruitData.rarity_name(rrar), where_txt], 13, rrcol)
 		_wrap(Rect2(res_rect.position.x + 22.0, res_rect.position.y + 78.0, res_rect.size.x - 44.0, 44.0), String(rfd.get("desc", "")), 13, muted, 2)
 	elif spin_state == "spinning":
 		_label(Vector2(cx, ry + minf(area_h, 150.0) * 0.5 + 6.0), "Барабан крутится...", 17, accent, HORIZONTAL_ALIGNMENT_CENTER)

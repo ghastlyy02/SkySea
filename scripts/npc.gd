@@ -41,6 +41,8 @@ func _role_color() -> Color:
 			return Color("#8CCBFF")
 		"arena":
 			return Color("#B35935")
+		"sword_dealer":
+			return Color("#5E5A7A")
 		_:
 			return Color("#4C7FA6")
 
@@ -82,6 +84,12 @@ func _draw() -> void:
 		draw_circle(Vector2(0, 0 + bob), 9.0, Color("#FF8A3D"))
 		draw_circle(Vector2(-3, -3 + bob), 3.0, Color("#FFD59A"))
 		draw_line(Vector2(1, -8 + bob), Vector2(5, -14 + bob), Color("#2E7D4F"), 2.5, true)
+	elif role == "sword_dealer":
+		# Скрещенные клинки на поясе и за спиной.
+		draw_line(Vector2(-16, 14 + bob), Vector2(16, -20 + bob), Color("#E8F4FF"), 3.0, true)
+		draw_line(Vector2(16, 14 + bob), Vector2(-16, -20 + bob), Color("#BFD6EA"), 3.0, true)
+		draw_line(Vector2(-12, 2 + bob), Vector2(-19, 9 + bob), Color("#F2B84B"), 3.0, true)
+		draw_line(Vector2(12, 2 + bob), Vector2(19, 9 + bob), Color("#F2B84B"), 3.0, true)
 	elif role == "home_point":
 		draw_arc(Vector2(0, 2 + bob), 26.0, 0.0, TAU, 24, Color("#8CCBFF"), 4.0, true)
 		draw_circle(Vector2(0, 2 + bob), 9.0, Color("#FFFFFF"))
@@ -90,7 +98,7 @@ func _draw() -> void:
 		draw_line(Vector2(-11, 0 + bob), Vector2(11, 0 + bob), Color("#FFFFFF"), 4.0, true)
 		draw_line(Vector2(0, 0 + bob), Vector2(0, 20 + bob), Color("#FFFFFF"), 4.0, true)
 	# Маркер задания / особого NPC
-	if role in ["quest", "arena", "fruit_spinner", "technique_teacher"]:
+	if role in ["quest", "arena", "fruit_spinner", "technique_teacher", "sword_dealer"]:
 		var marker_col: Color = Color("#F2B84B")
 		var marker_text: Color = Color("#3A2600")
 		if role in ["quest", "arena"]:
