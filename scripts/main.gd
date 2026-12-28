@@ -5,10 +5,13 @@ extends Node2D
 
 const SAVE_PATH := "user://save.json"
 const AUTOSAVE_INTERVAL := 20.0
-const ENEMY_ACTIVE_DIST := 2200.0
+const ENEMY_NEAR_DIST := 1100.0
+const ENEMY_ACTIVE_DIST := 2000.0
+const ENEMY_LOD_INTERVAL := 0.25
 const KILL_RESPAWN_DELAY := 25.0
 const CAMERA_OFFSET := Vector2(0.0, -26.0)
 const SPAWN_CLEAR_DIST := 260.0
+const HINT_UPDATE_INTERVAL := 0.1
 
 @onready var ocean_view: OceanView = $OceanLayer/Ocean
 @onready var camera: Camera2D = $Camera2D
@@ -39,6 +42,7 @@ var world_time: float = 0.0
 var autosave_timer: float = AUTOSAVE_INTERVAL
 var redraw_timer: float = 0.0
 var activation_timer: float = 0.0
+var hint_timer: float = 0.0
 var respawn_seq: int = 0
 var kills_since_save: int = 0
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -177,9 +181,11 @@ func choose_faction(faction: String) -> void:
 
 func _place_player_after_load() -> void:
 	var spawn_island: Dictionary = WorldData.island_by_id("start")
-	var spawn_pos: Vector2 = Vector2(-2600, 1460)
+	var spawn_pos: Vector2 = Vector2(-10400.0, 5600.0)
 	if not spawn_island.is_empty():
-		spawn_pos = _landing_point(spawn_island, Vector2(0.0, 70.0))
+		var sd: Vector2 = WorldData.dock_direction(spawn_island)
+		var sr: float = float(spawn_island.get("radius", 1800.0))
+		spawn_pos = _landing_point(spawn_island, sd * (sr * 0.80 - 110.0))
 	if player.home_island_id != "" and _is_solid_ground(player.home_point):
 		spawn_pos = player.home_point
 		var home_isl: Dictionary = WorldData.island_by_id(player.home_island_id)
@@ -245,11 +251,31 @@ func _spawn_enemy(island: Dictionary, data: Dictionary, index: int, boss: bool) 
 	entities.add_child(e)
 	var edata: Dictionary = data.duplicate(true)
 	edata["boss"] = boss
+	edata["slot_index"] = index
 	var local: Vector2 = _enemy_local_pos(island, kind, index, boss)
+	local = _resolve_enemy_spawn(island, local)
 	var center: Vector2 = island["pos"] as Vector2
 	e.setup(self, edata, island, center + local)
 	enemies.append(e)
 	return e
+
+
+## Гарантирует, что враг стоит на суше и вне мирных зон (сдвиг к центру острова при необходимости).
+func _resolve_enemy_spawn(island: Dictionary, local: Vector2) -> Vector2:
+	var center: Vector2 = island["pos"] as Vector2
+	if _is_solid_ground(center + local) and not is_peaceful_local(island, local):
+		return local
+	var inward: Vector2 = (-local.normalized()) if local.length() > 1.0 else Vector2.ZERO
+	var side: Vector2 = Vector2(-inward.y, inward.x)
+	for step in range(1, 11):
+		var s: float = float(step) * 45.0
+		for off in [inward * s, side * s, -side * s]:
+			var cand: Vector2 = local + (off as Vector2)
+			var cp: Vector2 = center + cand
+			if _is_solid_ground(cp) and not is_peaceful_local(island, cand):
+				return cand
+	var lp: Vector2 = _landing_point(island, local)
+	return lp - center
 
 
 func _remove_aligned_enemies() -> void:
@@ -299,6 +325,8 @@ func _spawn_point_valid(island: Dictionary, wp: Vector2, island_id: String) -> b
 		return false
 	if _npc_min_dist(wp) < 105.0:
 		return false
+	if is_peaceful_local(island, wp - center):
+		return false
 	if player != null and wp.distance_to(player.global_position) < SPAWN_CLEAR_DIST:
 		return false
 	if _dist_point_segment(wp, WorldData.dock_start(island), WorldData.dock_end(island)) < SPAWN_CLEAR_DIST:
@@ -310,40 +338,7 @@ func _spawn_point_valid(island: Dictionary, wp: Vector2, island_id: String) -> b
 
 
 func _enemy_local_pos(island: Dictionary, kind: String, index: int, boss: bool) -> Vector2:
-	var seed_v: int = int(float(island.get("seed", 1.0)) * 100.0) * 131 + (kind.hash() % 9973) + index * 53
-	var r: RandomNumberGenerator = RandomNumberGenerator.new()
-	r.seed = seed_v
-	var radius: float = float(island.get("radius", 450.0))
-	var center: Vector2 = island["pos"] as Vector2
-	var island_id: String = String(island.get("id", ""))
-	for attempt in range(72):
-		var ang: float = r.randf_range(0.0, TAU)
-		if boss and attempt == 0:
-			ang = float(abs(kind.hash()) % 360) * PI / 180.0
-		var frac: float = r.randf_range(0.56, 0.70) if boss else r.randf_range(0.28, 0.66)
-		var p: Vector2 = Vector2(cos(ang), sin(ang)) * radius * frac
-		var wp: Vector2 = center + p
-		if not _is_solid_ground(wp):
-			continue
-		if not _spawn_point_valid(island, wp, island_id):
-			continue
-		return p
-	# Запасной проход: более плотный поиск по кольцам боевой зоны.
-	for attempt2 in range(96):
-		var ang2: float = r.randf_range(0.0, TAU)
-		var frac2: float = r.randf_range(0.18, 0.70)
-		var p2: Vector2 = Vector2(cos(ang2), sin(ang2)) * radius * frac2
-		var wp2: Vector2 = center + p2
-		if _is_solid_ground(wp2) and _spawn_point_valid(island, wp2, island_id):
-			return p2
-	# Последний резерв: детерминированные точки, лишь бы не на причале и не у NPC.
-	for k in range(36):
-		var a2: float = TAU * float(k) / 36.0 + float(seed_v % 7)
-		var cand: Vector2 = Vector2(cos(a2), sin(a2)) * radius * 0.45
-		var wp3: Vector2 = center + cand
-		if _is_solid_ground(wp3) and _dist_point_segment(wp3, WorldData.dock_start(island), WorldData.dock_end(island)) >= SPAWN_CLEAR_DIST and _npc_min_dist(wp3) >= 140.0:
-			return cand
-	return Vector2(-radius * 0.35, 0.0)
+	return WorldData.enemy_local_pos(island, kind, index, boss)
 
 
 func _npc_min_dist(pos: Vector2) -> float:
@@ -383,47 +378,32 @@ func _in_coast(pos: Vector2, island: Dictionary) -> bool:
 
 
 func _prop_radius(kind: String) -> float:
-	match kind:
-		"palm":
-			return 11.0
-		"pine":
-			return 13.0
-		"rock":
-			return 26.0
-		"column":
-			return 15.0
-		"volcano":
-			return 52.0
-		"coral":
-			return 15.0
-		_:
-			return 0.0
+	return WorldData.prop_radius(kind)
 
 
 func _blocked_in_island(local: Vector2, island: Dictionary) -> bool:
-	var buildings: Array = island.get("buildings", []) as Array
-	for bd in buildings:
-		var b: Dictionary = bd as Dictionary
-		var t: String = String(b.get("type", ""))
-		if t == "gazebo":
+	return WorldData.blocked_local(local, island)
+
+
+## Мирная зона острова в локальных координатах: причал с торговцем лодок, хаб, гача.
+func is_peaceful_local(island: Dictionary, local: Vector2) -> bool:
+	var zones: Array = island.get("safe_zones", []) as Array
+	for zd in zones:
+		var z: Dictionary = zd as Dictionary
+		if local.distance_to(z.get("pos", Vector2.ZERO) as Vector2) <= float(z.get("radius", 0.0)):
+			return true
+	return false
+
+
+## Мирная зона любого острова в мировых координатах (для сброса агрессии врагов).
+func is_peaceful_world(wp: Vector2) -> bool:
+	for island in islands_list:
+		var c: Vector2 = island["pos"] as Vector2
+		var rad: float = float(island.get("radius", 1800.0))
+		var lim: float = rad * 1.5 + 520.0
+		if wp.distance_squared_to(c) > lim * lim:
 			continue
-		var bp: Vector2 = b.get("pos", Vector2.ZERO) as Vector2
-		var bs: Vector2 = b.get("size", Vector2(120, 90)) as Vector2
-		if t == "fountain":
-			if local.distance_to(bp) < bs.x * 0.44:
-				return true
-		else:
-			if absf(local.x - bp.x) < bs.x * 0.5 - 6.0 and absf(local.y - bp.y) < bs.y * 0.5 - 2.0:
-				return true
-	var props: Array = island.get("props", []) as Array
-	for pd in props:
-		var pr: Dictionary = pd as Dictionary
-		var pt: String = String(pr.get("type", ""))
-		var rad: float = _prop_radius(pt) * float(pr.get("scale", 1.0))
-		if rad <= 0.0:
-			continue
-		var pp: Vector2 = pr.get("pos", Vector2.ZERO) as Vector2
-		if local.distance_to(pp) < rad:
+		if is_peaceful_local(island, wp - c):
 			return true
 	return false
 
@@ -533,7 +513,8 @@ func nearest_safe_point(pos: Vector2, allow_boats: bool = true) -> Vector2:
 	if found != Vector2.INF:
 		return found
 	# запасной вариант: ближайший берег
-	var best: Vector2 = Vector2(-2600.0, 1460.0)
+	var start_isl: Dictionary = WorldData.island_by_id("start")
+	var best: Vector2 = (start_isl.get("pos", Vector2(-10400.0, 5600.0)) as Vector2) + WorldData.dock_direction(start_isl) * 900.0
 	var best_d: float = INF
 	for island in islands_list:
 		var c: Vector2 = island["pos"] as Vector2
@@ -780,10 +761,13 @@ func _refresh_compass_target(announce: bool) -> void:
 
 
 func compass_target_info() -> Dictionary:
-	var isl: Dictionary = WorldData.island_by_id(compass_island_id)
-	if isl.is_empty() and player != null and not islands_list.is_empty():
-		isl = WorldData.compass_target(player.level, islands_list)
-	return isl
+	if compass_island_id != "":
+		for isl in islands_list:
+			if String(isl.get("id", "")) == compass_island_id:
+				return isl
+	if player != null and not islands_list.is_empty():
+		return WorldData.compass_target(player.level, islands_list)
+	return {}
 
 
 # ---------------------------------------------------------------------------
@@ -1151,7 +1135,7 @@ func on_enemy_killed(enemy: Enemy) -> void:
 		"time": world_time + KILL_RESPAWN_DELAY,
 		"island_id": enemy.island_id,
 		"data": rdata,
-		"index": respawn_seq % 5,
+		"index": enemy.slot_index,
 		"boss": enemy.is_boss
 	})
 	respawn_seq += 1
@@ -1173,7 +1157,7 @@ func teleport_to_island(island_id: String) -> void:
 		player.active_boat = null
 	var dir: Vector2 = WorldData.dock_direction(island)
 	var r: float = float(island.get("radius", 450.0))
-	var dest: Vector2 = _landing_point(island, dir * r * 0.66)
+	var dest: Vector2 = _landing_point(island, dir * r * 0.74)
 	player.global_position = dest
 	player.velocity = Vector2.ZERO
 	player.water_knockback = 0.0
@@ -1204,43 +1188,48 @@ func _process(delta: float) -> void:
 	# Слой main рисует только динамику (пятна льда и подбираемые плоды),
 	# поэтому перерисовываем его лишь при наличии активных пятен.
 	redraw_timer -= delta
-	if redraw_timer <= 0.0 and not frozen_patches.is_empty():
-		redraw_timer = 0.085
+	if redraw_timer <= 0.0 and (not frozen_patches.is_empty() or not pickups.is_empty()):
+		redraw_timer = 0.1
 		queue_redraw()
 	activation_timer -= delta
 	if activation_timer <= 0.0:
-		activation_timer = 0.35
+		activation_timer = 0.25
 		_update_enemy_activation()
-	if game_started and not is_modal_open() and player != null:
-		interaction_hint = String(_find_interaction().get("hint", ""))
-	else:
-		interaction_hint = ""
+	hint_timer -= delta
+	if hint_timer <= 0.0:
+		hint_timer = HINT_UPDATE_INTERVAL
+		if game_started and not is_modal_open() and player != null:
+			interaction_hint = String(_find_interaction().get("hint", ""))
+		else:
+			interaction_hint = ""
 
 
 func _update_enemy_activation() -> void:
 	if player == null:
 		return
 	var cam_pos: Vector2 = camera.global_position if camera != null else player.global_position
-	var active_dist: float = ENEMY_ACTIVE_DIST
-	var max_d2: float = active_dist * active_dist
+	var near_d2: float = ENEMY_NEAR_DIST * ENEMY_NEAR_DIST
+	var active_d2: float = ENEMY_ACTIVE_DIST * ENEMY_ACTIVE_DIST
 	for e in enemies:
 		if not is_instance_valid(e):
 			continue
-		var near: bool = e.global_position.distance_squared_to(cam_pos) < max_d2
-		if e.visible != near:
-			e.visible = near
-		if e.is_physics_processing() != near:
-			e.set_physics_process(near)
+		var d2: float = e.global_position.distance_squared_to(cam_pos)
+		if d2 > active_d2:
+			e.apply_lod(2)
+		elif d2 > near_d2:
+			e.apply_lod(1)
+		else:
+			e.apply_lod(0)
 	for npc in npcs:
 		if not is_instance_valid(npc):
 			continue
-		var npc_near: bool = npc.global_position.distance_squared_to(cam_pos) < max_d2
+		var npc_near: bool = npc.global_position.distance_squared_to(cam_pos) < active_d2
 		if npc.visible != npc_near:
 			npc.visible = npc_near
 	for boat in boats:
 		if not is_instance_valid(boat):
 			continue
-		var boat_near: bool = boat.global_position.distance_squared_to(cam_pos) < max_d2 or boat.boarded
+		var boat_near: bool = boat.global_position.distance_squared_to(cam_pos) < active_d2 or boat.boarded
 		if boat.visible != boat_near:
 			boat.visible = boat_near
 		if boat.is_physics_processing() != boat_near:
@@ -1248,7 +1237,7 @@ func _update_enemy_activation() -> void:
 	for iv in island_views:
 		if not is_instance_valid(iv):
 			continue
-		var cull_dist: float = active_dist + iv.cull_radius()
+		var cull_dist: float = iv.cull_radius()
 		var view_near: bool = iv.global_position.distance_squared_to(cam_pos) < cull_dist * cull_dist
 		if iv.visible != view_near:
 			iv.visible = view_near

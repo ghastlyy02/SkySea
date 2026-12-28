@@ -17,7 +17,16 @@ var hp_show_timer: float = 0.0
 var move_speed: float = 120.0
 var damage: float = 12.0
 var attack_range: float = 62.0
-var aggro_range: float = 450.0
+var aggro_radius: float = 230.0
+var leash_radius: float = 520.0
+var home_pos: Vector2 = Vector2.ZERO
+var aggroed: bool = false
+var returning: bool = false
+var patrol_phase: float = 0.0
+var lod_tier: int = 0
+var lod_timer: float = 0.0
+var slot_index: int = 0
+var _redraw_accum: float = 0.0
 var attack_timer: float = 0.0
 var attack_windup: float = 0.0
 var attack_cooldown: float = 1.35
@@ -40,6 +49,8 @@ func setup(main_ref: SkySeaMain, data: Dictionary, island: Dictionary, spawn_pos
 	is_boss = bool(data.get("boss", false)) or String(data.get("kind", "")).contains("_king") or String(data.get("kind", "")) in ["blade_captain", "yeti", "sawyer", "vice_admiral", "greybeard", "warden", "chief_warden", "swan", "magma_admiral", "depth_lord", "thunderer", "cyborg"]
 	island_id = String(island.get("id", ""))
 	global_position = spawn_pos
+	home_pos = spawn_pos
+	slot_index = int(data.get("slot_index", 0))
 	body_radius = 42.0 if is_boss else 26.0
 	var lv_f: float = float(level)
 	max_hp = float(int((45.0 + pow(lv_f, 1.55) * 9.5) * (4.5 if is_boss else 1.0)))
@@ -49,7 +60,13 @@ func setup(main_ref: SkySeaMain, data: Dictionary, island: Dictionary, spawn_pos
 	move_speed = 96.0 + minf(lv_f * 0.22, 70.0) + (18.0 if is_boss else 0.0)
 	damage = float(int((6.0 + pow(lv_f, 1.28) * 1.45) * (1.7 if is_boss else 1.0)))
 	attack_range = 78.0 if is_boss else 58.0
-	aggro_range = 620.0 if is_boss else 430.0
+	aggro_radius = 280.0 if is_boss else 230.0
+	leash_radius = 520.0
+	patrol_phase = float(abs(kind.hash()) % 628) * 0.01
+	aggroed = false
+	returning = false
+	lod_tier = 0
+	lod_timer = 0.0
 	attack_cooldown = 1.75 if is_boss else 1.35
 	base_color = _kind_color(kind)
 	z_index = 2
@@ -104,7 +121,80 @@ func _element_color(element: String) -> Color:
 			return Color("#FFFFFF")
 
 
+## Дистанционный LOD: 0 — обычный апдейт, 1 — упрощённый тик 4 Гц, 2 — спит.
+func apply_lod(tier: int) -> void:
+	if lod_tier != tier:
+		lod_tier = tier
+		lod_timer = 0.0
+	if tier >= 2:
+		if visible:
+			visible = false
+		if is_physics_processing():
+			set_physics_process(false)
+		if is_processing():
+			set_process(false)
+	else:
+		if not visible:
+			visible = true
+		if not is_physics_processing():
+			set_physics_process(true)
+		if is_processing():
+			set_process(false)
+
+
+func _drop_aggro() -> void:
+	aggroed = false
+	returning = true
+	attack_windup = 0.0
+	velocity = Vector2.ZERO
+	queue_redraw()
+
+
+func _visual_tick(delta: float) -> void:
+	if lod_tier >= 1:
+		return
+	_redraw_accum += delta
+	if _redraw_accum >= 0.1:
+		_redraw_accum = 0.0
+		if visible:
+			queue_redraw()
+
+
+func _move_toward_point(target: Vector2, spd: float, delta: float) -> void:
+	var to_t: Vector2 = target - global_position
+	var d: float = to_t.length()
+	if d < 0.5:
+		velocity = Vector2.ZERO
+		return
+	var dir_v: Vector2 = to_t / d
+	var step_len: float = minf(spd * delta, d)
+	var next_pos: Vector2 = global_position + dir_v * step_len
+	var in_safe_next: bool = game.is_peaceful_world(next_pos)
+	if (game.is_on_land(next_pos) or not game.is_on_land(global_position)) and not in_safe_next:
+		velocity = dir_v * spd
+		global_position = next_pos
+		return
+	var step_x: Vector2 = global_position + Vector2(dir_v.x * step_len, 0.0)
+	var step_y: Vector2 = global_position + Vector2(0.0, dir_v.y * step_len)
+	if absf(dir_v.x) > 0.05 and game.is_on_land(step_x) and not game.is_peaceful_world(step_x):
+		velocity = Vector2(dir_v.x * spd, 0.0)
+		global_position = step_x
+	elif absf(dir_v.y) > 0.05 and game.is_on_land(step_y) and not game.is_peaceful_world(step_y):
+		velocity = Vector2(0.0, dir_v.y * spd)
+		global_position = step_y
+	else:
+		velocity = Vector2.ZERO
+
+
 func _physics_process(delta: float) -> void:
+	if lod_tier >= 2:
+		return
+	if lod_tier == 1:
+		lod_timer += delta
+		if lod_timer < 0.25:
+			return
+		delta = lod_timer
+		lod_timer = 0.0
 	bob_time += delta
 	if flash_timer > 0.0:
 		flash_timer = maxf(0.0, flash_timer - delta)
@@ -123,51 +213,76 @@ func _physics_process(delta: float) -> void:
 	if not is_hostile():
 		velocity = Vector2.ZERO
 		return
-	if attack_windup > 0.0:
-		attack_windup -= delta
-		if attack_windup <= 0.0:
-			_perform_attack()
-	if knockback_vel.length() > 8.0:
-		var next_kb: Vector2 = global_position + knockback_vel * delta
-		if game.is_on_land(next_kb):
-			global_position = next_kb
-		knockback_vel = knockback_vel.move_toward(Vector2.ZERO, 720.0 * delta)
-	if stun_timer > 0.0:
-		velocity = Vector2.ZERO
-		queue_redraw()
-		return
 	var pl: Player = game.player
-	if pl == null or pl.in_boat:
+	if pl == null:
 		velocity = Vector2.ZERO
 		return
-	var to_player: Vector2 = pl.global_position - global_position
+	var player_pos: Vector2 = pl.global_position
+	var to_player: Vector2 = player_pos - global_position
 	var dist: float = to_player.length()
 	if dist > 0.01:
 		facing = to_player / dist
-	if dist < aggro_range and not pl.is_flying():
-		if dist > attack_range:
+	var dist_home: float = global_position.distance_to(home_pos)
+	var player_home_dist: float = player_pos.distance_to(home_pos)
+	var player_safe: bool = game.is_peaceful_world(player_pos)
+	if not player_safe and (pl.in_boat or pl.is_flying() or pl.dead):
+		# Игрок в лодке/полёте/мёртв: активная погоня невозможна.
+		if aggroed:
+			_drop_aggro()
+	# Точка агрессии: только сближение на aggro_radius или полученный урон.
+	if aggroed:
+		if player_safe or pl.in_boat or pl.is_flying() or pl.dead or dist_home > leash_radius or player_home_dist > leash_radius:
+			_drop_aggro()
+	elif not player_safe and not pl.in_boat and not pl.is_flying() and not pl.dead and dist <= aggro_radius:
+		aggroed = true
+		returning = false
+		attack_windup = 0.0
+	if knockback_vel.length() > 8.0:
+		var next_kb: Vector2 = global_position + knockback_vel * delta
+		if game.is_on_land(next_kb) or not game.is_on_land(global_position):
+			global_position = next_kb
+		knockback_vel = knockback_vel.move_toward(Vector2.ZERO, 720.0 * delta)
+	if stun_timer > 0.0 and aggroed:
+		velocity = Vector2.ZERO
+		_visual_tick(delta)
+		return
+	if aggroed:
+		if attack_windup > 0.0:
+			attack_windup -= delta
+			if attack_windup <= 0.0:
+				_perform_attack()
+		if pl.in_boat or pl.is_flying() or pl.dead:
+			velocity = Vector2.ZERO
+		elif dist > attack_range:
 			var spd: float = move_speed * (0.55 if slow_timer > 0.0 else 1.0)
-			var desired_vel: Vector2 = facing * spd
-			var next_pos: Vector2 = global_position + desired_vel * delta
-			if game.is_on_land(next_pos):
-				velocity = desired_vel
-				global_position = next_pos
-			else:
-				var step_x: Vector2 = global_position + Vector2(desired_vel.x * delta, 0.0)
-				var step_y: Vector2 = global_position + Vector2(0.0, desired_vel.y * delta)
-				if game.is_on_land(step_x):
-					global_position = step_x
-				elif game.is_on_land(step_y):
-					global_position = step_y
-				velocity = Vector2.ZERO
+			_move_toward_point(player_pos, spd, delta)
 		else:
 			velocity = Vector2.ZERO
 			if attack_timer <= 0.0 and attack_windup <= 0.0:
 				attack_timer = attack_cooldown
 				attack_windup = 0.46 if is_boss else 0.30
+	elif returning or dist_home > 2.0:
+		# Возврат на home_pos с восстановлением HP.
+		returning = true
+		attack_windup = 0.0
+		hp = minf(max_hp, hp + max_hp * 0.85 * delta)
+		if dist_home > 6.0:
+			_move_toward_point(home_pos, move_speed * 1.3, delta)
+		else:
+			global_position = home_pos
+			velocity = Vector2.ZERO
+			returning = false
+			hp = max_hp
+			queue_redraw()
 	else:
-		velocity = Vector2.ZERO
-	queue_redraw()
+		# Спокойное дежурство/патруль в радиусе 38 px от home_pos.
+		patrol_phase += delta * 0.55
+		var patrol_target: Vector2 = home_pos + Vector2(cos(patrol_phase * 0.9), sin(patrol_phase * 1.3)) * 38.0
+		if global_position.distance_to(patrol_target) > 10.0:
+			_move_toward_point(patrol_target, move_speed * 0.28, delta)
+		else:
+			velocity = Vector2.ZERO
+	_visual_tick(delta)
 
 
 func is_hostile() -> bool:
@@ -187,11 +302,33 @@ func _perform_attack() -> void:
 	var reach: float = 155.0 if is_boss else 76.0
 	if pl.global_position.distance_to(global_position) <= reach:
 		pl.take_damage(damage, global_position)
+	if lod_tier >= 1:
+		return
 	if is_boss:
 		game.fx.spawn_ring(global_position, base_color.lightened(0.35), 155.0, 0.38)
 		game.fx.spawn_burst(global_position, base_color, 16, 260.0)
 	else:
 		game.fx.spawn_slash(global_position + facing * 30.0, facing.angle(), Color("#FFD0C0"), 66.0, 0.9, 0.2)
+
+
+## Ассист при получении урона: максимум в радиусе 120 px, без цепной тревоги по острову.
+func _alert_nearby(radius: float) -> void:
+	if game == null or not is_hostile():
+		return
+	var pl: Player = game.player
+	if pl != null and (pl.in_boat or pl.is_flying() or pl.dead or game.is_peaceful_world(pl.global_position)):
+		return
+	var r2: float = radius * radius
+	for other_v in game.enemies:
+		var other: Enemy = other_v as Enemy
+		if other == null or other == self or not is_instance_valid(other) or other.dead:
+			continue
+		if other.lod_tier >= 2 or not other.is_hostile():
+			continue
+		if other.global_position.distance_squared_to(global_position) <= r2:
+			other.aggroed = true
+			other.returning = false
+			other.attack_windup = 0.0
 
 
 func take_damage(amount: float, element: String = "physical", knockback: Vector2 = Vector2.ZERO, slow: float = 0.0, stun: float = 0.0) -> void:
@@ -207,9 +344,14 @@ func take_damage(amount: float, element: String = "physical", knockback: Vector2
 		stun_timer = maxf(stun_timer, stun)
 	if knockback.length() > 0.0:
 		knockback_vel += knockback.limit_length(520.0)
+	aggroed = true
+	returning = false
+	attack_windup = 0.0
 	if game != null:
-		game.fx.spawn_damage(global_position + Vector2(0.0, -body_radius * 1.6), dmg, _element_color(element), is_boss or dmg > 45.0)
-		game.fx.spawn_burst(global_position, _element_color(element), 7, 170.0)
+		if lod_tier == 0:
+			game.fx.spawn_damage(global_position + Vector2(0.0, -body_radius * 1.6), dmg, _element_color(element), is_boss or dmg > 45.0)
+			game.fx.spawn_burst(global_position, _element_color(element), 7, 170.0)
+		_alert_nearby(120.0)
 	if hp <= 0.0:
 		_die()
 	else:

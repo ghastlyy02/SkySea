@@ -53,6 +53,7 @@ var ice_trail_timer: float = 0.0
 var bob_time: float = 0.0
 var hit_flash: float = 0.0
 var regen_timer: float = 4.0
+var _redraw_accum: float = 0.0
 const HP_REGEN_DELAY := 4.0
 const HP_REGEN_RATE := 0.02
 
@@ -212,11 +213,10 @@ func _physics_process(delta: float) -> void:
 		if active_boat != null and is_instance_valid(active_boat):
 			global_position = active_boat.global_position
 		velocity = Vector2.ZERO
-		queue_redraw()
 		return
 	if game.is_modal_open() or not game.game_started or dead:
 		velocity = Vector2.ZERO
-		queue_redraw()
+		_tick_visual(delta, false)
 		return
 	var input_dir: Vector2 = _read_move_input()
 	if dash_timer > 0.0:
@@ -250,7 +250,20 @@ func _physics_process(delta: float) -> void:
 			jump_height = 0.0
 			jump_vel = 0.0
 			air_jumps_left = max_air_jumps()
-	queue_redraw()
+	var active_fx: bool = velocity.length() > 0.1 or attack_anim > 0.0 or hit_flash > 0.0 or dash_timer > 0.0 or flight_timer > 0.0 or jump_height > 0.0 or combo_window > 0.0
+	_tick_visual(delta, active_fx)
+
+
+## Перерисовка игрока только при смене состояния/анимации, в покое — 10 Гц.
+func _tick_visual(delta: float, force: bool = false) -> void:
+	if force:
+		_redraw_accum = 0.0
+		queue_redraw()
+		return
+	_redraw_accum += delta
+	if _redraw_accum >= 0.1:
+		_redraw_accum = 0.0
+		queue_redraw()
 
 
 func _try_move(delta: float) -> void:
@@ -469,7 +482,12 @@ func _die() -> void:
 	var respawn: Vector2 = home_point
 	if home_island_id == "":
 		var start_island: Dictionary = WorldData.island_by_id("start")
-		respawn = (start_island.get("pos", Vector2(-2600, 1400)) as Vector2) + Vector2(0.0, 40.0)
+		if not start_island.is_empty():
+			var sd: Vector2 = WorldData.dock_direction(start_island)
+			var sr: float = float(start_island.get("radius", 1800.0))
+			respawn = (start_island.get("pos", Vector2(-10400.0, 5600.0)) as Vector2) + sd * (sr * 0.62)
+		else:
+			respawn = Vector2(-10400.0, 5600.0)
 	global_position = respawn
 	hp = max_hp
 	invuln_timer = 2.2
@@ -530,6 +548,7 @@ func board_boat(boat: Boat) -> void:
 	boat.boarded = true
 	global_position = boat.global_position
 	velocity = Vector2.ZERO
+	queue_redraw()
 	hp = minf(max_hp, hp + 8.0)
 	if game != null:
 		game.hud.toast("Посадка: %s" % boat.display_name)
@@ -546,6 +565,7 @@ func leave_boat(drop_pos: Vector2) -> void:
 	active_boat = null
 	global_position = drop_pos
 	velocity = Vector2.ZERO
+	queue_redraw()
 	invuln_timer = maxf(invuln_timer, 0.5)
 	if game != null:
 		game.hud.toast("Высадка на берег")

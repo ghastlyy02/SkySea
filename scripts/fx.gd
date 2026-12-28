@@ -3,6 +3,12 @@ extends Node2D
 
 ## Лёгкий процедурный слой эффектов: частицы, кольца, удары, молнии, цифры урона.
 
+const MAX_PARTICLES := 45
+const MAX_NUMBERS := 16
+const MAX_RINGS := 32
+const MAX_SLASHES := 32
+const MAX_BOLTS := 24
+
 var game: SkySeaMain
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var particles: Array[Dictionary] = []
@@ -40,6 +46,9 @@ func spawn_burst(pos: Vector2, color: Color, count: int = 12, speed: float = 220
 		var ang: float = rng.randf_range(0.0, TAU)
 		var spd: float = rng.randf_range(speed * 0.35, speed)
 		var life: float = rng.randf_range(0.28, 0.62)
+		# Жёсткий предел пула: переиспользуем слоты, удаляя самые старые частицы.
+		if particles.size() >= MAX_PARTICLES:
+			particles.pop_front()
 		particles.append({
 			"pos": pos + Vector2(rng.randf_range(-8.0, 8.0), rng.randf_range(-8.0, 8.0)),
 			"vel": Vector2(cos(ang), sin(ang)) * spd,
@@ -52,11 +61,15 @@ func spawn_burst(pos: Vector2, color: Color, count: int = 12, speed: float = 220
 
 func spawn_ring(pos: Vector2, color: Color, radius: float = 130.0, life: float = 0.34) -> void:
 	_wake()
+	if rings.size() >= MAX_RINGS:
+		rings.pop_front()
 	rings.append({"pos": pos, "color": color, "radius": radius, "life": life, "life_max": life})
 
 
 func spawn_slash(pos: Vector2, angle: float, color: Color, radius: float = 130.0, arc: float = 1.2, life: float = 0.22) -> void:
 	_wake()
+	if slashes.size() >= MAX_SLASHES:
+		slashes.pop_front()
 	slashes.append({
 		"pos": pos, "angle": angle, "color": color, "radius": radius,
 		"arc": arc, "life": life, "life_max": life
@@ -65,6 +78,8 @@ func spawn_slash(pos: Vector2, angle: float, color: Color, radius: float = 130.0
 
 func spawn_bolt(from: Vector2, to: Vector2, color: Color, life: float = 0.24) -> void:
 	_wake()
+	if bolts.size() >= MAX_BOLTS:
+		bolts.pop_front()
 	bolts.append({
 		"from": from, "to": to, "color": color, "life": life, "life_max": life,
 		"seed": rng.randf_range(0.0, 10.0)
@@ -73,6 +88,9 @@ func spawn_bolt(from: Vector2, to: Vector2, color: Color, life: float = 0.24) ->
 
 func spawn_damage(pos: Vector2, amount: float, color: Color = Color.WHITE, crit: bool = false) -> void:
 	_wake()
+	# Не более 16 цифр урона одновременно: старые вытесняются.
+	if numbers.size() >= MAX_NUMBERS:
+		numbers.pop_front()
 	numbers.append({
 		"pos": pos + Vector2(rng.randf_range(-14.0, 14.0), -22.0),
 		"text": str(int(round(amount))),

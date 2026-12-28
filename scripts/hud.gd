@@ -20,6 +20,7 @@ var modal_island: String = ""
 var modal_npc: String = ""
 var fruit_page: int = 0
 var _state_check_timer: float = 0.0
+var _tick_accum: float = 0.0
 var _last_state_sig: String = ""
 
 # --- Гача-барабан ---
@@ -482,6 +483,12 @@ func _quest_action() -> void:
 # ---------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	# HUD и компас обновляются по таймеру 10 Гц, а не каждый кадр.
+	_tick_accum += delta
+	if _tick_accum < HUD_STATE_CHECK_INTERVAL:
+		return
+	delta = _tick_accum
+	_tick_accum = 0.0
 	var need_redraw: bool = false
 	if not press_timers.is_empty():
 		need_redraw = true
@@ -557,6 +564,16 @@ func _hud_state_signature() -> String:
 			parts.append(str(p.in_boat))
 			parts.append(str(p.dodge_charges))
 			parts.append(str(p.skill_cd))
+			# Квантованная позиция и компас: обновляем при движении, без ежекадровой перерисовки.
+			var pp: Vector2 = p.global_position
+			parts.append(str(int(round(pp.x / 8.0))))
+			parts.append(str(int(round(pp.y / 8.0))))
+			var ci: Dictionary = _compass_info()
+			parts.append(str(ci.get("island_id", "")))
+			parts.append(str(int(round(float(ci.get("dist", 0.0)) / 16.0))))
+			var cd: Vector2 = ci.get("dir", Vector2.ZERO) as Vector2
+			parts.append(str(int(round(cd.x * 8.0))))
+			parts.append(str(int(round(cd.y * 8.0))))
 			parts.append(str(p.dead))
 	return "|".join(parts)
 

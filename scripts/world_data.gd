@@ -3,6 +3,22 @@ extends RefCounted
 
 ## Единая data-driven карта Первого моря: 14 локаций, уровни 1–700.
 
+static var _islands_cache: Array[Dictionary] = []
+static var _islands_cache_ready: bool = false
+
+const WORLD_SCALE := 4.0
+const ISLAND_RADIUS_MIN := 1800.0
+const ISLAND_RADIUS_MAX := 2350.0
+const LAYOUT_SCALE := 1.6
+const PROP_LAYOUT_SCALE := 1.8
+const NPC_LAYOUT_SCALE := 1.8
+const HUB_RADIUS := 500.0
+const GLADE_RADIUS := 290.0
+const GLADE_DIST_FACTOR := 0.58
+const BOSS_ARENA_RADIUS := 250.0
+const BOSS_DIST_FACTOR := 0.86
+const DOCK_ZONE_PAD := 540.0
+
 
 static func palette(dark: bool) -> Dictionary:
 	if dark:
@@ -138,6 +154,17 @@ static func island_by_id(island_id: String) -> Dictionary:
 
 
 static func islands() -> Array[Dictionary]:
+	if _islands_cache_ready:
+		return _islands_cache
+	var out: Array[Dictionary] = []
+	for raw in _compact_islands():
+		out.append(_expand_island(raw as Dictionary))
+	_islands_cache = out
+	_islands_cache_ready = true
+	return out
+
+
+static func _compact_islands() -> Array[Dictionary]:
 	var list: Array[Dictionary] = []
 
 	list.append({
@@ -590,3 +617,424 @@ static func islands() -> Array[Dictionary]:
 	})
 
 	return list
+
+
+# ---------------------------------------------------------------------------
+# Масштабирование мира (острова x4), зонирование и статичный декор
+# ---------------------------------------------------------------------------
+
+static func prop_radius(kind: String) -> float:
+	match kind:
+		"palm":
+			return 11.0
+		"pine":
+			return 13.0
+		"rock":
+			return 26.0
+		"column":
+			return 15.0
+		"volcano":
+			return 52.0
+		"coral":
+			return 15.0
+		"snowdrift":
+			return 22.0
+		_:
+			return 0.0
+
+
+## Коллизии построек и декора в локальных координатах острова.
+static func blocked_local(local: Vector2, island: Dictionary) -> bool:
+	var buildings: Array = island.get("buildings", []) as Array
+	for bd in buildings:
+		var b: Dictionary = bd as Dictionary
+		var t: String = String(b.get("type", ""))
+		if t == "gazebo":
+			continue
+		var bp: Vector2 = b.get("pos", Vector2.ZERO) as Vector2
+		var bs: Vector2 = b.get("size", Vector2(120, 90)) as Vector2
+		if t == "fountain":
+			if local.distance_to(bp) < bs.x * 0.44:
+				return true
+		else:
+			if absf(local.x - bp.x) < bs.x * 0.5 - 6.0 and absf(local.y - bp.y) < bs.y * 0.5 - 2.0:
+				return true
+	var props: Array = island.get("props", []) as Array
+	for pd in props:
+		var pr: Dictionary = pd as Dictionary
+		var rad: float = prop_radius(String(pr.get("type", ""))) * float(pr.get("scale", 1.0))
+		if rad <= 0.0:
+			continue
+		var pp: Vector2 = pr.get("pos", Vector2.ZERO) as Vector2
+		if local.distance_to(pp) < rad:
+			return true
+	return false
+
+
+## Локальная точка врага: поляна своего типа или место на арене босса.
+static func enemy_local_pos(island: Dictionary, kind: String, index: int, boss: bool) -> Vector2:
+	if boss:
+		var spots: Dictionary = island.get("boss_spots", {}) as Dictionary
+		var key: String = kind if index == 0 else "%s#%d" % [kind, index]
+		if spots.has(key):
+			return spots[key] as Vector2
+		var ba: Dictionary = island.get("boss_arena", {}) as Dictionary
+		return ba.get("pos", Vector2.ZERO) as Vector2
+	var glades: Array = island.get("enemy_glades", []) as Array
+	for gd in glades:
+		var g: Dictionary = gd as Dictionary
+		if String(g.get("kind", "")) != kind:
+			continue
+		var gc: Vector2 = g.get("pos", Vector2.ZERO) as Vector2
+		var n: int = int(g.get("count", 1))
+		if n <= 1:
+			return gc
+		var ring_r: float = maxf(95.0, float(n) * 30.0 + 15.0)
+		var ang0: float = float(abs(kind.hash()) % 360) * PI / 180.0
+		var ang: float = ang0 + TAU * float(index) / float(n)
+		return gc + Vector2(cos(ang), sin(ang)) * ring_r
+	return Vector2.ZERO
+
+
+static func _dist_point_segment(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab: Vector2 = b - a
+	var len_sq: float = ab.length_squared()
+	if len_sq < 0.0001:
+		return p.distance_to(a)
+	var t: float = clampf((p - a).dot(ab) / len_sq, 0.0, 1.0)
+	return p.distance_to(a + ab * t)
+
+
+static func _expand_island(raw: Dictionary) -> Dictionary:
+	var isl: Dictionary = raw.duplicate(true)
+	var center: Vector2 = raw.get("pos", Vector2.ZERO) as Vector2
+	isl["pos"] = center * WORLD_SCALE
+	var r: float = clampf(float(raw.get("radius", 450.0)) * WORLD_SCALE, ISLAND_RADIUS_MIN, ISLAND_RADIUS_MAX)
+	isl["radius"] = r
+	var seed_v: float = float(isl.get("seed", 1.0))
+	var dir: Vector2 = dock_direction(isl)
+	var perp: Vector2 = Vector2(-dir.y, dir.x)
+	var dock_angle: float = dir.angle()
+	var dock_start_l: Vector2 = dir * r * 0.80
+	var dock_end_l: Vector2 = dir * (r + 155.0)
+
+	# Постройки: пропорционально увеличиваем позиции и размеры.
+	var new_buildings: Array = []
+	for bd in (isl.get("buildings", []) as Array):
+		var b: Dictionary = (bd as Dictionary).duplicate(true)
+		b["pos"] = (b.get("pos", Vector2.ZERO) as Vector2) * LAYOUT_SCALE
+		b["size"] = (b.get("size", Vector2(120, 90)) as Vector2) * LAYOUT_SCALE
+		new_buildings.append(b)
+	isl["buildings"] = new_buildings
+
+	# NPC: торговец лодок у причала, остальные — в мирной площади (хабе).
+	var new_npcs: Array = []
+	for nd in (isl.get("npcs", []) as Array):
+		var n: Dictionary = (nd as Dictionary).duplicate(true)
+		var role: String = String(n.get("role", ""))
+		if role == "boat":
+			n["pos"] = dir * (r * 0.80 - 24.0) + perp * 78.0
+		else:
+			n["pos"] = (n.get("pos", Vector2.ZERO) as Vector2) * NPC_LAYOUT_SCALE
+		new_npcs.append(n)
+	isl["npcs"] = new_npcs
+
+	# Базовые декорации.
+	var base_props: Array = []
+	for pd in (isl.get("props", []) as Array):
+		var pr: Dictionary = (pd as Dictionary).duplicate(true)
+		pr["pos"] = (pr.get("pos", Vector2.ZERO) as Vector2) * PROP_LAYOUT_SCALE
+		pr["scale"] = float(pr.get("scale", 1.0)) * 1.45
+		base_props.append(pr)
+	isl["props"] = base_props
+
+	# Мирные зоны: причал с торговцем лодок (safe_radius >= 440), хаб (>= 500), гача.
+	var safe_zones: Array = []
+	var dock_len: float = dock_start_l.distance_to(dock_end_l)
+	safe_zones.append({
+		"pos": (dock_start_l + dock_end_l) * 0.5,
+		"radius": dock_len * 0.5 + DOCK_ZONE_PAD,
+		"kind": "dock"
+	})
+	safe_zones.append({"pos": Vector2.ZERO, "radius": HUB_RADIUS, "kind": "hub"})
+	for bd2 in new_buildings:
+		var b2: Dictionary = bd2 as Dictionary
+		if String(b2.get("type", "")) == "gazebo":
+			safe_zones.append({"pos": b2.get("pos", Vector2.ZERO) as Vector2, "radius": 340.0, "kind": "gacha"})
+	for nd2 in new_npcs:
+		var n2: Dictionary = nd2 as Dictionary
+		if String(n2.get("role", "")) == "fruit_spinner":
+			safe_zones.append({"pos": n2.get("pos", Vector2.ZERO) as Vector2, "radius": 240.0, "kind": "gacha"})
+	isl["safe_zones"] = safe_zones
+	isl["hub_radius"] = HUB_RADIUS
+
+	# Боевые поляны по типам врагов: разнесены по сторонам от причала.
+	var enemies_raw: Array = isl.get("enemies", []) as Array
+	var glades: Array = []
+	var glade_angles: Array[float] = []
+	if enemies_raw.size() == 1:
+		glade_angles.append(dock_angle + 2.3)
+	elif enemies_raw.size() >= 2:
+		glade_angles.append(dock_angle + 2.0)
+		glade_angles.append(dock_angle - 2.0)
+		glade_angles.append(dock_angle + 2.65)
+		glade_angles.append(dock_angle - 2.65)
+	for i in range(enemies_raw.size()):
+		var ed: Dictionary = enemies_raw[i] as Dictionary
+		var ang: float = glade_angles[i % glade_angles.size()]
+		var gp: Vector2 = Vector2(cos(ang), sin(ang)) * (r * GLADE_DIST_FACTOR)
+		glades.append({
+			"kind": String(ed.get("kind", "enemy")),
+			"name": String(ed.get("name", "Враг")),
+			"level": int(ed.get("level", 5)),
+			"count": int(ed.get("count", 1)),
+			"pos": gp,
+			"radius": GLADE_RADIUS
+		})
+	isl["enemy_glades"] = glades
+
+	# Арена босса в дальней части острова, напротив причала.
+	var bosses_raw: Array = isl.get("bosses", []) as Array
+	var boss_arena: Dictionary = {}
+	var boss_spots: Dictionary = {}
+	if not bosses_raw.is_empty():
+		var bc: Vector2 = Vector2(cos(dock_angle + PI), sin(dock_angle + PI)) * (r * BOSS_DIST_FACTOR)
+		boss_arena = {"pos": bc, "radius": BOSS_ARENA_RADIUS}
+		var total_slots: int = 0
+		for bd3 in bosses_raw:
+			total_slots += int((bd3 as Dictionary).get("count", 1))
+		var slot: int = 0
+		for bd4 in bosses_raw:
+			var bdata: Dictionary = bd4 as Dictionary
+			var bkind: String = String(bdata.get("kind", "boss"))
+			var bcount: int = int(bdata.get("count", 1))
+			for j in range(bcount):
+				var off: Vector2 = Vector2.ZERO
+				if total_slots > 1:
+					var ba: float = -PI * 0.5 + TAU * float(slot) / float(total_slots)
+					off = Vector2(cos(ba), sin(ba)) * 150.0
+				var key: String = bkind if j == 0 else "%s#%d" % [bkind, j]
+				boss_spots[key] = bc + off
+				slot += 1
+	isl["boss_arena"] = boss_arena
+	isl["boss_spots"] = boss_spots
+
+	# Тематические домики пиратов (вне хаба, полян, арены и причала).
+	if String(isl.get("biome", "")) == "pirate":
+		_place_extra_huts(isl, 3, seed_v + 4.2)
+
+	# Убираем авторские декорации, попавшие в поляны, арену или коридор причала.
+	isl["props"] = []
+	var kept_props: Array = []
+	for pd2 in base_props:
+		var pr2: Dictionary = pd2 as Dictionary
+		var pp2: Vector2 = pr2.get("pos", Vector2.ZERO) as Vector2
+		if _decor_zone_clear(isl, pp2, 40.0, false, false) and _decor_spacing_ok(kept_props, pp2, 34.0):
+			kept_props.append(pr2)
+	isl["props"] = kept_props
+
+	# Тропинки: хаб -> причал, хаб -> поляны, хаб -> арена босса.
+	var paths: Array = []
+	paths.append(_route_path(isl, _hub_exit_point(isl, dock_angle), dock_start_l - dir * 18.0, true))
+	for gd2 in glades:
+		var g2: Dictionary = gd2 as Dictionary
+		var gp2: Vector2 = g2.get("pos", Vector2.ZERO) as Vector2
+		paths.append(_route_path(isl, _hub_exit_point(isl, gp2.angle()), gp2, true))
+	if not boss_arena.is_empty():
+		var bp3: Vector2 = boss_arena.get("pos", Vector2.ZERO) as Vector2
+		paths.append(_route_path(isl, _hub_exit_point(isl, bp3.angle()), bp3, true))
+	isl["paths"] = paths
+
+	# Дополнительный статичный декор биома.
+	_add_biome_decor(isl, r, seed_v)
+	return isl
+
+
+static func _near_safe_zone(island: Dictionary, p: Vector2, pad: float = 0.0) -> bool:
+	for zd in (island.get("safe_zones", []) as Array):
+		var z: Dictionary = zd as Dictionary
+		if p.distance_to(z.get("pos", Vector2.ZERO) as Vector2) <= float(z.get("radius", 0.0)) + pad:
+			return true
+	return false
+
+
+static func _decor_zone_clear(island: Dictionary, p: Vector2, margin: float, avoid_hub: bool, avoid_paths: bool = true) -> bool:
+	var r: float = float(island.get("radius", 450.0))
+	if p.length() > r * 0.86:
+		return false
+	if avoid_hub and p.length() < HUB_RADIUS + margin + 40.0:
+		return false
+	var dir: Vector2 = dock_direction(island)
+	var ds: Vector2 = dir * r * 0.80
+	var de: Vector2 = dir * (r + 155.0)
+	if _dist_point_segment(p, ds - dir * 90.0, de + dir * 50.0) < 110.0 + margin * 0.5:
+		return false
+	for gd in (island.get("enemy_glades", []) as Array):
+		var g: Dictionary = gd as Dictionary
+		if p.distance_to(g.get("pos", Vector2.ZERO) as Vector2) < float(g.get("radius", GLADE_RADIUS)) + margin + 40.0:
+			return false
+	var ba: Dictionary = island.get("boss_arena", {}) as Dictionary
+	if not ba.is_empty():
+		if p.distance_to(ba.get("pos", Vector2.ZERO) as Vector2) < float(ba.get("radius", BOSS_ARENA_RADIUS)) + margin + 55.0:
+			return false
+	for nd in (island.get("npcs", []) as Array):
+		var n: Dictionary = nd as Dictionary
+		if p.distance_to(n.get("pos", Vector2.ZERO) as Vector2) < 90.0 + margin:
+			return false
+	if blocked_local(p, island):
+		return false
+	if avoid_paths:
+		for pa in (island.get("paths", []) as Array):
+			var pts: PackedVector2Array = pa as PackedVector2Array
+			for i in range(pts.size() - 1):
+				if _dist_point_segment(p, pts[i], pts[i + 1]) < 95.0 + margin:
+					return false
+	return true
+
+
+static func _hub_exit_point(island: Dictionary, ang: float) -> Vector2:
+	var dir_v: Vector2 = Vector2(cos(ang), sin(ang))
+	var r: float = float(island.get("radius", 450.0))
+	var base: float = HUB_RADIUS * 1.04
+	for k in range(11):
+		var p: Vector2 = dir_v * (base + float(k) * 28.0)
+		if p.length() > r * 0.84:
+			break
+		if not blocked_local(p, island):
+			return p
+	return dir_v * base
+
+
+static func _curve_clear(island: Dictionary, a: Vector2, mid: Vector2, b: Vector2) -> bool:
+	var r: float = float(island.get("radius", 450.0)) * 0.92
+	for i in range(19):
+		var t: float = float(i) / 18.0
+		var p1: Vector2 = a.lerp(mid, t)
+		var p2: Vector2 = mid.lerp(b, t)
+		var p: Vector2 = p1.lerp(p2, t)
+		if p.length() > r:
+			return false
+		if i > 0 and i < 18 and blocked_local(p, island):
+			return false
+	return true
+
+
+static func _route_path(island: Dictionary, a: Vector2, b: Vector2, check_obstacles: bool = true) -> PackedVector2Array:
+	var perp: Vector2 = (b - a).orthogonal()
+	if perp.length() > 0.001:
+		perp = perp.normalized()
+	var offsets: Array[float] = [0.0, 80.0, -80.0, 160.0, -160.0, 240.0, -240.0, 320.0, -320.0, 420.0, -420.0, 520.0, -520.0]
+	var chosen: Vector2 = (a + b) * 0.5
+	if check_obstacles:
+		for off in offsets:
+			var mid: Vector2 = (a + b) * 0.5 + perp * off
+			if _curve_clear(island, a, mid, b):
+				chosen = mid
+				break
+	var pts: PackedVector2Array = PackedVector2Array()
+	var steps: int = 18
+	for i in range(steps + 1):
+		var t: float = float(i) / float(steps)
+		var p1: Vector2 = a.lerp(chosen, t)
+		var p2: Vector2 = chosen.lerp(b, t)
+		pts.append(p1.lerp(p2, t))
+	return pts
+
+
+static func _place_extra_huts(island: Dictionary, count: int, seed_v: float) -> void:
+	var r: float = float(island.get("radius", 450.0))
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = int(seed_v * 1000.0) + 991
+	var buildings: Array = island.get("buildings", []) as Array
+	var placed: int = 0
+	var tries: int = 0
+	while placed < count and tries < 180:
+		tries += 1
+		var ang: float = rng.randf_range(0.0, TAU)
+		var dist: float = rng.randf_range(0.38, 0.72) * r
+		var p: Vector2 = Vector2(cos(ang), sin(ang)) * dist
+		if not _decor_zone_clear(island, p, 150.0, true, false):
+			continue
+		var sz: Vector2 = Vector2(110.0, 82.0)
+		var rect_ok: bool = true
+		for corner in [Vector2(-sz.x * 0.5, -sz.y * 0.5), Vector2(sz.x * 0.5, -sz.y * 0.5), Vector2(sz.x * 0.5, sz.y * 0.5), Vector2(-sz.x * 0.5, sz.y * 0.5), Vector2.ZERO]:
+			if not _decor_zone_clear(island, p + (corner as Vector2), 10.0, true, false):
+				rect_ok = false
+				break
+		if not rect_ok:
+			continue
+		buildings.append({
+			"type": "hut",
+			"pos": p,
+			"size": sz,
+			"roof": Color("#6D3F35").lerp(Color("#8A4B38"), rng.randf_range(0.0, 1.0))
+		})
+		placed += 1
+	island["buildings"] = buildings
+
+
+static func _decor_spacing_ok(props: Array, p: Vector2, min_d: float) -> bool:
+	var d2: float = min_d * min_d
+	for pd in props:
+		var pr: Dictionary = pd as Dictionary
+		var pp: Vector2 = pr.get("pos", Vector2.ZERO) as Vector2
+		if p.distance_squared_to(pp) < d2:
+			return false
+	return true
+
+
+static func _add_biome_decor(island: Dictionary, r: float, seed_v: float) -> void:
+	var biome: String = String(island.get("biome", "meadow"))
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = int(seed_v * 1000.0) + 1777
+	var props: Array = island.get("props", []) as Array
+	var specs: Array = []
+	match biome:
+		"meadow":
+			specs = [["palm", 14, 1.5, 2.1], ["rock", 10, 1.2, 1.9], ["bush", 16, 1.0, 1.6]]
+		"jungle":
+			specs = [["palm", 18, 1.6, 2.2], ["bush", 18, 1.2, 1.8], ["rock", 8, 1.2, 1.8]]
+		"pirate":
+			specs = [["palm", 12, 1.5, 2.1], ["rock", 10, 1.2, 1.9], ["bush", 8, 1.0, 1.5]]
+		"desert":
+			specs = [["palm", 10, 1.5, 2.1], ["column", 8, 1.6, 2.2], ["rock", 10, 1.3, 2.0]]
+		"winter":
+			specs = [["pine", 22, 1.7, 2.4], ["snowdrift", 20, 1.2, 2.0], ["rock", 6, 1.2, 1.8]]
+		"city":
+			specs = [["palm", 14, 1.5, 2.1], ["column", 10, 1.6, 2.2]]
+		"fortress":
+			specs = [["pine", 10, 1.4, 2.0], ["column", 10, 1.5, 2.1], ["rock", 10, 1.2, 1.9]]
+		"sky_lower", "sky_upper":
+			specs = [["column", 12, 1.5, 2.1], ["palm", 8, 1.4, 1.9], ["rock", 10, 1.2, 1.8]]
+		"prison":
+			specs = [["column", 12, 1.5, 2.1], ["rock", 10, 1.2, 1.9], ["pine", 6, 1.3, 1.8]]
+		"colosseum":
+			specs = [["column", 16, 1.6, 2.3], ["rock", 8, 1.2, 1.8]]
+		"volcanic":
+			specs = [["lava_crack", 14, 1.3, 2.0], ["rock", 12, 1.3, 2.1], ["column", 6, 1.4, 2.0]]
+		"underwater":
+			specs = [["coral", 16, 1.4, 2.1], ["rock", 10, 1.2, 1.9], ["column", 8, 1.4, 2.0]]
+		"fountain":
+			specs = [["palm", 12, 1.5, 2.1], ["column", 12, 1.6, 2.2], ["bush", 8, 1.1, 1.6]]
+		_:
+			specs = [["palm", 10, 1.4, 2.0], ["rock", 10, 1.2, 1.8]]
+	for sp_v in specs:
+		var sp: Array = sp_v as Array
+		var stype: String = String(sp[0])
+		var target: int = int(sp[1])
+		var smin: float = float(sp[2])
+		var smax: float = float(sp[3])
+		var placed: int = 0
+		var attempts: int = 0
+		while placed < target and attempts < target * 14:
+			attempts += 1
+			var ang2: float = rng.randf_range(0.0, TAU)
+			var dist2: float = rng.randf_range(0.36, 0.86) * r
+			var p2: Vector2 = Vector2(cos(ang2), sin(ang2)) * dist2
+			if not _decor_zone_clear(island, p2, 30.0, true, true):
+				continue
+			if not _decor_spacing_ok(props, p2, 72.0):
+				continue
+			props.append({"type": stype, "pos": p2, "scale": rng.randf_range(smin, smax)})
+			placed += 1
+	island["props"] = props

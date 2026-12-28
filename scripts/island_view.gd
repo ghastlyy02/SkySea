@@ -22,6 +22,8 @@ func setup(island_data: Dictionary, p_dark: bool) -> void:
 	# Замороженное время: анимации (качание пальм, блики, фонтан) становятся статикой.
 	world_time = 0.0
 	visible = true
+	set_process(false)
+	set_physics_process(false)
 	queue_redraw()
 
 
@@ -33,7 +35,7 @@ func set_dark_mode(p_dark: bool) -> void:
 
 
 func cull_radius() -> float:
-	return radius * 1.25 + 260.0
+	return radius * 1.1 + 900.0
 
 
 func _draw() -> void:
@@ -147,16 +149,50 @@ func _draw_island(island: Dictionary, _view_rect: Rect2) -> void:
 				var ga: float = rl.randf_range(0.0, TAU)
 				var gp: Vector2 = c + Vector2(cos(ga), sin(ga)) * rl.randf_range(0.1, 0.7) * r
 				draw_circle(gp, 3.0, ground_light.lightened(0.15))
-	# Дорожка к причалу
 	var dir: Vector2 = WorldData.dock_direction(island)
-	var road_a: Vector2 = c + dir * r * 0.10
-	var road_b: Vector2 = c + dir * r * 0.84
-	var road_col: Color = ground_light.lightened(0.22)
-	road_col.a = 0.55
-	draw_line(road_a, road_b, road_col, 46.0, true)
-	var road_col2: Color = sand.lightened(0.15)
-	road_col2.a = 0.45
-	draw_line(road_a, road_b, road_col2, 24.0, true)
+	# Мирная площадь (хаб): мощёный круг в центре острова
+	var hub_r: float = float(island.get("hub_radius", 500.0))
+	var plaza_col: Color = sand.lightened(0.12)
+	plaza_col.a = 0.55
+	_draw_ellipse_poly(c + Vector2(0.0, 10.0), hub_r * 0.92, hub_r * 0.82, plaza_col, 40)
+	var plaza_in: Color = ground_light.lightened(0.25)
+	plaza_in.a = 0.55
+	_draw_ellipse_poly(c + Vector2(0.0, 6.0), hub_r * 0.78, hub_r * 0.68, plaza_in, 36)
+	# Боевые поляны каждого типа врагов
+	for gd in (island.get("enemy_glades", []) as Array):
+		var g: Dictionary = gd as Dictionary
+		var glade_pos: Vector2 = c + (g.get("pos", Vector2.ZERO) as Vector2)
+		var glade_r: float = float(g.get("radius", 290.0))
+		var gl_col: Color = ground_dark.darkened(0.08)
+		gl_col.a = 0.5
+		_draw_ellipse_poly(glade_pos + Vector2(0.0, 8.0), glade_r * 0.88, glade_r * 0.66, gl_col, 30)
+		var gl_in: Color = ground_light
+		gl_in.a = 0.35
+		_draw_ellipse_poly(glade_pos, glade_r * 0.72, glade_r * 0.52, gl_in, 28)
+	# Отдельная площадка босса
+	var arena_info: Dictionary = island.get("boss_arena", {}) as Dictionary
+	if not arena_info.is_empty():
+		var boss_pos: Vector2 = c + (arena_info.get("pos", Vector2.ZERO) as Vector2)
+		var boss_r: float = float(arena_info.get("radius", 250.0))
+		_draw_ellipse_poly(boss_pos + Vector2(0.0, 12.0), boss_r, boss_r * 0.72, ground_dark.darkened(0.12), 36)
+		_draw_ellipse_poly(boss_pos, boss_r * 0.86, boss_r * 0.60, sand.darkened(0.18), 34)
+		var arena_ring: Color = pal["accent"] as Color
+		arena_ring.a = 0.55
+		draw_arc(boss_pos, boss_r * 0.62, 0.0, TAU, 36, arena_ring, 6.0, true)
+	# Тропинки: хаб -> причал, поляны и арена босса
+	var path_col: Color = ground_light.lightened(0.22)
+	path_col.a = 0.62
+	var path_core: Color = sand.lightened(0.18)
+	path_core.a = 0.55
+	for pa in (island.get("paths", []) as Array):
+		var pts: PackedVector2Array = pa as PackedVector2Array
+		if pts.size() < 2:
+			continue
+		var world_pts: PackedVector2Array = PackedVector2Array()
+		for pt in pts:
+			world_pts.append(c + pt)
+		draw_polyline(world_pts, path_col, 58.0, true)
+		draw_polyline(world_pts, path_core, 28.0, true)
 	# Постройки
 	var buildings: Array = island.get("buildings", []) as Array
 	for bd in buildings:
@@ -645,6 +681,39 @@ func _prop_coral(origin: Vector2, sc: float, shadow_col: Color) -> void:
 			draw_circle(st, 4.5 * sc, cc.lightened(0.25))
 
 
+func _prop_snowdrift(origin: Vector2, sc: float, shadow_col: Color) -> void:
+	_draw_ellipse_poly(origin + Vector2(5.0, 8.0), 46.0 * sc, 16.0 * sc, Color(shadow_col.r, shadow_col.g, shadow_col.b, shadow_col.a * 0.3), 16)
+	_draw_ellipse_poly(origin + Vector2(0.0, 2.0), 44.0 * sc, 19.0 * sc, Color("#EAF4FB"), 18)
+	_draw_ellipse_poly(origin + Vector2(-6.0, -4.0), 30.0 * sc, 13.0 * sc, Color("#FFFFFF"), 16)
+	_draw_ellipse_poly(origin + Vector2(14.0, 4.0), 20.0 * sc, 9.0 * sc, Color("#D5E6F2"), 14)
+
+
+func _prop_bush(origin: Vector2, sc: float, shadow_col: Color) -> void:
+	_draw_ellipse_poly(origin + Vector2(4.0, 6.0), 24.0 * sc, 9.0 * sc, Color(shadow_col.r, shadow_col.g, shadow_col.b, shadow_col.a * 0.35), 12)
+	var base: Color = Color("#3E8F58")
+	draw_circle(origin + Vector2(-11.0, -6.0) * sc, 14.0 * sc, base)
+	draw_circle(origin + Vector2(10.0, -4.0) * sc, 13.0 * sc, base.darkened(0.08))
+	draw_circle(origin + Vector2(0.0, -14.0) * sc, 16.0 * sc, base.lightened(0.14))
+	draw_circle(origin + Vector2(-4.0, -18.0) * sc, 6.0 * sc, base.lightened(0.3))
+
+
+func _prop_lava_crack(origin: Vector2, sc: float, _shadow_col: Color) -> void:
+	var glow: Color = Color(1.0, 0.42, 0.17, 0.35)
+	_draw_ellipse_poly(origin, 52.0 * sc, 16.0 * sc, glow, 16)
+	var hot: Color = Color("#FF6A2B")
+	var core: Color = Color("#FFD36E")
+	var pts: Array[Vector2] = [
+		origin + Vector2(-54.0, 2.0) * sc, origin + Vector2(-22.0, -7.0) * sc,
+		origin + Vector2(2.0, 4.0) * sc, origin + Vector2(28.0, -5.0) * sc,
+		origin + Vector2(56.0, 3.0) * sc
+	]
+	for i in range(pts.size() - 1):
+		draw_line(pts[i], pts[i + 1], hot, 5.0 * sc, true)
+	for i in range(pts.size() - 1):
+		draw_line(pts[i], pts[i + 1], core, 1.8 * sc, true)
+	draw_line(origin + Vector2(2.0, 4.0) * sc, origin + Vector2(14.0, 18.0) * sc, hot, 3.0 * sc, true)
+
+
 func _draw_prop(origin: Vector2, pr: Dictionary, island: Dictionary, pal: Dictionary) -> void:
 	var type: String = String(pr.get("type", "rock"))
 	var sc: float = float(pr.get("scale", 1.0))
@@ -660,5 +729,11 @@ func _draw_prop(origin: Vector2, pr: Dictionary, island: Dictionary, pal: Dictio
 			_prop_volcano(origin, sc, shadow_col)
 		"coral":
 			_prop_coral(origin, sc, shadow_col)
+		"snowdrift":
+			_prop_snowdrift(origin, sc, shadow_col)
+		"bush":
+			_prop_bush(origin, sc, shadow_col)
+		"lava_crack":
+			_prop_lava_crack(origin, sc, shadow_col)
 		_:
 			_prop_rock(origin, sc, shadow_col)

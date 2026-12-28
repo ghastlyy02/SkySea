@@ -17,6 +17,7 @@ var heading: float = 0.0
 var bob_time: float = 0.0
 var wake: Array[Dictionary] = []
 var wake_timer: float = 0.0
+var _redraw_accum: float = 0.0
 
 
 static func all_types() -> Array[Dictionary]:
@@ -69,7 +70,6 @@ func _physics_process(delta: float) -> void:
 	bob_time += delta
 	_update_wake(delta)
 	if game == null:
-		queue_redraw()
 		return
 	if boarded and not game.is_modal_open():
 		var inp: Vector2 = _read_input()
@@ -109,7 +109,10 @@ func _physics_process(delta: float) -> void:
 				wake.pop_front()
 	else:
 		velocity = velocity.move_toward(Vector2.ZERO, 210.0 * delta)
-	queue_redraw()
+	_redraw_accum += delta
+	if _redraw_accum >= 0.1:
+		_redraw_accum = 0.0
+		queue_redraw()
 
 
 func _update_wake(delta: float) -> void:
