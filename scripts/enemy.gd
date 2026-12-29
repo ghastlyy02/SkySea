@@ -47,6 +47,15 @@ var _cat_mat: ShaderMaterial = null
 var _cat_tex_size: float = 256.0
 var _cat_flash_val: float = -1.0
 var _cat_anim_time: float = 0.0
+var _poly3: PackedVector2Array = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
+var _poly6: PackedVector2Array = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
+
+
+func _fill3(a: Vector2, b: Vector2, c: Vector2, color: Color) -> void:
+	_poly3[0] = a
+	_poly3[1] = b
+	_poly3[2] = c
+	draw_colored_polygon(_poly3, color)
 
 
 func is_cat_kind() -> bool:
@@ -457,12 +466,19 @@ func _die() -> void:
 	queue_free()
 
 
+## Овал без создания массивов в _draw(): круг + боковые сглаживающие круги.
 func _ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:
-	var pts: PackedVector2Array = PackedVector2Array()
-	for i in range(18):
-		var a: float = TAU * float(i) / 18.0
-		pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
-	draw_colored_polygon(pts, color)
+	draw_circle(center, minf(rx, ry), color)
+	if rx > ry * 1.12:
+		var off: float = rx - ry
+		var steps: int = 4
+		for i in range(1, steps + 1):
+			var t: float = float(i) / float(steps + 1)
+			var x: float = off * t
+			var r2: float = ry * sqrt(maxf(0.0, 1.0 - t * t))
+			if r2 > 0.5:
+				draw_circle(center + Vector2(x, 0.0), r2, color)
+				draw_circle(center - Vector2(x, 0.0), r2, color)
 
 
 ## Процедурный милый котик (калико): ушки, усы, лапки, хвост и царапающий удар.
@@ -496,19 +512,11 @@ func _draw_procedural_cat(body_y: float, flash_on: bool) -> void:
 	draw_circle(Vector2(r * 0.46, body_y + r * 0.56), r * 0.30, patch_dark)
 	# Голова.
 	var head_y: float = body_y - r * 0.56
-	# Ушки-треугольники.
-	draw_colored_polygon(PackedVector2Array([
-		Vector2(-r * 0.62, head_y - r * 0.26), Vector2(-r * 0.50, head_y - r * 0.86), Vector2(-r * 0.12, head_y - r * 0.46)
-	]), fur if not is_boss else patch_orange)
-	draw_colored_polygon(PackedVector2Array([
-		Vector2(r * 0.62, head_y - r * 0.26), Vector2(r * 0.50, head_y - r * 0.86), Vector2(r * 0.12, head_y - r * 0.46)
-	]), patch_orange)
-	draw_colored_polygon(PackedVector2Array([
-		Vector2(-r * 0.54, head_y - r * 0.36), Vector2(-r * 0.49, head_y - r * 0.66), Vector2(-r * 0.28, head_y - r * 0.46)
-	]), pink)
-	draw_colored_polygon(PackedVector2Array([
-		Vector2(r * 0.54, head_y - r * 0.36), Vector2(r * 0.49, head_y - r * 0.66), Vector2(r * 0.28, head_y - r * 0.46)
-	]), pink)
+	# Ушки-треугольники (без аллокации массивов).
+	_fill3(Vector2(-r * 0.62, head_y - r * 0.26), Vector2(-r * 0.50, head_y - r * 0.86), Vector2(-r * 0.12, head_y - r * 0.46), fur if not is_boss else patch_orange)
+	_fill3(Vector2(r * 0.62, head_y - r * 0.26), Vector2(r * 0.50, head_y - r * 0.86), Vector2(r * 0.12, head_y - r * 0.46), patch_orange)
+	_fill3(Vector2(-r * 0.54, head_y - r * 0.36), Vector2(-r * 0.49, head_y - r * 0.66), Vector2(-r * 0.28, head_y - r * 0.46), pink)
+	_fill3(Vector2(r * 0.54, head_y - r * 0.36), Vector2(r * 0.49, head_y - r * 0.66), Vector2(r * 0.28, head_y - r * 0.46), pink)
 	draw_circle(Vector2(0.0, head_y), r * 0.64, fur)
 	draw_circle(Vector2(-r * 0.34, head_y - r * 0.26), r * 0.28, patch_dark)
 	draw_circle(Vector2(r * 0.36, head_y - r * 0.06), r * 0.22, patch_orange)
@@ -529,12 +537,12 @@ func _draw_procedural_cat(body_y: float, flash_on: bool) -> void:
 	# Коронка/бандана главаря.
 	if is_boss:
 		var crown_y: float = head_y - r * 0.74
-		draw_colored_polygon(PackedVector2Array([
-			Vector2(-r * 0.40, crown_y + r * 0.24), Vector2(-r * 0.44, crown_y - r * 0.12),
-			Vector2(-r * 0.20, crown_y + r * 0.06), Vector2(0.0, crown_y - r * 0.20),
-			Vector2(r * 0.20, crown_y + r * 0.06), Vector2(r * 0.44, crown_y - r * 0.12),
-			Vector2(r * 0.40, crown_y + r * 0.24)
-		]), Color("#F2C14E"))
+		draw_line(Vector2(-r * 0.40, crown_y + r * 0.24), Vector2(-r * 0.44, crown_y - r * 0.12), Color("#F2C14E"), r * 0.16, true)
+		draw_line(Vector2(-r * 0.44, crown_y - r * 0.12), Vector2(-r * 0.20, crown_y + r * 0.06), Color("#F2C14E"), r * 0.16, true)
+		draw_line(Vector2(-r * 0.20, crown_y + r * 0.06), Vector2(0.0, crown_y - r * 0.20), Color("#F2C14E"), r * 0.16, true)
+		draw_line(Vector2(0.0, crown_y - r * 0.20), Vector2(r * 0.20, crown_y + r * 0.06), Color("#F2C14E"), r * 0.16, true)
+		draw_line(Vector2(r * 0.20, crown_y + r * 0.06), Vector2(r * 0.44, crown_y - r * 0.12), Color("#F2C14E"), r * 0.16, true)
+		draw_line(Vector2(r * 0.44, crown_y - r * 0.12), Vector2(r * 0.40, crown_y + r * 0.24), Color("#F2C14E"), r * 0.16, true)
 		draw_circle(Vector2(0.0, crown_y + r * 0.05), r * 0.07, Color("#E8594F"))
 	# Царапающий удар при замахе/атаке.
 	if attack_windup > 0.0:
@@ -576,11 +584,11 @@ func _draw() -> void:
 		draw_circle(Vector2(0, body_y - body_radius * 0.15), body_radius * 0.62, col.lightened(0.15))
 		draw_circle(Vector2(-body_radius * 0.2, body_y - body_radius * 0.28), body_radius * 0.07, Color("#1A2632"))
 		draw_circle(Vector2(body_radius * 0.2, body_y - body_radius * 0.28), body_radius * 0.07, Color("#1A2632"))
-		draw_colored_polygon(PackedVector2Array([Vector2(0, body_y - body_radius * 0.16), Vector2(body_radius * 0.45, body_y - body_radius * 0.05), Vector2(0, body_y - body_radius * 0.03)]), Color("#F08A3C"))
+		_fill3(Vector2(0, body_y - body_radius * 0.16), Vector2(body_radius * 0.45, body_y - body_radius * 0.05), Vector2(0, body_y - body_radius * 0.03), Color("#F08A3C"))
 	elif kind.contains("reef") or kind.contains("depth") or kind == "swan":
 		_ellipse(Vector2(0, body_y + 2.0), body_radius * 0.95, body_radius * 0.72, col)
-		draw_colored_polygon(PackedVector2Array([Vector2(-body_radius * 0.7, body_y), Vector2(-body_radius * 1.65, body_y - body_radius * 0.55), Vector2(-body_radius * 1.4, body_y + body_radius * 0.18)]), col.lightened(0.22))
-		draw_colored_polygon(PackedVector2Array([Vector2(-body_radius * 0.7, body_y + 4.0), Vector2(-body_radius * 1.55, body_y + body_radius * 0.65), Vector2(-body_radius * 1.2, body_y + body_radius * 0.18)]), col.darkened(0.12))
+		_fill3(Vector2(-body_radius * 0.7, body_y), Vector2(-body_radius * 1.65, body_y - body_radius * 0.55), Vector2(-body_radius * 1.4, body_y + body_radius * 0.18), col.lightened(0.22))
+		_fill3(Vector2(-body_radius * 0.7, body_y + 4.0), Vector2(-body_radius * 1.55, body_y + body_radius * 0.65), Vector2(-body_radius * 1.2, body_y + body_radius * 0.18), col.darkened(0.12))
 		draw_circle(Vector2(body_radius * 0.35, body_y - body_radius * 0.42), body_radius * 0.22, Color("#F4FBFF"))
 		draw_circle(Vector2(body_radius * 0.43, body_y - body_radius * 0.45), body_radius * 0.07, Color("#14212C"))
 	elif kind.contains("cyborg") or kind.contains("sawyer"):
@@ -601,7 +609,10 @@ func _draw() -> void:
 		draw_circle(Vector2(-body_radius * 0.17, body_y - body_radius * 0.7), body_radius * 0.07, Color("#17232E"))
 		draw_circle(Vector2(body_radius * 0.17, body_y - body_radius * 0.7), body_radius * 0.07, Color("#17232E"))
 		if is_boss:
-			draw_colored_polygon(PackedVector2Array([Vector2(-body_radius * 0.52, body_y - body_radius * 1.0), Vector2(-body_radius * 0.28, body_y - body_radius * 1.38), Vector2(-body_radius * 0.05, body_y - body_radius * 1.02), Vector2(body_radius * 0.22, body_y - body_radius * 1.38), Vector2(body_radius * 0.52, body_y - body_radius * 1.0)]), Color("#F2C14E"))
+			draw_line(Vector2(-body_radius * 0.52, body_y - body_radius * 1.0), Vector2(-body_radius * 0.28, body_y - body_radius * 1.38), Color("#F2C14E"), 4.0, true)
+			draw_line(Vector2(-body_radius * 0.28, body_y - body_radius * 1.38), Vector2(-body_radius * 0.05, body_y - body_radius * 1.02), Color("#F2C14E"), 4.0, true)
+			draw_line(Vector2(-body_radius * 0.05, body_y - body_radius * 1.02), Vector2(body_radius * 0.22, body_y - body_radius * 1.38), Color("#F2C14E"), 4.0, true)
+			draw_line(Vector2(body_radius * 0.22, body_y - body_radius * 1.38), Vector2(body_radius * 0.52, body_y - body_radius * 1.0), Color("#F2C14E"), 4.0, true)
 		# Оружие
 		var weapon_end: Vector2 = Vector2(body_radius * 1.28, body_y - body_radius * 0.25)
 		draw_line(Vector2(body_radius * 0.55, body_y + body_radius * 0.1), weapon_end, Color("#E8F4FF"), 4.0 if is_boss else 3.0, true)

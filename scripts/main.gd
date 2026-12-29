@@ -7,7 +7,12 @@ const SAVE_PATH := "user://save.json"
 const AUTOSAVE_INTERVAL := 20.0
 const ENEMY_NEAR_DIST := 1100.0
 const ENEMY_ACTIVE_DIST := 2000.0
-const ENEMY_LOD_INTERVAL := 0.25
+const ENEMY_LOD_INTERVAL := 0.1
+const ISLAND_VISIBLE_DIST := 4600.0
+const ISLAND_FADE_FULL_DIST := 3600.0
+const ISLAND_HIDE_DIST := 4650.0
+const DECOR_ON_DIST := 2400.0
+const DECOR_OFF_DIST := 2800.0
 const KILL_RESPAWN_DELAY := 25.0
 const CAMERA_OFFSET := Vector2(0.0, -26.0)
 const SPAWN_CLEAR_DIST := 260.0
@@ -34,6 +39,10 @@ var enemies: Array[Enemy] = []
 var npcs: Array[Npc] = []
 var boats: Array[Boat] = []
 var island_views: Array[IslandView] = []
+var _vis_islands: Array[IslandView] = []
+var _prewarm_queue: Array[IslandView] = []
+var _prewarm_index: int = 0
+var _pal_cache: Dictionary = {}
 var compass_island_id: String = ""
 var _compass_level: int = 1
 var pickups: Array[Dictionary] = []
@@ -109,8 +118,9 @@ func _ready() -> void:
 	_refresh_compass_target(false)
 	aim_preview = AimPreview.new()
 	add_child(aim_preview)
+	_pal_cache = WorldData.palette()
 	_pickup_sb = StyleBoxFlat.new()
-	_pickup_sb.bg_color = WorldData.palette()["card"] as Color
+	_pickup_sb.bg_color = _pal_cache["card"] as Color
 	_pickup_sb.set_corner_radius_all(8)
 	user_zoom = DEFAULT_ZOOM
 	target_zoom = DEFAULT_ZOOM
@@ -176,12 +186,19 @@ func _pinch_current_dist() -> float:
 
 func _build_island_views() -> void:
 	island_views.clear()
+	_vis_islands.clear()
+	_prewarm_queue.clear()
+	_prewarm_index = 0
 	var parent: Node = world_layer if world_layer != null else self
 	for island in islands_list:
 		var iv: IslandView = IslandView.new()
 		parent.add_child(iv)
-		iv.setup(island)
+		iv.position = island.get("pos", Vector2.ZERO) as Vector2
+		iv.visible = false
+		iv.modulate.a = 0.0
+		iv.pending_island = island
 		island_views.append(iv)
+		_prewarm_queue.append(iv)
 
 
 # ---------------------------------------------------------------------------
@@ -1438,12 +1455,9 @@ func buy_sword(sword_id: String) -> String:
 		return "Не хватает монет: нужно %s" % str(price)
 	player.coins -= price
 	player.owned_swords.append(sword_id)
-	if player.equipped_sword == "":
-		player.equipped_sword = sword_id
-	if player.active_slot == "fight":
-		player.select_slot("sword")
+	# Покупка не экипирует меч насильно: он попадает в «Вещи» -> «Рюкзак».
 	if hud != null:
-		hud.toast("Куплен меч: %s" % String(sdata.get("name", "Меч")))
+		hud.toast("Куплен меч: %s (в Вещи → Рюкзак)" % String(sdata.get("name", "Меч")))
 	if fx != null:
 		var scol: Color = sdata.get("color", Color("#E8F4FF")) as Color
 		fx.spawn_ring(player.global_position, scol, 120.0, 0.48)
@@ -1461,14 +1475,47 @@ func equip_sword(sword_id: String) -> String:
 	var sdata: Dictionary = SwordData.sword(sword_id)
 	if sdata.is_empty():
 		return "Неизвестный меч"
-	if player.equipped_sword == sword_id:
-		return ""
-	player.equipped_sword = sword_id
-	if hud != null:
-		hud.toast("Экипирован меч: %s" % String(sdata.get("name", "Меч")))
+	if player.equipped_sword != sword_id:
+		player.equipped_sword = sword_id
+		if hud != null:
+			hud.toast("Экипирован меч: %s" % String(sdata.get("name", "Меч")))
+	if player.has_sword() and player.active_slot != "sword":
+		player.select_slot("sword")
 	player.queue_redraw()
 	save_game()
 	return ""
+
+
+## Снять экипированный меч (слот [2] возвращается к борьбе).
+func unequip_sword() -> void:
+	if player == null:
+		return
+	player.equipped_sword = ""
+	if player.active_slot == "sword":
+		player.select_slot("fight")
+	if hud != null:
+		hud.toast("Меч снят")
+	player.queue_redraw()
+	save_game()
+
+
+## Переложить плод из тайника в физическую сумку [4], если она пуста.
+func take_fruit_to_bag(index: int) -> bool:
+	if player == null:
+		return false
+	if index < 0 or index >= player.fruit_inventory.size():
+		return false
+	if player.held_fruit_id != "":
+		if hud != null:
+			hud.toast("Сумка [4] занята — сначала уберите плод в тайник или съешьте")
+		return false
+	var fid: String = player.fruit_inventory[index]
+	player.fruit_inventory.remove_at(index)
+	player.held_fruit_id = fid
+	if hud != null:
+		hud.toast("Плод в сумке [4]: %s" % FruitData.fruit_name(fid))
+	save_game()
+	return true
 
 
 func _technique_price(tech: String) -> int:
@@ -1601,12 +1648,10 @@ func on_enemy_killed(enemy: Enemy) -> void:
 	if enemy.is_boss and hud != null:
 		hud.toast("Босс повержен: %s Lv.%d · +%d монет" % [enemy.display_name, enemy.level, coin_gain])
 	if enemy.kind == "thunderer" and player != null and not player.owned_swords.has("bo_staff"):
-		# С Громовержца выпадает Боевой шест.
+		# С Громовержца выпадает Боевой шест: в инвентарь, без насильной экипировки.
 		player.owned_swords.append("bo_staff")
-		if player.equipped_sword == "":
-			player.equipped_sword = "bo_staff"
 		if hud != null:
-			hud.toast("Выпал меч: Боевой шест! (слот [2])")
+			hud.toast("Выпал меч: Боевой шест! (в Вещи → Рюкзак)")
 		if fx != null:
 			fx.spawn_ring(enemy.global_position, Color("#FFE680"), 170.0, 0.6)
 			fx.spawn_burst(enemy.global_position, Color("#FFE680"), 24, 300.0)
@@ -1921,6 +1966,21 @@ func shake_camera(duration: float, strength: float) -> void:
 
 func _process(delta: float) -> void:
 	world_time += delta
+	# Предпрогрев островов: ровно один остров за кадр на старте (пока идёт выбор героини).
+	if _prewarm_index < _prewarm_queue.size():
+		var piv: IslandView = _prewarm_queue[_prewarm_index]
+		_prewarm_index += 1
+		if is_instance_valid(piv) and not piv.pending_island.is_empty():
+			piv.setup(piv.pending_island)
+			piv.pending_island = {}
+			piv.visible = true
+			piv.modulate.a = 0.0
+			piv.set_near_active(false)
+			piv.queue_redraw()
+		if _prewarm_index >= _prewarm_queue.size():
+			_prewarm_queue.clear()
+			_prewarm_index = 0
+			_update_enemy_activation()
 	if dialogue_open:
 		if dialogue_npc == null or not is_instance_valid(dialogue_npc) or player == null:
 			end_dialogue()
@@ -1969,6 +2029,14 @@ func _process(delta: float) -> void:
 	if player != null and player.level != _compass_level:
 		_compass_level = player.level
 		_refresh_compass_target(true)
+	# Плавный fade-in/out островов по расстоянию до камеры (лог. радиус 4600 px).
+	if not _vis_islands.is_empty():
+		var cam_pos_f: Vector2 = camera.global_position if camera != null else (player.global_position if player != null else Vector2.ZERO)
+		for iv in _vis_islands:
+			if not is_instance_valid(iv) or not iv.visible:
+				continue
+			var idist: float = iv.global_position.distance_to(cam_pos_f)
+			iv.modulate.a = clampf(inverse_lerp(ISLAND_VISIBLE_DIST, ISLAND_FADE_FULL_DIST, idist), 0.0, 1.0)
 	# Слой main рисует только динамику (пятна льда и подбираемые плоды),
 	# поэтому перерисовываем его лишь при наличии активных пятен.
 	redraw_timer -= delta
@@ -1977,7 +2045,7 @@ func _process(delta: float) -> void:
 		queue_redraw()
 	activation_timer -= delta
 	if activation_timer <= 0.0:
-		activation_timer = 0.25
+		activation_timer = ENEMY_LOD_INTERVAL
 		_update_enemy_activation()
 	hint_timer -= delta
 	if hint_timer <= 0.0:
@@ -1993,38 +2061,79 @@ func _update_enemy_activation() -> void:
 		return
 	var cam_pos: Vector2 = camera.global_position if camera != null else player.global_position
 	var near_d2: float = ENEMY_NEAR_DIST * ENEMY_NEAR_DIST
-	var active_d2: float = ENEMY_ACTIVE_DIST * ENEMY_ACTIVE_DIST
+	var decor_on_d2: float = DECOR_ON_DIST * DECOR_ON_DIST
+	var decor_off_d2: float = DECOR_OFF_DIST * DECOR_OFF_DIST
+	var isl_vis_d2: float = ISLAND_VISIBLE_DIST * ISLAND_VISIBLE_DIST
+	var isl_hide_d2: float = ISLAND_HIDE_DIST * ISLAND_HIDE_DIST
+	# Враги: гистерезис включения 2400 / выключения 2800 px, упрощённый тик дальше 1100 px.
 	for e in enemies:
 		if not is_instance_valid(e):
 			continue
 		var d2: float = e.global_position.distance_squared_to(cam_pos)
-		if d2 > active_d2:
-			e.apply_lod(2)
-		elif d2 > near_d2:
-			e.apply_lod(1)
+		if e.lod_tier >= 2:
+			if d2 <= decor_on_d2:
+				e.apply_lod(1 if d2 > near_d2 else 0)
 		else:
-			e.apply_lod(0)
+			if d2 >= decor_off_d2:
+				e.apply_lod(2)
+			elif d2 > near_d2:
+				e.apply_lod(1)
+			else:
+				e.apply_lod(0)
+	# NPC и лодки: те же пороги с гистерезисом, без мигания на границе.
 	for npc in npcs:
 		if not is_instance_valid(npc):
 			continue
-		var npc_near: bool = npc.global_position.distance_squared_to(cam_pos) < active_d2
-		if npc.visible != npc_near:
-			npc.visible = npc_near
+		var nd2: float = npc.global_position.distance_squared_to(cam_pos)
+		if npc.visible:
+			if nd2 >= decor_off_d2:
+				npc.visible = false
+		elif nd2 <= decor_on_d2:
+			npc.visible = true
 	for boat in boats:
 		if not is_instance_valid(boat):
 			continue
-		var boat_near: bool = boat.global_position.distance_squared_to(cam_pos) < active_d2 or boat.boarded
+		var bd2: float = boat.global_position.distance_squared_to(cam_pos)
+		var boat_near: bool = boat.visible
+		if boat.boarded:
+			boat_near = true
+		elif boat.visible:
+			if bd2 >= decor_off_d2:
+				boat_near = false
+		elif bd2 <= decor_on_d2:
+			boat_near = true
 		if boat.visible != boat_near:
 			boat.visible = boat_near
 		if boat.is_physics_processing() != boat_near:
 			boat.set_physics_process(boat_near)
+	# Острова и берег/причал: видимость до 4600 px, fade 4600 -> 3600,
+	# мелкий декор/анимация прибоя — гистерезис 2400 / 2800 px.
+	_vis_islands.clear()
 	for iv in island_views:
-		if not is_instance_valid(iv):
+		if not is_instance_valid(iv) or not iv.prewarmed:
 			continue
-		var cull_dist: float = iv.cull_radius()
-		var view_near: bool = iv.global_position.distance_squared_to(cam_pos) < cull_dist * cull_dist
-		if iv.visible != view_near:
-			iv.visible = view_near
+		var d2i: float = iv.global_position.distance_squared_to(cam_pos)
+		var show_isl: bool = iv.visible
+		if iv.visible:
+			if d2i > isl_hide_d2:
+				show_isl = false
+		elif d2i <= isl_vis_d2:
+			show_isl = true
+		if iv.visible != show_isl:
+			iv.visible = show_isl
+		if show_isl and d2i <= isl_vis_d2:
+			iv.modulate.a = clampf(inverse_lerp(ISLAND_VISIBLE_DIST, ISLAND_FADE_FULL_DIST, sqrt(d2i)), 0.0, 1.0)
+			_vis_islands.append(iv)
+			var near_now: bool = iv.near_active
+			if near_now:
+				if d2i >= decor_off_d2:
+					near_now = false
+			elif d2i <= decor_on_d2:
+				near_now = true
+			iv.set_near_active(near_now)
+		elif not show_isl:
+			iv.modulate.a = 0.0
+			iv.set_near_active(false)
 
 
 func _physics_process(delta: float) -> void:
@@ -2599,7 +2708,7 @@ func _draw_pickup(pk: Dictionary) -> void:
 		return
 	var phase: float = pos.x * 0.013 + pos.y * 0.017
 	var bob: float = sin(world_time * 3.0 + phase) * 4.0
-	var pal: Dictionary = WorldData.palette()
+	var pal: Dictionary = _pal_cache if not _pal_cache.is_empty() else WorldData.palette()
 	# Единый процедурный рендерер плода: squircle, тень, глянец, черенок и аура редкости.
 	FruitVisuals.draw_fruit_icon(self, fid, pos + Vector2(0.0, -10.0 + bob), 56.0, world_time + phase)
 	var label: String = String(fd.get("name", "Плод"))

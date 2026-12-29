@@ -10,6 +10,9 @@ var island: Dictionary = {}
 var world_time: float = 0.0
 var radius: float = 450.0
 var surf: IslandSurf = null
+var prewarmed: bool = false
+var near_active: bool = true
+var pending_island: Dictionary = {}
 
 
 func setup(island_data: Dictionary) -> void:
@@ -20,13 +23,20 @@ func setup(island_data: Dictionary) -> void:
 	position = c
 	# Замороженное время: анимации (качание пальм, блики, фонтан) становятся статикой.
 	world_time = 0.0
-	visible = true
 	set_process(false)
 	set_physics_process(false)
 	surf = IslandSurf.new()
 	add_child(surf)
 	surf.setup(island)
-	queue_redraw()
+	prewarmed = true
+
+
+func set_near_active(value: bool) -> void:
+	if near_active == value:
+		return
+	near_active = value
+	if surf != null and is_instance_valid(surf):
+		surf.set_active(value)
 
 
 func cull_radius() -> float:

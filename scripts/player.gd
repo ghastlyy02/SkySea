@@ -64,6 +64,7 @@ var _redraw_accum: float = 0.0
 var _aura_trail_timer: float = 0.0
 var _hero_portrait: Texture2D = null
 var _hero_portrait_key: String = ""
+var _poly_buf: PackedVector2Array = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
 const HP_REGEN_DELAY := 4.0
 const HP_REGEN_RATE := 0.02
 
@@ -826,6 +827,25 @@ func spend_stat(stat_name: String) -> bool:
 	return true
 
 
+## Возврат всех вложенных очков характеристик к базовому уровню 1.
+func reset_stats() -> bool:
+	if stats.is_empty():
+		return false
+	var refunded: int = 0
+	for key in ["melee", "defense", "sword", "fruit"]:
+		var cur: int = int(stats.get(key, 1))
+		if cur > 1:
+			refunded += cur - 1
+			stats[key] = 1
+	if refunded <= 0:
+		return false
+	stat_points += refunded
+	recalc_stats()
+	if game != null:
+		game.save_game()
+	return true
+
+
 func board_boat(boat: Boat) -> void:
 	if in_boat or boat == null:
 		return
@@ -974,12 +994,26 @@ func apply_save_dict(data: Dictionary) -> void:
 	sword_skill_max_cd = [1.0, 1.0]
 
 
+## Овал без создания массивов в _draw(): круг + боковые сглаживающие круги.
 func _ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:
-	var pts: PackedVector2Array = PackedVector2Array()
-	for i in range(20):
-		var a: float = TAU * float(i) / 20.0
-		pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
-	draw_colored_polygon(pts, color)
+	draw_circle(center, minf(rx, ry), color)
+	if rx > ry * 1.12:
+		var off: float = rx - ry
+		var steps: int = 4
+		for i in range(1, steps + 1):
+			var t: float = float(i) / float(steps + 1)
+			var x: float = off * t
+			var r2: float = ry * sqrt(maxf(0.0, 1.0 - t * t))
+			if r2 > 0.5:
+				draw_circle(center + Vector2(x, 0.0), r2, color)
+				draw_circle(center - Vector2(x, 0.0), r2, color)
+
+
+func _poly3(a: Vector2, b: Vector2, c: Vector2, color: Color) -> void:
+	_poly_buf[0] = a
+	_poly_buf[1] = b
+	_poly_buf[2] = c
+	draw_colored_polygon(_poly_buf, color)
 
 
 func _draw() -> void:
@@ -1008,8 +1042,8 @@ func _draw() -> void:
 		glow.a = 0.30
 		draw_circle(Vector2(0.0, body_y), 42.0, glow)
 		draw_arc(Vector2(0.0, body_y), 36.0, 0.0, TAU, 24, Color("#FFE680"), 3.0, true)
-		draw_colored_polygon(PackedVector2Array([Vector2(-8, body_y - 2), Vector2(-48, body_y - 22), Vector2(-26, body_y + 3)]), Color("#FFF2B8"))
-		draw_colored_polygon(PackedVector2Array([Vector2(8, body_y - 2), Vector2(48, body_y - 22), Vector2(26, body_y + 3)]), Color("#FFF2B8"))
+		_poly3(Vector2(-8, body_y - 2), Vector2(-48, body_y - 22), Vector2(-26, body_y + 3), Color("#FFF2B8"))
+		_poly3(Vector2(8, body_y - 2), Vector2(48, body_y - 22), Vector2(26, body_y + 3), Color("#FFF2B8"))
 	if aura_active and bool(techniques.get("aura", false)):
 		var aura_col: Color = Color("#7D51D6")
 		aura_col.a = 0.28 + 0.08 * sin(bob_time * 4.0)
@@ -1182,8 +1216,8 @@ func _draw_trident(hand: Vector2, fwd: Vector2, side: Vector2, shaft_len: float,
 	draw_line(head - side * 10.0, head + fwd * 16.0 - side * 10.0, col_a, 3.4, true)
 	draw_line(head + side * 10.0, head + fwd * 16.0 + side * 10.0, col_a, 3.4, true)
 	draw_line(head, head + fwd * 24.0, col_b, 4.2, true)
-	# Кристальные наконечники.
-	draw_colored_polygon(PackedVector2Array([head + fwd * 34.0, head + fwd * 20.0 - side * 5.0, head + fwd * 20.0 + side * 5.0]), col_b)
-	draw_colored_polygon(PackedVector2Array([head + fwd * 25.0 - side * 10.0, head + fwd * 12.0 - side * 14.0, head + fwd * 12.0 - side * 6.0]), col_a)
-	draw_colored_polygon(PackedVector2Array([head + fwd * 25.0 + side * 10.0, head + fwd * 12.0 + side * 14.0, head + fwd * 12.0 + side * 6.0]), col_a)
+	# Кристальные наконечники (общий буфер без аллокаций в _draw).
+	_poly3(head + fwd * 34.0, head + fwd * 20.0 - side * 5.0, head + fwd * 20.0 + side * 5.0, col_b)
+	_poly3(head + fwd * 25.0 - side * 10.0, head + fwd * 12.0 - side * 14.0, head + fwd * 12.0 - side * 6.0, col_a)
+	_poly3(head + fwd * 25.0 + side * 10.0, head + fwd * 12.0 + side * 14.0, head + fwd * 12.0 + side * 6.0, col_a)
 	draw_circle(head, 4.0, col_b)

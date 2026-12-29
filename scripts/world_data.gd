@@ -5,6 +5,7 @@ extends RefCounted
 
 static var _islands_cache: Array[Dictionary] = []
 static var _islands_cache_ready: bool = false
+static var _palette_cache: Dictionary = {}
 
 const WORLD_SCALE := 4.0
 const ISLAND_RADIUS_MIN := 1800.0
@@ -21,7 +22,9 @@ const DOCK_ZONE_PAD := 540.0
 
 
 static func palette() -> Dictionary:
-	return {
+	if not _palette_cache.is_empty():
+		return _palette_cache
+	_palette_cache = {
 		"ocean": Color("#1273B8"),
 		"ocean_deep": Color("#0D5B99"),
 		"ocean_teal": Color("#1E96D6"),
@@ -40,6 +43,7 @@ static func palette() -> Dictionary:
 		"danger": Color("#B63C3C"),
 		"xp": Color("#5B4BC4")
 	}
+	return _palette_cache
 
 
 static func dock_direction(island: Dictionary) -> Vector2:

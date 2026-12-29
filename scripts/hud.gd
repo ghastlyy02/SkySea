@@ -47,6 +47,17 @@ var hot_regions: Array[Dictionary] = []
 var _logo_tex: Texture2D = null
 var _logo_checked: bool = false
 var _hero_tex_cache: Dictionary = {}
+# Инвентарь «Вещи»: вкладки, поиск, фильтр и выдвижная панель деталей.
+var inv_tab: String = "backpack"
+var inv_filter: String = "all"
+var inv_search: String = ""
+var inv_search_focus: bool = false
+var inv_sel: String = ""
+var inv_panel_t: float = 0.0
+var _inv_animating: bool = false
+var _inv_anim_t: float = 0.0
+var _inv_tween: Tween = null
+var _inv_last_item: Dictionary = {}
 
 
 func _ready() -> void:
@@ -73,10 +84,23 @@ func open_modal(kind: String, island_id: String = "", npc_name: String = "") -> 
 		return
 	if game != null and game.dialogue_open:
 		game.end_dialogue()
+	if inv_search_focus:
+		inv_search_focus = false
+		DisplayServer.virtual_keyboard_hide()
 	held_menu_open = false
 	modal_kind = kind
 	modal_island = island_id
 	modal_npc = npc_name
+	if kind == "inventory":
+		inv_tab = "backpack"
+		inv_filter = "all"
+		inv_search = ""
+		inv_search_focus = false
+		inv_sel = ""
+		inv_panel_t = 0.0
+		_inv_animating = false
+		if _inv_tween != null and _inv_tween.is_valid():
+			_inv_tween.kill()
 	fruit_page = 0
 	spin_state = "idle"
 	spin_t = 0.0
@@ -108,6 +132,14 @@ func open_npc_modal(role: String, island_id: String, npc_name: String) -> void:
 
 func close_modal() -> void:
 	held_menu_open = false
+	if inv_search_focus:
+		inv_search_focus = false
+		DisplayServer.virtual_keyboard_hide()
+	if _inv_tween != null and _inv_tween.is_valid():
+		_inv_tween.kill()
+	inv_sel = ""
+	inv_panel_t = 0.0
+	_inv_animating = false
 	modal_kind = ""
 	modal_island = ""
 	modal_npc = ""
@@ -176,6 +208,22 @@ func get_move_vector() -> Vector2:
 func _input(event: InputEvent) -> void:
 	if game == null:
 		return
+	if event is InputEventKey:
+		if modal_kind == "inventory" and inv_search_focus:
+			var ke: InputEventKey = event as InputEventKey
+			if ke.pressed and not ke.echo:
+				if ke.keycode == KEY_BACKSPACE or ke.keycode == KEY_DELETE:
+					if inv_search.length() > 0:
+						inv_search = inv_search.substr(0, inv_search.length() - 1)
+						queue_redraw()
+				elif ke.keycode == KEY_ENTER or ke.keycode == KEY_KP_ENTER:
+					_set_inv_search_focus(false)
+				elif ke.keycode == KEY_ESCAPE:
+					_set_inv_search_focus(false)
+				elif ke.unicode >= 32 and inv_search.length() < 28:
+					inv_search += String.chr(ke.unicode)
+					queue_redraw()
+		return
 	if event is InputEventScreenTouch:
 		var te: InputEventScreenTouch = event as InputEventScreenTouch
 		if te.pressed:
@@ -196,6 +244,34 @@ func _input(event: InputEvent) -> void:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
 		if pointers.has(MOUSE_POINTER):
 			_pointer_move(MOUSE_POINTER, mm.position)
+
+
+func _set_inv_search_focus(on: bool) -> void:
+	inv_search_focus = on
+	if on:
+		DisplayServer.virtual_keyboard_show(inv_search, 28, inv_search.length(), inv_search.length())
+	else:
+		DisplayServer.virtual_keyboard_hide()
+	queue_redraw()
+
+
+func _energy_ratio(p: Player) -> float:
+	if p == null:
+		return 1.0
+	var total: float = 0.0
+	for i in range(3):
+		var cd: float = 0.0
+		var mx: float = 1.0
+		if p.active_slot == "sword" and i < p.sword_skill_cd.size():
+			cd = float(p.sword_skill_cd[i])
+			mx = maxf(0.01, float(p.sword_skill_max_cd[i]) if i < p.sword_skill_max_cd.size() else 1.0)
+		elif p.active_slot == "fruit" and i < p.skill_cd.size():
+			cd = float(p.skill_cd[i])
+			mx = maxf(0.01, float(p.skill_max_cd[i]) if i < p.skill_max_cd.size() else 1.0)
+		else:
+			cd = 0.0
+		total += 1.0 - clampf(cd / mx, 0.0, 1.0)
+	return clampf(total / 3.0, 0.0, 1.0)
 
 
 func _skill_slot_center(slot: int) -> Vector2:
@@ -222,9 +298,9 @@ func _active_skill_pointer_slot() -> int:
 func _hotbar_bounds() -> Rect2:
 	var sw: float = size.x
 	var sh: float = size.y
-	var total_w: float = 4.0 * 54.0 + 3.0 * 6.0
+	var total_w: float = 4.0 * 46.0 + 3.0 * 5.0
 	var x0: float = (sw - total_w) * 0.5
-	return Rect2(x0 - 6.0, sh - 114.0, total_w + 12.0, 110.0)
+	return Rect2(x0 - 8.0, sh - 92.0, total_w + 16.0, 88.0)
 
 
 func _dialogue_card_rect() -> Rect2:
@@ -394,6 +470,100 @@ func _activate(id: String, meta: Dictionary) -> void:
 	if id == "close_modal":
 		close_modal()
 		return
+	if id == "open_stats":
+		open_modal("stats")
+		return
+	if id == "open_inventory":
+		open_modal("inventory")
+		return
+	if id == "stats_reset":
+		if p != null:
+			if p.reset_stats():
+				toast("Очки характеристик возвращены")
+			else:
+				toast("Нечего сбрасывать")
+			queue_redraw()
+		return
+	if id == "inv_tab_backpack" or id == "inv_tab_stash" or id == "inv_tab_build":
+		var nt: String = id.trim_prefix("inv_tab_")
+		if inv_tab != nt:
+			inv_tab = nt
+			inv_filter = "all"
+			_inv_deselect(false)
+		if inv_search_focus:
+			_set_inv_search_focus(false)
+		queue_redraw()
+		return
+	if id.begins_with("inv_filter_"):
+		inv_filter = id.trim_prefix("inv_filter_")
+		_inv_deselect(false)
+		queue_redraw()
+		return
+	if id == "inv_search_toggle":
+		_set_inv_search_focus(not inv_search_focus)
+		return
+	if id == "inv_close_detail":
+		_inv_deselect(true)
+		return
+	if id.begins_with("inv_pick_"):
+		var key_pick: String = String(meta.get("key", ""))
+		if key_pick != "":
+			_inv_pick(key_pick)
+		return
+	if id.begins_with("inv_sword_equip_"):
+		var sid_eq: String = id.trim_prefix("inv_sword_equip_")
+		var err_eq: String = game.equip_sword(sid_eq)
+		if err_eq != "":
+			toast(err_eq)
+		queue_redraw()
+		return
+	if id == "inv_sword_unequip":
+		game.unequip_sword()
+		if inv_sel.begins_with("sword:"):
+			_inv_deselect(true)
+		queue_redraw()
+		return
+	if id.begins_with("inv_style_"):
+		var sty: String = id.trim_prefix("inv_style_")
+		if p == null:
+			return
+		if sty == "off":
+			p.select_slot("fight")
+			game.save_game()
+		elif sty == "fight" or sty == "sword" or sty == "fruit":
+			if p.select_slot(sty):
+				game.save_game()
+				toast("Стиль боя: %s" % _style_name(sty))
+			else:
+				if sty == "sword":
+					toast("Сначала экипируйте меч во вкладке «Рюкзак»")
+				else:
+					toast("Сначала съешьте плод (вкладка «Тайник»)")
+		queue_redraw()
+		return
+	if id == "inv_fruit_eat" or id == "inv_fruit_store" or id == "inv_fruit_bag" or id == "inv_fruit_drop":
+		if p == null:
+			return
+		var where: String = String(meta.get("where", "stash"))
+		var idx_f: int = int(meta.get("index", -1))
+		if id == "inv_fruit_eat":
+			if where == "held":
+				game.eat_held_fruit()
+			elif idx_f >= 0:
+				game.eat_fruit_from_storage(idx_f)
+		elif id == "inv_fruit_store":
+			game.store_held_fruit()
+		elif id == "inv_fruit_bag":
+			if idx_f >= 0:
+				game.take_fruit_to_bag(idx_f)
+		elif id == "inv_fruit_drop":
+			if where == "held":
+				game.drop_held_fruit()
+			elif idx_f >= 0:
+				game.drop_fruit_from_storage(idx_f)
+		_inv_deselect(false)
+		queue_redraw()
+		return
 	if id.begins_with("quest_take_"):
 		_quest_take(id.trim_prefix("quest_take_"))
 		return
@@ -533,12 +703,12 @@ func _activate(id: String, meta: Dictionary) -> void:
 		"open_quest":
 			open_modal("quest", game.quest_island_for_player(), "")
 		"hero_izumi":
-			if modal_kind == "character":
+			if game.game_started and p != null and p.faction != "":
 				game.switch_hero("izumi")
 			else:
 				game.choose_hero("izumi")
 		"hero_akari":
-			if modal_kind == "character":
+			if game.game_started and p != null and p.faction != "":
 				game.switch_hero("akari")
 			else:
 				game.choose_hero("akari")
@@ -570,6 +740,53 @@ func _use_skill_slot(slot: int) -> void:
 	if game.is_modal_open() or game.dialogue_open or game.player == null:
 		return
 	game.player.use_skill(slot)
+
+
+func _style_name(style_id: String) -> String:
+	match style_id:
+		"fight":
+			return "Борьба"
+		"sword":
+			return "Меч"
+		"fruit":
+			return "Плод"
+		_:
+			return "Стиль"
+
+
+func _inv_anim_to(target: float) -> void:
+	if _inv_tween != null and _inv_tween.is_valid():
+		_inv_tween.kill()
+	_inv_tween = create_tween()
+	_inv_tween.tween_property(self, "inv_panel_t", target, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_inv_animating = true
+	_inv_anim_t = 0.0
+
+
+func _inv_pick(key: String) -> void:
+	if key == "":
+		return
+	if inv_sel == key:
+		inv_sel = ""
+		_inv_anim_to(0.0)
+	else:
+		inv_sel = key
+		_inv_anim_to(1.0)
+	queue_redraw()
+
+
+## Закрыть панель деталей; with_anim=false — мгновенно (при смене вкладки/действии).
+func _inv_deselect(with_anim: bool) -> void:
+	inv_sel = ""
+	if with_anim:
+		_inv_anim_to(0.0)
+	else:
+		if _inv_tween != null and _inv_tween.is_valid():
+			_inv_tween.kill()
+		inv_panel_t = 0.0
+		_inv_animating = false
+		_inv_last_item = {}
+	queue_redraw()
 
 
 func _fruit_pages() -> int:
@@ -651,6 +868,12 @@ func _quest_take(offer_id: String) -> void:
 # ---------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	# Плавная анимация выдвижной панели инвентаря — перерисовка каждый кадр 0.22 с.
+	if _inv_animating:
+		_inv_anim_t += delta
+		queue_redraw()
+		if _inv_anim_t >= 0.26:
+			_inv_animating = false
 	# HUD и компас обновляются по таймеру 10 Гц, а не каждый кадр.
 	_tick_accum += delta
 	if _tick_accum < HUD_STATE_CHECK_INTERVAL:
@@ -707,6 +930,12 @@ func _hud_state_signature() -> String:
 	parts.append(str(joy_pointer != -1))
 	parts.append(str(held_menu_open))
 	parts.append(str(_active_skill_pointer_slot()))
+	parts.append(inv_tab)
+	parts.append(inv_filter)
+	parts.append(inv_search)
+	parts.append(str(inv_search_focus))
+	parts.append(inv_sel)
+	parts.append(str(int(round(inv_panel_t * 20.0))))
 	if game != null:
 		parts.append(str(game.game_started))
 		parts.append(game.interaction_hint)
@@ -1010,92 +1239,26 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 	var card: Color = pal["card"] as Color
 	var text: Color = pal["text"] as Color
 	var muted: Color = pal["muted"] as Color
-	var active: Color = pal["active"] as Color
 	var accent: Color = pal["accent"] as Color
 	var shadow: Color = pal["shadow"] as Color
 	var started: bool = game.game_started
 
-	# --- Карточка статуса (14, 12, 342, 92) ---
-	var status_rect: Rect2 = Rect2(14.0, 12.0, 342.0, 92.0)
-	_card(status_rect, card, 22, active, 0, shadow, 6, Vector2(0.0, 3.0))
-	var fcol: Color = p.hero_accent_color() if p.faction != "" else Color("#8DA4BA")
-	var av: Vector2 = Vector2(54.0, 58.0)
-	draw_circle(av, 28.0, fcol)
-	draw_circle(av + Vector2(-7.0, -8.0), 9.0, fcol.lightened(0.32))
-	var av_photo: bool = false
-	if p.faction != "":
-		av_photo = _draw_hero_portrait(Rect2(av.x - 25.0, av.y - 25.0, 50.0, 50.0), p.selected_hero, _now_t(), 0.0)
-	if not av_photo:
-		var fl: String = "?"
-		if p.faction != "":
-			fl = Player.hero_display_name(p.selected_hero).substr(0, 1)
-		_label(Vector2(av.x, av.y + 8.0), fl, 22, Color(1.0, 1.0, 1.0, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
-	var fac_name: String = "Героиня не выбрана"
-	if p.faction != "":
-		fac_name = "%s · %s" % [Player.hero_display_name(p.selected_hero), p.faction]
-	_label(Vector2(94.0, 37.0), _fit_text("Lv.%d · %s" % [p.level, fac_name], 15, 180.0), 15, text)
-	# Монеты
-	var coin_txt: String = _fmt(p.coins)
-	var coin_col: Color = Color("#C98A12")
-	_label(Vector2(346.0, 37.0), coin_txt, 14, coin_col, HORIZONTAL_ALIGNMENT_RIGHT)
-	var cw: float = _tw(coin_txt, 14)
-	var coin_c: Vector2 = Vector2(346.0 - cw - 12.0, 32.0)
-	draw_circle(coin_c, 7.0, Color("#F2C14E"))
-	draw_arc(coin_c, 7.0, 0.0, TAU, 20, Color("#B57A14"), 1.6, true)
-	draw_circle(coin_c, 2.5, Color("#FFF1B8"))
-	# Здоровье
-	var hp_ratio: float = clampf(p.hp / maxf(p.max_hp, 1.0), 0.0, 1.0)
-	var hp_bar: Rect2 = Rect2(94.0, 44.0, 170.0, 14.0)
-	_card(hp_bar, active, 7)
-	var hp_col: Color = pal["good"] as Color
-	if hp_ratio <= 0.3:
-		hp_col = pal["danger"] as Color
-	if hp_ratio > 0.0:
-		var fill_w: float = maxf(14.0, hp_bar.size.x * hp_ratio)
-		_card(Rect2(hp_bar.position.x, hp_bar.position.y, minf(fill_w, hp_bar.size.x), hp_bar.size.y), hp_col, 7)
-	_label(Vector2(346.0, 56.0), _fit_text("%d / %d" % [int(ceil(p.hp)), int(round(p.max_hp))], 11, 74.0), 11, muted, HORIZONTAL_ALIGNMENT_RIGHT)
-	# Опыт
-	var xp_need: float = maxf(p.xp_to_next(), 1.0)
-	var xp_ratio: float = clampf(p.xp / xp_need, 0.0, 1.0)
-	var xp_bar: Rect2 = Rect2(94.0, 65.0, 252.0, 9.0)
-	_card(xp_bar, active, 5)
-	if xp_ratio > 0.0:
-		var xpw: float = maxf(9.0, xp_bar.size.x * xp_ratio)
-		_card(Rect2(xp_bar.position.x, xp_bar.position.y, minf(xpw, xp_bar.size.x), xp_bar.size.y), pal["xp"] as Color, 5)
-	# Нижняя строка: меч и плод
-	var sword_status: String = "Меч: нет"
-	if p.has_sword():
-		sword_status = "Меч: %s" % SwordData.sword_name(p.equipped_sword)
-	_label(Vector2(94.0, 93.0), _fit_text(sword_status, 11, 108.0), 11, muted)
-	var fruit_label: String = "Плод: нет"
-	if p.has_fruit():
-		fruit_label = "Плод: %s" % FruitData.fruit_name(p.current_fruit)
-	_label(Vector2(206.0, 93.0), _fit_text(fruit_label, 11, 140.0), 11, muted)
-
-	# --- Активные эффекты ---
-	_draw_buff_chips(pal, Vector2(14.0, 112.0))
-
-	# --- Меню ---
-	var menu_y: float = 16.0
-	var menu_h: float = 40.0
-	var mx: float = 370.0
-	var menu_interactive: bool = interactive and started
-	_draw_menu_button(mx, menu_y, 98.0, menu_h, "open_character", "Персонаж", pal, menu_interactive, p.stat_points > 0, Color("#F2C14E"))
-	mx += 98.0 + 8.0
-	_draw_menu_button(mx, menu_y, 82.0, menu_h, "open_fruits", "Плоды", pal, menu_interactive, p.fruit_inventory.size() > 0, accent)
-	mx += 82.0 + 8.0
-	_draw_menu_button(mx, menu_y, 94.0, menu_h, "open_techniques", "Техники", pal, menu_interactive, p.aura_active or p.instinct_active, Color("#B08CFF"))
-	mx += 94.0 + 8.0
-	var qdot: Color = Color(0.0, 0.0, 0.0, 0.0)
-	if game.active_quest_id != "":
-		if game.quest_progress >= maxi(1, game.quest_target):
-			qdot = Color("#C98A12")
-		else:
-			qdot = accent
-	_draw_menu_button(mx, menu_y, 84.0, menu_h, "open_quest", "Квест", pal, menu_interactive, qdot.a > 0.0, qdot)
-
-	# --- Компас ---
+	# --- Левая компактная колонка: компас по уровню, уровень + монеты, 2 кнопки ---
 	_draw_compass(pal)
+	var col_x: float = 14.0
+	var info_rect: Rect2 = Rect2(col_x, 132.0, 176.0, 40.0)
+	_card(info_rect, card, 8, Color(0.0, 0.0, 0.0, 0.0), 0, shadow, 4, Vector2(0.0, 2.0))
+	_label(Vector2(col_x + 10.0, info_rect.position.y + 26.0), "Ур. %d" % p.level, 15, text)
+	var coin_txt: String = _fmt(p.coins)
+	var ctw: float = _tw(coin_txt, 13)
+	_label(Vector2(info_rect.end.x - 10.0, info_rect.position.y + 26.0), coin_txt, 13, Color("#C98A12"), HORIZONTAL_ALIGNMENT_RIGHT)
+	var coin_c: Vector2 = Vector2(info_rect.end.x - 10.0 - ctw - 10.0, info_rect.position.y + 21.0)
+	draw_circle(coin_c, 6.0, Color("#F2C14E"))
+	draw_arc(coin_c, 6.0, 0.0, TAU, 18, Color("#B57A14"), 1.4, true)
+	draw_circle(coin_c, 2.0, Color("#FFF1B8"))
+	var menu_interactive: bool = interactive and started
+	_draw_big_menu_button(Rect2(col_x, 180.0, 176.0, 52.0), "open_stats", "Статы", pal, menu_interactive, p.stat_points > 0, Color("#F2C14E"))
+	_draw_big_menu_button(Rect2(col_x, 240.0, 176.0, 52.0), "open_inventory", "Вещи", pal, menu_interactive, p.owned_swords.size() > 0 or p.fruit_inventory.size() > 0, accent)
 
 	if not started:
 		return
@@ -1108,7 +1271,8 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 		_draw_dialogue_card(pal)
 		return
 
-	# --- Хотбар боевых слотов [1]-[4] ---
+	# --- Тонкие полоски Здоровья и Энергии + компактный хотбар ---
+	_draw_vital_bars(pal, p)
 	_draw_hotbar(pal, interactive)
 	if interactive and held_menu_open:
 		_draw_held_menu(pal, interactive)
@@ -1131,6 +1295,45 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 	_draw_aim_overlay(pal)
 
 
+func _draw_vital_bars(pal: Dictionary, p: Player) -> void:
+	var sw: float = size.x
+	var sh: float = size.y
+	var gap: float = 10.0
+	var bw: float = 158.0
+	var total_w: float = bw * 2.0 + gap
+	var x0: float = (sw - total_w) * 0.5
+	var y: float = sh - 78.0
+	var bg_col: Color = Color("#DCE8F2")
+	# Здоровье
+	var hp_ratio: float = clampf(p.hp / maxf(p.max_hp, 1.0), 0.0, 1.0)
+	_label(Vector2(x0, y - 4.0), "Здоровье %d/%d" % [int(ceil(p.hp)), int(round(p.max_hp))], 10, pal["muted"] as Color)
+	_card(Rect2(x0, y, bw, 8.0), bg_col, 4)
+	var hp_col: Color = pal["good"] as Color
+	if hp_ratio <= 0.3:
+		hp_col = pal["danger"] as Color
+	if hp_ratio > 0.0:
+		_card(Rect2(x0, y, maxf(8.0, bw * hp_ratio), 8.0), hp_col, 4)
+	# Энергия (готовность навыков)
+	var en_ratio: float = _energy_ratio(p)
+	var ex: float = x0 + bw + gap
+	_label(Vector2(ex, y - 4.0), "Энергия %d%%" % int(round(en_ratio * 100.0)), 10, pal["muted"] as Color)
+	_card(Rect2(ex, y, bw, 8.0), bg_col, 4)
+	if en_ratio > 0.0:
+		_card(Rect2(ex, y, maxf(8.0, bw * en_ratio), 8.0), Color("#3B9BE0"), 4)
+
+
+func _draw_big_menu_button(rect: Rect2, id: String, label: String, pal: Dictionary, interactive: bool, dot: bool, dot_color: Color) -> void:
+	var ps: float = _press_scale(id)
+	_begin_scale(rect.get_center(), ps)
+	_card(rect, pal["card"] as Color, 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 6, Vector2(0.0, 3.0))
+	_label_rect(rect, label, 19, pal["text"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+	if dot:
+		draw_circle(Vector2(rect.end.x - 15.0, rect.position.y + 15.0), 5.0, dot_color)
+	_end_scale()
+	if interactive:
+		_push_region(id, rect)
+
+
 # ---------------------------------------------------------------------------
 # Хотбар [1]-[4], меню плода в сумке, диалоговая карточка, прицел
 # ---------------------------------------------------------------------------
@@ -1141,17 +1344,20 @@ func _draw_hotbar(pal: Dictionary, interactive: bool) -> void:
 		return
 	var sw: float = size.x
 	var sh: float = size.y
-	var total_w: float = 4.0 * 54.0 + 3.0 * 6.0
+	var cell: float = 46.0
+	var gap: float = 5.0
+	var total_w: float = 4.0 * cell + 3.0 * gap
 	var x0: float = (sw - total_w) * 0.5
-	var y: float = sh - 64.0
-	var labels: Array[String] = ["Борьба", "Меч", "Плод", "Плод в сумке"]
+	var y: float = sh - 54.0
 	var active_col: Color = Color("#CBE6FF")
 	var off_col: Color = Color("#DCE8F2")
 	var text_col: Color = pal["text"] as Color
 	var on_active: Color = Color("#063B61")
 	var muted: Color = pal["muted"] as Color
+	if held_menu_open and p.held_fruit_id != "":
+		_card(Rect2(x0 - 22.0, y - 4.0, total_w + 44.0, cell + 8.0), pal["card"] as Color, 8, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 6, Vector2(0.0, 2.0))
 	for i in range(4):
-		var r: Rect2 = Rect2(x0 + float(i) * 60.0, y, 54.0, 54.0)
+		var r: Rect2 = Rect2(x0 + float(i) * (cell + gap), y, cell, cell)
 		var avail: bool = true
 		var is_active: bool = false
 		match i:
@@ -1171,19 +1377,14 @@ func _draw_hotbar(pal: Dictionary, interactive: bool) -> void:
 		_begin_scale(r.get_center(), ps)
 		var bg: Color = active_col if is_active else (pal["card"] as Color if avail else off_col)
 		var fg: Color = on_active if is_active else (text_col if avail else muted)
-		_card(r, bg, 12)
+		_card(r, bg, 8)
 		# Номер слота в маленьком кружке.
-		var nb: Vector2 = Vector2(r.position.x + 12.0, r.position.y + 12.0)
-		draw_circle(nb, 8.0, on_active if is_active else (pal["accent"] as Color if avail else off_col))
-		_label(Vector2(nb.x, nb.y + 3.5), str(i + 1), 10, Color("#FFFFFF") if not is_active else pal["on_active"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
-		# Мини-иконка и подпись.
-		var ic: Vector2 = Vector2(r.position.x + 27.0, r.position.y + 24.0)
+		var nb: Vector2 = Vector2(r.position.x + 11.0, r.position.y + 11.0)
+		draw_circle(nb, 7.0, on_active if is_active else (pal["accent"] as Color if avail else off_col))
+		_label(Vector2(nb.x, nb.y + 3.2), str(i + 1), 9, Color("#FFFFFF") if not is_active else pal["on_active"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+		# Мини-иконка по центру квадратика.
+		var ic: Vector2 = Vector2(r.position.x + cell * 0.5, r.position.y + cell * 0.56)
 		_draw_hotbar_icon(ic, i, fg if avail else muted, p)
-		if i == 3:
-			_label(Vector2(r.position.x + 27.0, r.position.y + 44.0), "Плод", 9, fg, HORIZONTAL_ALIGNMENT_CENTER)
-			_label(Vector2(r.position.x + 27.0, r.position.y + 53.0), "в сумке", 9, fg, HORIZONTAL_ALIGNMENT_CENTER)
-		else:
-			_label(Vector2(r.position.x + 27.0, r.position.y + 50.0), _fit_text(labels[i], 9, 50.0), 9, fg, HORIZONTAL_ALIGNMENT_CENTER)
 		_end_scale()
 		if interactive:
 			_push_region(id, r)
@@ -1377,38 +1578,46 @@ func _compass_info() -> Dictionary:
 
 
 func _draw_compass(pal: Dictionary) -> void:
-	var sw: float = size.x
-	var center: Vector2 = Vector2(sw - 142.0, 58.0)
-	var r: float = 38.0
+	# Компактный компас в левой колонке; стрелка ведёт к острову по уровню героини.
+	var center: Vector2 = Vector2(46.0, 58.0)
+	var r: float = 31.0
 	var card: Color = pal["card"] as Color
 	var accent: Color = pal["accent"] as Color
 	var muted: Color = pal["muted"] as Color
 	var shadow: Color = pal["shadow"] as Color
-	draw_circle(center + Vector2(0.0, 4.0), r, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.2))
-	draw_circle(center, r, card)
-	draw_arc(center, r - 1.0, 0.0, TAU, 48, pal["active"] as Color, 4.0, true)
+	_card(Rect2(14.0, 12.0, 176.0, 108.0), card, 22, Color(0.0, 0.0, 0.0, 0.0), 0, shadow, 6, Vector2(0.0, 3.0))
+	draw_circle(center + Vector2(0.0, 2.0), r, Color(shadow.r, shadow.g, shadow.b, shadow.a * 0.9))
+	draw_circle(center, r, Color("#EAF5FD"))
+	draw_arc(center, r - 1.0, 0.0, TAU, 40, pal["active"] as Color, 3.4, true)
 	for i in range(16):
 		var a: float = TAU * float(i) / 16.0
-		var len_i: float = 7.0 if i % 4 == 0 else 3.5
-		draw_line(center + Vector2(cos(a), sin(a)) * (r - 4.0 - len_i), center + Vector2(cos(a), sin(a)) * (r - 4.0), muted, 1.6, true)
+		var len_i: float = 6.0 if i % 4 == 0 else 3.0
+		draw_line(center + Vector2(cos(a), sin(a)) * (r - 4.0 - len_i), center + Vector2(cos(a), sin(a)) * (r - 4.0), muted, 1.4, true)
 	var info: Dictionary = _compass_info()
 	var dir: Vector2 = info.get("dir", Vector2.ZERO) as Vector2
+	var tx: float = 86.0
 	if game.game_started and dir != Vector2.ZERO:
-		var tip: Vector2 = center + dir * 23.0
-		var tail: Vector2 = center - dir * 16.0
-		var side: Vector2 = dir.orthogonal() * 7.5
-		draw_colored_polygon(PackedVector2Array([tip, center + side, center - side]), accent)
-		draw_colored_polygon(PackedVector2Array([tail, center + side, center - side]), muted)
-		draw_circle(center, 4.5, card)
-		draw_arc(center, 4.5, 0.0, TAU, 16, accent, 2.0, true)
+		var tip: Vector2 = center + dir * 19.0
+		var tail: Vector2 = center - dir * 13.0
+		var side: Vector2 = dir.orthogonal() * 6.5
+		draw_line(tip, center + side, accent, 4.2, true)
+		draw_line(tip, center - side, accent, 4.2, true)
+		draw_line(tail, center + side, muted, 3.2, true)
+		draw_line(tail, center - side, muted, 3.2, true)
+		draw_circle(center, 4.0, card)
+		draw_arc(center, 4.0, 0.0, TAU, 14, accent, 1.8, true)
 		var dist_m: int = int(round(float(info.get("dist", 0.0)) * 0.25))
-		var island_name: String = _fit_text(String(info.get("name", "")), 11, 168.0)
+		var island_name: String = _fit_text(String(info.get("name", "")), 12, 94.0)
 		var lv_min: int = int(info.get("level_min", 1))
-		_label(Vector2(center.x, center.y + r + 17.0), "%s · Lv.%d+" % [island_name, lv_min], 11, pal["text"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
-		_label(Vector2(center.x, center.y + r + 33.0), "%d м" % dist_m, 11, muted, HORIZONTAL_ALIGNMENT_CENTER)
+		_label(Vector2(tx, center.y - 14.0), "Компас · Lv.%d+" % lv_min, 10, muted)
+		_label(Vector2(tx, center.y + 3.0), island_name, 12, pal["text"] as Color)
+		_label(Vector2(tx, center.y + 21.0), "%d м" % dist_m, 11, accent)
+	else:
+		_label(Vector2(tx, center.y - 8.0), "Компас", 11, muted)
+		_label(Vector2(tx, center.y + 12.0), "Первое море", 12, pal["text"] as Color)
 	if game.active_quest_id != "":
-		draw_circle(center + Vector2(-27.0, -27.0), 5.5, Color("#C98A12"))
-		draw_circle(center + Vector2(-27.0, -27.0), 2.2, Color("#FFF1B8"))
+		draw_circle(center + Vector2(-22.0, -22.0), 5.0, Color("#C98A12"))
+		draw_circle(center + Vector2(-22.0, -22.0), 2.0, Color("#FFF1B8"))
 
 
 func _draw_joystick(pal: Dictionary, _interactive: bool) -> void:
@@ -1570,6 +1779,12 @@ func _panel_for(kind: String) -> Rect2:
 		"faction":
 			want_w = 980.0
 			want_h = 620.0
+		"stats":
+			want_w = 580.0
+			want_h = 470.0
+		"inventory":
+			want_w = 1180.0
+			want_h = 660.0
 		"character":
 			want_w = 800.0
 			want_h = 580.0
@@ -1616,10 +1831,18 @@ func _draw_modal_layer(pal: Dictionary) -> void:
 	_apply_base_tf()
 	var shadow: Color = pal["shadow"] as Color
 	var sh_a: float = minf(0.6, shadow.a * 1.7)
-	draw_style_box(_sb_flat(pal["card"] as Color, 22, Color(0.0, 0.0, 0.0, 0.0), 0, Color(shadow.r, shadow.g, shadow.b, sh_a), 18, Vector2(0.0, 8.0)), panel)
+	var panel_bg: Color = pal["card"] as Color
+	if modal_kind == "stats" or modal_kind == "inventory":
+		# Светлый фон-подложка, чтобы карточки #F7FBFF читались без рамок и стекла.
+		panel_bg = Color("#EAF3FB")
+	draw_style_box(_sb_flat(panel_bg, 22, Color(0.0, 0.0, 0.0, 0.0), 0, Color(shadow.r, shadow.g, shadow.b, sh_a), 18, Vector2(0.0, 8.0)), panel)
 	match modal_kind:
 		"faction":
 			_modal_faction(panel, pal)
+		"stats":
+			_modal_stats(panel, pal)
+		"inventory":
+			_modal_inventory(panel, pal)
 		"character":
 			_modal_character(panel, pal)
 		"fruits":
@@ -1875,6 +2098,517 @@ func _modal_faction(panel: Rect2, pal: Dictionary) -> void:
 # ---------------------------------------------------------------------------
 # Модалка: персонаж
 # ---------------------------------------------------------------------------
+
+func _modal_stats(panel: Rect2, pal: Dictionary) -> void:
+	var p: Player = game.player
+	if p == null:
+		return
+	var sub: String = "Lv.%d · Монеты: %s" % [p.level, _fmt(p.coins)]
+	_modal_header(panel, "Статы", sub, pal, true)
+	var top: float = panel.position.y + 86.0
+	var row_defs: Array[Dictionary] = [
+		{"key": "melee", "name": "Ближний бой", "desc": "Урон меча и ударов"},
+		{"key": "defense", "name": "Защита", "desc": "Здоровье и снижение урона"},
+		{"key": "sword", "name": "Меч", "desc": "Скорость и сила комбо"},
+		{"key": "fruit", "name": "Плод", "desc": "Урон навыков плода"}
+	]
+	var row_h: float = 64.0
+	var row_gap: float = 8.0
+	var row_w: float = panel.size.x - 56.0
+	var ry: float = top
+	for rd in row_defs:
+		var rr: Rect2 = Rect2(panel.position.x + 28.0, ry, row_w, row_h)
+		_card(rr, Color("#F7FBFF"), 8, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 4, Vector2(0.0, 2.0))
+		var key: String = String(rd["key"])
+		var val: int = int(p.stats.get(key, 1))
+		_label(Vector2(rr.position.x + 18.0, rr.position.y + 27.0), String(rd["name"]), 16, pal["text"] as Color)
+		_label(Vector2(rr.position.x + 18.0, rr.position.y + 46.0), String(rd["desc"]), 11, pal["muted"] as Color)
+		_label(Vector2(rr.end.x - 122.0, rr.position.y + 40.0), "%d" % val, 22, pal["accent"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+		var plus_rect: Rect2 = Rect2(rr.end.x - 62.0, rr.position.y + 12.0, 46.0, 40.0)
+		_btn(plus_rect, "stat_" + key, "+", "gold" if p.stat_points > 0 else "disabled", pal, {}, 20)
+		ry += row_h + row_gap
+	var pts_col: Color = Color("#B0740E") if p.stat_points > 0 else pal["muted"] as Color
+	_label(Vector2(panel.position.x + 30.0, ry + 24.0), "Свободные очки: %d" % p.stat_points, 15, pts_col)
+	_label(Vector2(panel.position.x + 30.0, ry + 46.0), "Здоровье: %d / %d" % [int(ceil(p.hp)), int(round(p.max_hp))], 12, pal["muted"] as Color)
+	var reset_rect: Rect2 = Rect2(panel.end.x - 62.0 - 156.0, ry + 8.0, 156.0, 44.0)
+	_btn(reset_rect, "stats_reset", "Сброс", "secondary", pal, {}, 15)
+
+
+func _style_desc(style_id: String) -> String:
+	match style_id:
+		"fight":
+			return "Ближний бой без оружия: быстрые серии и комбо-удар."
+		"sword":
+			return "Бой экипированным мечом: навыки Z/X зависят от клинка."
+		"fruit":
+			return "Съеденный плод: три навыка Z/X/C с мастерством."
+		_:
+			return ""
+
+
+func _inv_collect(p: Player, tab: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if p == null:
+		return out
+	if tab == "backpack":
+		for sid in p.owned_swords:
+			var sd: Dictionary = SwordData.sword(sid)
+			if sd.is_empty():
+				continue
+			out.append({
+				"key": "sword:" + sid, "kind": "sword", "id": sid,
+				"name": String(sd.get("name", "Меч")), "rarity": String(sd.get("rarity", "common")),
+				"where": "", "index": -1
+			})
+		for st in ["fight", "sword", "fruit"]:
+			var st_id: String = String(st)
+			out.append({
+				"key": "style:" + st_id, "kind": "style", "id": st_id,
+				"name": _style_name(st_id), "rarity": "common", "where": "", "index": -1
+			})
+	elif tab == "stash":
+		if p.held_fruit_id != "":
+			var fd_h: Dictionary = FruitData.fruit(p.held_fruit_id)
+			if not fd_h.is_empty():
+				out.append({
+					"key": "held:" + p.held_fruit_id, "kind": "fruit", "id": p.held_fruit_id,
+					"name": String(fd_h.get("name", "Плод")), "rarity": String(fd_h.get("rarity", "common")),
+					"where": "held", "index": -1
+				})
+		for i in range(p.fruit_inventory.size()):
+			var fid: String = p.fruit_inventory[i]
+			var fd: Dictionary = FruitData.fruit(fid)
+			if fd.is_empty():
+				continue
+			out.append({
+				"key": "stash:%d:%s" % [i, fid], "kind": "fruit", "id": fid,
+				"name": String(fd.get("name", "Плод")), "rarity": String(fd.get("rarity", "common")),
+				"where": "stash", "index": i
+			})
+	return out
+
+
+func _inv_items(p: Player) -> Array[Dictionary]:
+	var all_items: Array[Dictionary] = _inv_collect(p, inv_tab)
+	var out: Array[Dictionary] = []
+	var q: String = inv_search.strip_edges().to_lower()
+	for it in all_items:
+		var kind: String = String(it["kind"])
+		var rarity: String = String(it["rarity"])
+		if inv_filter == "swords" and kind != "sword":
+			continue
+		if inv_filter == "styles" and kind != "style":
+			continue
+		if inv_filter != "all" and inv_filter != "swords" and inv_filter != "styles":
+			if rarity != inv_filter:
+				continue
+		if q != "":
+			var nm: String = String(it["name"]).to_lower()
+			if nm.find(q) < 0 and String(it["id"]).to_lower().find(q) < 0:
+				continue
+		out.append(it)
+	return out
+
+
+func _inv_find_item(p: Player, key: String) -> Dictionary:
+	if key == "":
+		return {}
+	var all_items: Array[Dictionary] = _inv_collect(p, inv_tab)
+	for it in all_items:
+		if String(it["key"]) == key:
+			return it
+	return {}
+
+
+func _inv_card_rect(area: Rect2, idx: int, total: int, cols: int, gap: float) -> Rect2:
+	var rows: int = maxi(1, int(ceil(float(total) / float(cols))))
+	var cw: float = (area.size.x - gap * float(cols - 1)) / float(cols)
+	var ch: float = (area.size.y - gap * float(rows - 1)) / float(rows)
+	ch = clampf(ch, 62.0, 168.0)
+	var y0: float = area.position.y
+	var col: int = idx % cols
+	var row: int = int(float(idx) / float(cols))
+	return Rect2(area.position.x + float(col) * (cw + gap), y0 + float(row) * (ch + gap), cw, ch)
+
+
+func _draw_style_icon(center: Vector2, style_id: String, size: float, p: Player) -> void:
+	var s: float = size / 64.0
+	if style_id == "sword":
+		var sid: String = p.equipped_sword if p.has_sword() else "katana"
+		SwordVisuals.draw_sword_icon(self, sid, center, size, _now_t())
+	elif style_id == "fruit":
+		if p.eaten_fruit_id != "":
+			FruitVisuals.draw_fruit_icon(self, p.eaten_fruit_id, center, size * 0.86, _now_t())
+		else:
+			draw_circle(center, 22.0 * s, Color("#F2A93B"))
+			draw_circle(center + Vector2(-6.0, -7.0) * s, 6.0 * s, Color("#FFE0A8"))
+			draw_line(center + Vector2(3.0, -20.0) * s, center + Vector2(12.0, -29.0) * s, Color("#2E7D4F"), 3.0 * s, true)
+	else:
+		var col: Color = Color("#0B67A3")
+		draw_circle(center + Vector2(0.0, 5.0) * s, 16.0 * s, col)
+		draw_line(center + Vector2(-17.0, 2.0) * s, center + Vector2(-17.0, 20.0) * s, col, 6.0 * s, true)
+		draw_line(center + Vector2(-8.0, -8.0) * s, center + Vector2(-8.0, 10.0) * s, col, 5.0 * s, true)
+		draw_line(center + Vector2(2.0, -11.0) * s, center + Vector2(2.0, 10.0) * s, col, 5.0 * s, true)
+		draw_line(center + Vector2(12.0, -6.0) * s, center + Vector2(12.0, 10.0) * s, col, 5.0 * s, true)
+		draw_arc(center + Vector2(0.0, 5.0) * s, 16.0 * s, 0.0, TAU, 24, Color("#7CC4F2"), 3.0 * s, true)
+
+
+func _inv_item_mastery(p: Player, item: Dictionary) -> float:
+	var kind: String = String(item["kind"])
+	if kind == "sword":
+		return p.sword_mastery
+	if kind == "fruit":
+		return p.get_fruit_mastery(String(item["id"]))
+	var sid: String = String(item["id"])
+	if sid == "sword":
+		return p.sword_mastery
+	if sid == "fruit" and p.eaten_fruit_id != "":
+		return p.get_fruit_mastery(p.eaten_fruit_id)
+	return 0.0
+
+
+func _modal_inventory(panel: Rect2, pal: Dictionary) -> void:
+	var p: Player = game.player
+	if p == null:
+		return
+	var sub: String = "Монеты: %s · %s · %s" % [_fmt(p.coins), Player.hero_display_name(p.selected_hero), p.faction if p.faction != "" else "героиня не выбрана"]
+	_modal_header(panel, "Вещи", sub, pal, true)
+	var top: float = panel.position.y + 82.0
+	var bottom: float = panel.end.y - 22.0
+	var tab_x: float = panel.position.x + 24.0
+	var tab_w: float = 146.0
+	var tab_h: float = 46.0
+	var tab_defs: Array[Dictionary] = [
+		{"id": "backpack", "name": "Рюкзак"},
+		{"id": "stash", "name": "Тайник"},
+		{"id": "build", "name": "Сборка"}
+	]
+	var ty: float = top
+	for td in tab_defs:
+		var tid: String = String(td["id"])
+		var tr: Rect2 = Rect2(tab_x, ty, tab_w, tab_h)
+		_btn(tr, "inv_tab_" + tid, String(td["name"]), "primary" if inv_tab == tid else "secondary", pal, {}, 15)
+		ty += tab_h + 8.0
+	# Подсказка вкладки под кнопками.
+	var hint_txt: String = ""
+	if inv_tab == "backpack":
+		hint_txt = "Мечи и боевые стили"
+	elif inv_tab == "stash":
+		hint_txt = "Хранилище плодов"
+	else:
+		hint_txt = "Экипировка героини"
+	_wrap(Rect2(tab_x, bottom - 86.0, tab_w, 80.0), hint_txt, 11, pal["muted"] as Color, 3)
+
+	var cx: float = tab_x + tab_w + 18.0
+	var right: float = panel.end.x - 24.0
+	var cw: float = right - cx
+	# Строка поиска (по тапу — фокус и экранная клавиатура).
+	var search_rect: Rect2 = Rect2(cx, top, 292.0, 38.0)
+	_card(search_rect, pal["active"] as Color if inv_search_focus else Color("#F7FBFF"), 8, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 3, Vector2(0.0, 1.5))
+	var s_txt: String = inv_search if inv_search != "" else "Поиск по названию..."
+	_label(Vector2(search_rect.position.x + 12.0, search_rect.position.y + 24.0), _fit_text(s_txt, 13, search_rect.size.x - 24.0), 13, pal["text"] as Color if inv_search != "" or inv_search_focus else pal["muted"] as Color)
+	if inv_search_focus:
+		var cw_txt: float = _tw(inv_search, 13)
+		draw_line(Vector2(search_rect.position.x + 13.0 + cw_txt, search_rect.position.y + 10.0), Vector2(search_rect.position.x + 13.0 + cw_txt, search_rect.position.y + 28.0), pal["accent"] as Color, 2.0)
+	_push_region("inv_search_toggle", search_rect)
+	# Фильтр сверху (чипы).
+	if inv_tab == "backpack":
+		var f_defs_n: Array[Dictionary] = [{"id": "all", "n": "Все"}, {"id": "swords", "n": "Мечи"}, {"id": "styles", "n": "Стили"}]
+		var fx: float = search_rect.end.x + 14.0
+		for fd in f_defs_n:
+			var fid_f: String = String(fd["id"])
+			var lbl: String = String(fd["n"])
+			var chip_w: float = _tw(lbl, 12) + 26.0
+			var cr: Rect2 = Rect2(fx, top + 2.0, chip_w, 34.0)
+			var on_f: bool = inv_filter == fid_f
+			_card(cr, pal["accent"] as Color if on_f else pal["active"] as Color, 8)
+			_label_rect(cr, lbl, 12, pal["on_accent"] as Color if on_f else pal["on_active"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+			_push_region("inv_filter_" + fid_f, cr)
+			fx += chip_w + 6.0
+	elif inv_tab == "stash":
+		var f_defs_r: Array[Dictionary] = [
+			{"id": "all", "n": "Все"}, {"id": "common", "n": "Обычные"}, {"id": "uncommon", "n": "Необычные"},
+			{"id": "rare", "n": "Редкие"}, {"id": "legendary", "n": "Легендарные"}
+		]
+		var fx2: float = search_rect.end.x + 14.0
+		for fd2 in f_defs_r:
+			var fid_r: String = String(fd2["id"])
+			var lbl2: String = String(fd2["n"])
+			var chip_w2: float = _tw(lbl2, 12) + 22.0
+			if fx2 + chip_w2 > right:
+				break
+			var cr2: Rect2 = Rect2(fx2, top + 2.0, chip_w2, 34.0)
+			var on_fr: bool = inv_filter == fid_r
+			_card(cr2, pal["accent"] as Color if on_fr else pal["active"] as Color, 8)
+			_label_rect(cr2, lbl2, 12, pal["on_accent"] as Color if on_fr else pal["on_active"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+			_push_region("inv_filter_" + fid_r, cr2)
+			fx2 += chip_w2 + 6.0
+
+	var content_top: float = top + 50.0
+	var content_h: float = bottom - content_top
+	if inv_tab == "build":
+		_modal_inventory_build(Rect2(cx, content_top, cw, content_h), pal, p)
+		return
+
+	var items: Array[Dictionary] = _inv_items(p)
+	var t: float = clampf(inv_panel_t, 0.0, 1.0)
+	var detail_w: float = clampf(cw * 0.34, 276.0, 340.0)
+	var gap_d: float = 14.0
+	var grid_small: Rect2 = Rect2(cx, content_top, maxf(220.0, cw - detail_w - gap_d), content_h)
+	var grid_full: Rect2 = Rect2(cx, content_top, cw, content_h)
+	var gap: float = 10.0
+	if items.is_empty():
+		_wrap(Rect2(cx, content_top + 30.0, cw, 120.0), "Ничего не найдено. Измените запрос или фильтр.", 14, pal["muted"] as Color, 4)
+	else:
+		for i in range(items.size()):
+			var it: Dictionary = items[i]
+			var r3: Rect2 = _inv_card_rect(grid_full, i, items.size(), 3, gap)
+			var r2: Rect2 = _inv_card_rect(grid_small, i, items.size(), 2, gap)
+			var card_pos: Vector2 = r3.position.lerp(r2.position, t)
+			var card_size: Vector2 = r3.size.lerp(r2.size, t)
+			var crd: Rect2 = Rect2(card_pos, card_size)
+			if crd.position.x + crd.size.x > cx + cw - detail_w * t + 1.0 and t > 0.02:
+				continue
+			var key_i: String = String(it["key"])
+			var kind_i: String = String(it["kind"])
+			var id_i: String = String(it["id"])
+			var rarity_i: String = String(it["rarity"])
+			var selected_i: bool = inv_sel == key_i
+			var ps: float = _press_scale("inv_pick_" + key_i)
+			_begin_scale(crd.get_center(), ps)
+			var bg_i: Color = pal["active"] as Color if selected_i else Color("#F7FBFF")
+			_card(crd, bg_i, 8, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 3, Vector2(0.0, 1.5))
+			var ico_sz: float = clampf(crd.size.y - 18.0, 28.0, 56.0)
+			var ico_c: Vector2 = Vector2(crd.position.x + 14.0 + ico_sz * 0.5, crd.position.y + crd.size.y * 0.5)
+			if kind_i == "sword":
+				SwordVisuals.draw_sword_icon(self, id_i, ico_c, ico_sz, _now_t())
+			elif kind_i == "fruit":
+				FruitVisuals.draw_fruit_icon(self, id_i, ico_c, ico_sz * 0.86, _now_t())
+			else:
+				_draw_style_icon(ico_c, id_i, ico_sz, p)
+			var tx0: float = crd.position.x + 22.0 + ico_sz
+			var tw_av: float = maxf(30.0, crd.end.x - tx0 - 10.0)
+			var nm_i: String = String(it["name"])
+			_label(Vector2(tx0, crd.position.y + crd.size.y * 0.5 - 2.0), _fit_text(nm_i, 14, tw_av), 14, pal["text"] as Color)
+			var sub_i: String = ""
+			var sub_col: Color = FruitData.rarity_color(rarity_i).darkened(0.26)
+			if kind_i == "sword":
+				sub_i = SwordData.rarity_name(rarity_i)
+				if p.equipped_sword == id_i:
+					sub_i += " · экипирован"
+			elif kind_i == "fruit":
+				sub_i = FruitData.rarity_name(rarity_i)
+				sub_i += " · в сумке" if String(it["where"]) == "held" else " · в тайнике"
+			else:
+				sub_i = "Стиль"
+				if p.active_slot == id_i:
+					sub_i += " · активен"
+				elif id_i == "sword" and not p.has_sword():
+					sub_col = pal["muted"] as Color
+					sub_i = "Нужен меч"
+				elif id_i == "fruit" and not p.has_fruit():
+					sub_col = pal["muted"] as Color
+					sub_i = "Нужен плод"
+			_label(Vector2(tx0, crd.position.y + crd.size.y * 0.5 + 15.0), _fit_text(sub_i, 11, tw_av), 11, sub_col)
+			_end_scale()
+			_push_region("inv_pick_" + key_i, crd, {"key": key_i})
+
+	# Правая выдвижная карточка деталей.
+	var detail_item: Dictionary = {}
+	if inv_sel != "":
+		detail_item = _inv_find_item(p, inv_sel)
+		if not detail_item.is_empty():
+			_inv_last_item = detail_item
+	elif t > 0.01:
+		detail_item = _inv_last_item
+	if t > 0.015 and not detail_item.is_empty():
+		var slide_x: float = (1.0 - t) * (detail_w + 26.0)
+		var dr: Rect2 = Rect2(right - detail_w + slide_x, content_top, detail_w, content_h)
+		_draw_inventory_detail(dr, pal, p, detail_item)
+
+
+func _modal_inventory_build(area: Rect2, pal: Dictionary, p: Player) -> void:
+	_card(area, Color("#F7FBFF"), 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 5, Vector2(0.0, 2.0))
+	var lx: float = area.position.x + 24.0
+	var hero_w: float = 250.0
+	_label(Vector2(lx, area.position.y + 34.0), "Героиня", 17, pal["text"] as Color)
+	var port: Rect2 = Rect2(lx, area.position.y + 50.0, 112.0, 132.0)
+	_card(port, pal["active"] as Color, 16)
+	if not _draw_hero_portrait(Rect2(port.position.x + 6.0, port.position.y + 6.0, port.size.x - 12.0, port.size.y - 12.0), p.selected_hero, _now_t(), 1.2):
+		_label_rect(port, Player.hero_display_name(p.selected_hero).substr(0, 1), 40, pal["accent"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+	_label(Vector2(lx, area.position.y + 204.0), Player.hero_display_name(p.selected_hero), 16, pal["text"] as Color)
+	_label(Vector2(lx, area.position.y + 224.0), "Lv.%d · %s" % [p.level, p.faction if p.faction != "" else "без фракции"], 12, pal["muted"] as Color)
+	var hb_w: float = (hero_w - 8.0) * 0.5
+	_btn(Rect2(lx, area.position.y + 242.0, hb_w, 40.0), "hero_izumi", "Идзуми", "primary" if p.selected_hero != "akari" else "secondary", pal, {}, 13)
+	_btn(Rect2(lx + hb_w + 8.0, area.position.y + 242.0, hb_w, 40.0), "hero_akari", "Акари", "primary" if p.selected_hero == "akari" else "secondary", pal, {}, 13)
+	_wrap(Rect2(lx, area.position.y + 294.0, hero_w, 60.0), "Смена героини сохраняет уровень, плоды, технику и снаряжение.", 11, pal["muted"] as Color, 3)
+	# Текущая экипировка
+	var rx: float = area.position.x + hero_w + 48.0
+	var rw: float = area.end.x - 24.0 - rx
+	var sword_txt: String = "нет"
+	if p.has_sword():
+		sword_txt = "%s · заточка +%d" % [SwordData.sword_name(p.equipped_sword), p.weapon_level]
+	var eaten_txt: String = FruitData.fruit_name(p.eaten_fruit_id) if p.eaten_fruit_id != "" else "нет"
+	var held_txt: String = FruitData.fruit_name(p.held_fruit_id) if p.held_fruit_id != "" else "пусто"
+	var lines: Array[String] = [
+		"Стиль боя: %s" % _style_name(p.active_slot),
+		"Меч: %s" % sword_txt,
+		"Съеденный плод [3]: %s" % eaten_txt,
+		"Плод в сумке [4]: %s" % held_txt,
+		"Плоды в тайнике: %d" % p.fruit_inventory.size(),
+		"Мастерство меча: %.0f" % p.sword_mastery,
+		"Лодка: %s" % String(Boat.type_info(p.active_boat_type).get("name", "Лодка")),
+		"Выполнено квестов: %d" % _quests_done_total()
+	]
+	_label(Vector2(rx, area.position.y + 34.0), "Текущая экипировка", 17, pal["text"] as Color)
+	var ly: float = area.position.y + 62.0
+	for ln in lines:
+		_label(Vector2(rx, ly), _fit_text(ln, 14, rw), 14, pal["text"] as Color if ln.begins_with("Стиль") or ln.begins_with("Меч") else pal["muted"] as Color)
+		ly += 28.0
+	var tech_y: float = maxf(ly + 6.0, area.end.y - 60.0)
+	var tbw: float = (rw - 12.0) * 0.5
+	_btn(Rect2(rx, tech_y, tbw, 44.0), "open_techniques", "Техники", "secondary", pal, {}, 14)
+	_btn(Rect2(rx + tbw + 12.0, tech_y, tbw, 44.0), "open_quest", "Квесты", "secondary", pal, {}, 14)
+
+
+func _draw_inventory_detail(dr: Rect2, pal: Dictionary, p: Player, item: Dictionary) -> void:
+	var kind: String = String(item["kind"])
+	var id: String = String(item["id"])
+	var rarity: String = String(item["rarity"])
+	var rcol: Color = SwordData.rarity_color(rarity) if kind == "sword" else FruitData.rarity_color(rarity)
+	var rname: String = SwordData.rarity_name(rarity) if kind == "sword" else FruitData.rarity_name(rarity)
+	_card(dr, Color("#F7FBFF"), 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 10, Vector2(0.0, 4.0))
+	# Крестик закрытия панели деталей.
+	var close_r: Rect2 = Rect2(dr.end.x - 44.0, dr.position.y + 12.0, 32.0, 32.0)
+	_card(close_r, pal["active"] as Color, 8)
+	var cc: Vector2 = close_r.get_center()
+	draw_line(cc + Vector2(-6.0, -6.0), cc + Vector2(6.0, 6.0), pal["text"] as Color, 2.6, true)
+	draw_line(cc + Vector2(6.0, -6.0), cc + Vector2(-6.0, 6.0), pal["text"] as Color, 2.6, true)
+	_push_region("inv_close_detail", close_r)
+	# Крупный процедурный рисунок предмета.
+	var tile: Rect2 = Rect2(dr.position.x + (dr.size.x - 124.0) * 0.5, dr.position.y + 18.0, 124.0, 124.0)
+	var tint: Color = rcol
+	tint.a = 0.16
+	_card(tile, tint, 22)
+	var ic: Vector2 = tile.get_center()
+	if kind == "sword":
+		SwordVisuals.draw_sword_icon(self, id, ic, 104.0, _now_t())
+	elif kind == "fruit":
+		FruitVisuals.draw_fruit_icon(self, id, ic, 86.0, _now_t())
+	else:
+		_draw_style_icon(ic, id, 96.0, p)
+	_label(Vector2(dr.position.x, dr.position.y + 164.0), rname if kind != "style" else "Боевой стиль", 11, rcol.darkened(0.28), HORIZONTAL_ALIGNMENT_CENTER)
+	var nm: String = String(item["name"])
+	_label(Vector2(dr.position.x, dr.position.y + 188.0), _fit_text(nm, 19, dr.size.x - 24.0), 19, pal["text"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+	var desc: String = ""
+	if kind == "sword":
+		desc = String(SwordData.sword(id).get("desc", ""))
+	elif kind == "fruit":
+		desc = String(FruitData.fruit(id).get("desc", ""))
+	else:
+		desc = _style_desc(id)
+	_wrap(Rect2(dr.position.x + 18.0, dr.position.y + 198.0, dr.size.x - 36.0, 40.0), desc, 11, pal["muted"] as Color, 2, HORIZONTAL_ALIGNMENT_CENTER)
+	# Мастерство.
+	var mastery: float = _inv_item_mastery(p, item)
+	var my: float = dr.position.y + 246.0
+	_label(Vector2(dr.position.x + 18.0, my), "Уровень мастерства: %.0f" % mastery, 12, pal["text"] as Color)
+	var mbar: Rect2 = Rect2(dr.position.x + 18.0, my + 8.0, dr.size.x - 36.0, 8.0)
+	_card(mbar, Color("#DCE8F2"), 4)
+	var m_ratio: float = 0.0
+	if kind == "sword":
+		m_ratio = clampf(mastery / 100.0, 0.0, 1.0)
+	elif kind == "fruit":
+		m_ratio = clampf(mastery / 70.0, 0.0, 1.0)
+	if m_ratio > 0.0:
+		_card(Rect2(mbar.position.x, mbar.position.y, maxf(8.0, mbar.size.x * m_ratio), 8.0), rcol.darkened(0.12), 4)
+	# Скиллы Z / X / C с уровнем открытия.
+	var sy: float = my + 42.0
+	_label(Vector2(dr.position.x + 18.0, sy), "Навыки", 13, pal["text"] as Color)
+	sy += 10.0
+	var keys_k: Array[String] = ["Z", "X", "C"]
+	var s_names: Array[String] = ["", "", ""]
+	var s_unlock: Array[String] = ["открыт", "открыт", "открыт"]
+	var s_open: Array[bool] = [true, true, true]
+	if kind == "sword":
+		var sskills: Array = SwordData.sword(id).get("skills", []) as Array
+		for s in range(mini(2, sskills.size())):
+			s_names[s] = String((sskills[s] as Dictionary).get("name", "Навык"))
+		s_names[2] = "Комбо-серия"
+		var combo_open: bool = p.sword_mastery >= 20.0
+		s_open[2] = combo_open
+		s_unlock[2] = "открыт" if combo_open else "маст. 20"
+	elif kind == "fruit":
+		var fskills: Array = FruitData.fruit(id).get("skills", []) as Array
+		for s in range(mini(3, fskills.size())):
+			s_names[s] = String((fskills[s] as Dictionary).get("name", "Навык"))
+			var th: float = FruitData.mastery_threshold(s)
+			var op: bool = mastery >= th
+			s_open[s] = op
+			s_unlock[s] = "открыт" if op else "маст. %.0f" % th
+	else:
+		if id == "sword" and p.has_sword():
+			var ssk: Array = SwordData.sword(p.equipped_sword).get("skills", []) as Array
+			for s in range(mini(2, ssk.size())):
+				s_names[s] = String((ssk[s] as Dictionary).get("name", "Навык"))
+			s_names[2] = "Комбо-серия"
+		elif id == "fruit" and p.eaten_fruit_id != "":
+			var fsk: Array = FruitData.fruit(p.eaten_fruit_id).get("skills", []) as Array
+			for s in range(mini(3, fsk.size())):
+				s_names[s] = String((fsk[s] as Dictionary).get("name", "Навык"))
+		else:
+			if id == "sword":
+				s_names[0] = "Нужен меч"
+				s_names[1] = "—"
+				s_names[2] = "—"
+			elif id == "fruit":
+				s_names[0] = "Нужен плод"
+				s_names[1] = "—"
+				s_names[2] = "—"
+			else:
+				s_names[0] = "Базовый удар"
+				s_names[1] = "Рывок"
+				s_names[2] = "Прыжок"
+	for s in range(3):
+		var row_y: float = sy + float(s) * 30.0
+		var open_s: bool = s_open[s]
+		var kc: Color = pal["card"] as Color if open_s else Color("#DCE8F2")
+		draw_circle(Vector2(dr.position.x + 29.0, row_y + 12.0), 11.0, kc)
+		_label(Vector2(dr.position.x + 29.0, row_y + 16.0), keys_k[s], 11, pal["accent"] as Color if open_s else pal["muted"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+		_label(Vector2(dr.position.x + 46.0, row_y + 16.0), _fit_text(s_names[s], 12, dr.size.x - 148.0), 12, pal["text"] as Color if open_s else pal["muted"] as Color)
+		_label(Vector2(dr.end.x - 16.0, row_y + 16.0), s_unlock[s], 10, pal["accent"] as Color if open_s else pal["muted"] as Color, HORIZONTAL_ALIGNMENT_RIGHT)
+	# Главная кнопка действия.
+	var btn_y: float = dr.end.y - 60.0
+	var btn_h: float = 44.0
+	var by: float = dr.position.y + 246.0 + 42.0 + 10.0 + 3.0 * 30.0 + 10.0
+	if kind == "sword":
+		var br: Rect2 = Rect2(dr.position.x + 16.0, maxf(btn_y, by), dr.size.x - 32.0, btn_h)
+		if p.equipped_sword == id:
+			_btn(br, "inv_sword_unequip", "Снять", "secondary", pal, {}, 15)
+		else:
+			_btn(br, "inv_sword_equip_" + id, "Экипировать", "primary", pal, {}, 15)
+	elif kind == "style":
+		var br2: Rect2 = Rect2(dr.position.x + 16.0, maxf(btn_y, by), dr.size.x - 32.0, btn_h)
+		if p.active_slot == id:
+			if id == "fight":
+				_btn(br2, "inv_style_off", "Активен", "disabled", pal, {}, 15, false)
+			else:
+				_btn(br2, "inv_style_off", "Снять", "secondary", pal, {}, 15)
+		else:
+			_btn(br2, "inv_style_" + id, "Экипировать", "primary", pal, {}, 15)
+	else:
+		var where: String = String(item["where"])
+		var idx: int = int(item["index"])
+		var meta_f: Dictionary = {"where": where, "index": idx}
+		var gap_b: float = 6.0
+		var bw: float = (dr.size.x - 32.0 - gap_b * 2.0) / 3.0
+		var fby: float = maxf(btn_y, by)
+		_btn(Rect2(dr.position.x + 16.0, fby, bw, btn_h), "inv_fruit_eat", "Съесть", "primary", pal, meta_f, 12)
+		if where == "held":
+			_btn(Rect2(dr.position.x + 16.0 + bw + gap_b, fby, bw, btn_h), "inv_fruit_store", "В стор", "secondary", pal, meta_f, 12)
+		else:
+			_btn(Rect2(dr.position.x + 16.0 + bw + gap_b, fby, bw, btn_h), "inv_fruit_bag", "В сумку", "secondary", pal, meta_f, 12)
+		_btn(Rect2(dr.position.x + 16.0 + (bw + gap_b) * 2.0, fby, bw, btn_h), "inv_fruit_drop", "Выбросить", "danger", pal, meta_f, 11)
+
 
 func _modal_character(panel: Rect2, pal: Dictionary) -> void:
 	var p: Player = game.player

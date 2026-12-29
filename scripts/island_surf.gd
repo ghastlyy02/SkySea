@@ -14,6 +14,7 @@ var radius: float = 450.0
 var seed_v: float = 1.0
 var time: float = 0.0
 var _timer: float = 0.0
+var active: bool = true
 
 var _ring_outer: PackedVector2Array = PackedVector2Array()
 var _ring_mid: PackedVector2Array = PackedVector2Array()
@@ -149,20 +150,25 @@ func camera_safe_zoom(cam: Camera2D) -> float:
 	return (maxf(z.x, 0.01) + maxf(z.y, 0.01)) * 0.5
 
 
+## Анимация прибоя включается/выключается извне гистерезисом 2400/2800 px.
+## Видимостью узла управляет только родительский IslandView (fade-in 4600->3600).
+func set_active(value: bool) -> void:
+	if active == value:
+		return
+	active = value
+	if active:
+		_timer = 0.0
+		_rebuild(REDRAW_INTERVAL)
+		queue_redraw()
+
+
 func _process(delta: float) -> void:
+	if not active:
+		return
 	_timer -= delta
 	if _timer > 0.0:
 		return
 	_timer = REDRAW_INTERVAL
-	if not _in_view():
-		if visible:
-			visible = false
-		return
-	if not visible:
-		visible = true
-		_rebuild(REDRAW_INTERVAL)
-		queue_redraw()
-		return
 	_rebuild(REDRAW_INTERVAL)
 	queue_redraw()
 

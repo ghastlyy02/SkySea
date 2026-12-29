@@ -48,11 +48,16 @@ func _role_color() -> Color:
 
 
 func _ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:
-	var pts: PackedVector2Array = PackedVector2Array()
-	for i in range(18):
-		var a: float = TAU * float(i) / 18.0
-		pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
-	draw_colored_polygon(pts, color)
+	draw_circle(center, minf(rx, ry), color)
+	if rx > ry * 1.12:
+		var off: float = rx - ry
+		for i in range(1, 4):
+			var t: float = float(i) / 4.0
+			var x: float = off * t
+			var r2: float = ry * sqrt(maxf(0.0, 1.0 - t * t))
+			if r2 > 0.5:
+				draw_circle(center + Vector2(x, 0.0), r2, color)
+				draw_circle(center - Vector2(x, 0.0), r2, color)
 
 
 func _draw() -> void:
@@ -66,7 +71,9 @@ func _draw() -> void:
 	draw_circle(Vector2(-4, -24 + bob), 1.8, Color("#1A2632"))
 	draw_circle(Vector2(4, -24 + bob), 1.8, Color("#1A2632"))
 	if role == "boat":
-		draw_colored_polygon(PackedVector2Array([Vector2(-18, -30 + bob), Vector2(18, -30 + bob), Vector2(0, -45 + bob)]), Color("#F4FBFF"))
+		draw_line(Vector2(-18, -30 + bob), Vector2(18, -30 + bob), Color("#F4FBFF"), 3.0, true)
+		draw_line(Vector2(-18, -30 + bob), Vector2(0, -45 + bob), Color("#F4FBFF"), 3.0, true)
+		draw_line(Vector2(18, -30 + bob), Vector2(0, -45 + bob), Color("#F4FBFF"), 3.0, true)
 		draw_line(Vector2(22, -2 + bob), Vector2(22, 18 + bob), Color("#E8F4FF"), 2.5, true)
 		draw_arc(Vector2(22, 18 + bob), 7.0, 0.0, PI, 8, Color("#E8F4FF"), 2.5, true)
 	elif role == "fruit_spinner":
@@ -75,7 +82,9 @@ func _draw() -> void:
 		draw_circle(Vector2(-14, 0 + bob), 5.0, Color("#F2A93B"))
 		draw_circle(Vector2(14, 0 + bob), 5.0, Color("#F2A93B"))
 	elif role == "technique_teacher":
-		draw_colored_polygon(PackedVector2Array([Vector2(-16, 2 + bob), Vector2(0, -6 + bob), Vector2(16, 2 + bob), Vector2(16, 18 + bob), Vector2(0, 12 + bob), Vector2(-16, 18 + bob)]), Color("#D8E8FF"))
+		draw_rect(Rect2(-16, 0 + bob, 32, 18), Color("#D8E8FF"))
+		draw_line(Vector2(-16, 2 + bob), Vector2(0, -6 + bob), Color("#D8E8FF"), 4.0, true)
+		draw_line(Vector2(16, 2 + bob), Vector2(0, -6 + bob), Color("#D8E8FF"), 4.0, true)
 		draw_line(Vector2(0, -6 + bob), Vector2(0, 12 + bob), Color("#7C8FE0"), 2.0, true)
 	elif role == "weapon_merchant":
 		draw_line(Vector2(13, -8 + bob), Vector2(25, -31 + bob), Color("#E8F4FF"), 3.0, true)
