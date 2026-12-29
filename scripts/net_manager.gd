@@ -729,10 +729,10 @@ func rating_entries(kind: String) -> Array[Dictionary]:
 	var my_val: int = bounty if kind == "bounty" else honor
 	var my_title: String = bounty_rank(bounty) if kind == "bounty" else honor_rank(honor)
 	out.append({"name": pname, "value": my_val, "title": my_title, "is_player": true})
-	var rival_vals: Array[int] = [86, 54, 132] if kind == "bounty" else [64, 118, 42]
+	var rival_vals: Array = [86, 54, 132] if kind == "bounty" else [64, 118, 42]
 	for i in range(rivals.size()):
 		var r: Dictionary = rivals[i]
-		var val: int = rival_vals[i % rival_vals.size()]
+		var val: int = int(rival_vals[i % rival_vals.size()])
 		var title: String = bounty_rank(val) if kind == "bounty" else honor_rank(val)
 		out.append({"name": String(r.get("name", "Охотник морей")), "value": val, "title": title, "is_player": false})
 	for key in remote_players.keys():
