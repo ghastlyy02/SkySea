@@ -36,6 +36,7 @@ var _stripe_sloop: PackedVector2Array = PackedVector2Array()
 
 
 func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	_cache_visuals()
 
 
@@ -244,21 +245,9 @@ func _draw() -> void:
 		draw_line(Vector2(-12, -7), Vector2(8, 0), Color("#F4FBFF"), 2.0, true)
 		draw_line(Vector2(-12, 7), Vector2(8, 0), Color("#F4FBFF"), 2.0, true)
 	if boarded and game != null:
-		_refresh_hero_portrait()
-		if _hero_portrait != null:
-			var ts: Vector2 = _hero_portrait.get_size()
-			var hh: float = 46.0
-			var hw: float = hh * ts.x / maxf(ts.y, 1.0)
-			if hw > 60.0:
-				hw = 60.0
-				hh = hw * ts.y / maxf(ts.x, 1.0)
-			draw_texture_rect(_hero_portrait, Rect2(-2.0 - hw * 0.5, -3.0 - hh, hw, hh), false)
-		else:
-			var pcol: Color = Color("#2F6F9E")
-			if game.player != null:
-				pcol = game.player.hero_accent_color()
-			draw_circle(Vector2(-2, -1), 10.0, pcol)
-			draw_circle(Vector2(-2, -7), 7.0, Color("#F2C9A0"))
+		var bp: Player = game.player
+		if bp != null:
+			ChubrikVisuals.draw_chubrik(self, Vector2(-2.0, 4.0), 0.58, bp.selected_hero, Vector2.RIGHT, bob_time, bp.active_slot, bp.combo_index, bp.attack_anim, 0.30, bp.hit_flash)
 		draw_line(Vector2(13, -3), Vector2(28, -12), Color("#E8F4FF"), 3.0, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if boarded and game != null:

@@ -7,6 +7,9 @@ extends Node2D
 
 const MAX_VFX := 48
 const MAX_NUMBERS := 16
+const MAX_SPRITES := 16
+const SPRITE_DIR := "res://assets/vfx/"
+const SPRITE_FRAME_COUNTS: Array[int] = [8, 6, 5, 4, 3, 2, 1, 12, 16]
 
 const K_PARTICLE := 1
 const K_RING := 2
@@ -50,9 +53,26 @@ var _n_text: PackedStringArray = PackedStringArray()
 var _next_num: int = 0
 var _num_active: int = 0
 
+# --- Спрайтшиты VFX: пул из 16 Sprite2D, зелёный хромакей, двухслойные эффекты ---
+var _sprites: Array[Sprite2D] = []
+var _spr_tex: Array = []
+var _spr_frames: PackedInt32Array = PackedInt32Array()
+var _spr_life: PackedFloat32Array = PackedFloat32Array()
+var _spr_lmax: PackedFloat32Array = PackedFloat32Array()
+var _spr_scale: PackedFloat32Array = PackedFloat32Array()
+var _spr_layer: PackedInt32Array = PackedInt32Array()
+var _spr_tint: PackedColorArray = PackedColorArray()
+var _spr_next: int = 0
+var _spr_cache: Dictionary = {}
+var _last_slot: String = ""
+var _series_count: int = 0
+var _series_timer: float = 0.0
+var _in_fruit_vfx: bool = false
+
 
 func _ready() -> void:
 	_alloc_pools()
+	_alloc_sprites()
 	_font = ThemeDB.fallback_font
 
 
@@ -61,10 +81,182 @@ func setup(main_ref: SkySeaMain) -> void:
 	rng.randomize()
 	if _kind.size() != MAX_VFX:
 		_alloc_pools()
+	_alloc_sprites()
+	_cancel_sprites()
+	_last_slot = ""
+	_series_count = 0
+	_series_timer = 0.0
 	if _font == null:
 		_font = ThemeDB.fallback_font
 	set_process(false)
 	visible = false
+
+
+func _alloc_sprites() -> void:
+	if _sprites.is_empty():
+		for i in range(MAX_SPRITES):
+			var sp: Sprite2D = Sprite2D.new()
+			sp.visible = false
+			sp.centered = true
+			sp.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+			add_child(sp)
+			_sprites.append(sp)
+	_spr_tex.resize(MAX_SPRITES)
+	_spr_frames.resize(MAX_SPRITES)
+	_spr_life.resize(MAX_SPRITES)
+	_spr_lmax.resize(MAX_SPRITES)
+	_spr_scale.resize(MAX_SPRITES)
+	_spr_layer.resize(MAX_SPRITES)
+	_spr_tint.resize(MAX_SPRITES)
+	for i in range(MAX_SPRITES):
+		_spr_tex[i] = null
+		_spr_frames[i] = 0
+		_spr_life[i] = 0.0
+		_spr_lmax[i] = 1.0
+		_spr_scale[i] = 1.0
+		_spr_layer[i] = 0
+		_spr_tint[i] = Color.WHITE
+		_sprites[i].visible = false
+
+
+func _cancel_sprites() -> void:
+	for i in range(_sprites.size()):
+		_spr_frames[i] = 0
+		_spr_life[i] = 0.0
+		if is_instance_valid(_sprites[i]):
+			_sprites[i].visible = false
+	_spr_next = 0
+
+
+## Загрузка горизонтального спрайтшита res://assets/vfx/<id>_<slot>_<frames>f.png
+## с вырезкой зелёного хромакея (excess = g - max(r,b)), despill и очисткой
+## левого нижнего угла кадра. Результат кэшируется.
+func _load_sheet(id: String, slot: int) -> Dictionary:
+	var key: String = "%s_%d" % [id, slot]
+	if _spr_cache.has(key):
+		return _spr_cache[key] as Dictionary
+	var result: Dictionary = {}
+	for fc in SPRITE_FRAME_COUNTS:
+		var path: String = "%s%s_%d_%df.png" % [SPRITE_DIR, id, slot, fc]
+		if not ResourceLoader.exists(path):
+			continue
+		var tex: Texture2D = load(path) as Texture2D
+		if tex == null:
+			continue
+		var img: Image = tex.get_image()
+		if img == null:
+			continue
+		img = img.duplicate()
+		if img.is_compressed():
+			img.decompress()
+		img.convert(Image.FORMAT_RGBA8)
+		var w: int = img.get_width()
+		var h: int = img.get_height()
+		if w <= 0 or h <= 0:
+			continue
+		var fw: int = maxi(1, w / fc)
+		var bytes: PackedByteArray = img.get_data()
+		var total: int = w * h
+		var px: int = 0
+		while px < total:
+			var b: int = px * 4
+			var r: int = bytes[b]
+			var g: int = bytes[b + 1]
+			var bl: int = bytes[b + 2]
+			var mx: int = r if r > bl else bl
+			var excess: int = g - mx
+			if excess > 24:
+				bytes[b + 3] = 0
+			elif excess > 0:
+				var ng: int = int(float(mx) * 1.05 + 4.0)
+				if g > ng:
+					bytes[b + 1] = ng
+			px += 1
+		# Очистка нижнего левого угла каждого кадра (x < fw*0.17, y > h*0.86).
+		var clear_w: int = int(float(fw) * 0.17)
+		var clear_y: int = int(float(h) * 0.86)
+		for fi in range(fc):
+			var x_start: int = fi * fw
+			for y in range(clear_y, h):
+				var row_b: int = y * w * 4
+				for x in range(x_start, mini(w, x_start + clear_w)):
+					bytes[row_b + x * 4 + 3] = 0
+		img.set_data(w, h, false, Image.FORMAT_RGBA8, bytes)
+		var frames: Array = []
+		for fi in range(fc):
+			var fimg: Image = Image.create(fw, h, false, Image.FORMAT_RGBA8)
+			fimg.blit_rect(img, Rect2i(fi * fw, 0, fw, h), Vector2i.ZERO)
+			frames.append(ImageTexture.create_from_image(fimg))
+		result = {"frames": frames, "size": Vector2(fw, h)}
+		break
+	_spr_cache[key] = result
+	return result
+
+
+func _has_sheet(id: String, slot: int) -> bool:
+	if id == "":
+		return false
+	return not _load_sheet(id, slot).is_empty()
+
+
+func _play_sprite(id: String, slot: int, pos: Vector2, dir: Vector2, size: float, tint: Color, layer: int) -> void:
+	if _sprites.is_empty() or not _has_sheet(id, slot):
+		return
+	var sheet: Dictionary = _load_sheet(id, slot)
+	var frames: Array = sheet.get("frames", []) as Array
+	if frames.is_empty():
+		return
+	var idx: int = _spr_next
+	_spr_next = (_spr_next + 1) % MAX_SPRITES
+	var sp: Sprite2D = _sprites[idx]
+	if not is_instance_valid(sp):
+		return
+	var fsize: Vector2 = sheet.get("size", Vector2(64.0, 64.0)) as Vector2
+	var base_sc: float = size / maxf(1.0, maxf(fsize.x, fsize.y))
+	if layer == 1:
+		base_sc *= 1.28
+		sp.position = pos - dir * 10.0
+		sp.rotation = dir.angle() + 0.10
+	else:
+		sp.position = pos
+		sp.rotation = dir.angle()
+	sp.scale = Vector2(base_sc, base_sc)
+	var col: Color = tint
+	if layer == 1:
+		col = Color(tint.r * 1.1, tint.g * 1.1, tint.b * 1.1, tint.a * 0.55)
+	sp.modulate = col
+	sp.texture = frames[0] as Texture2D
+	sp.visible = true
+	sp.z_index = 1 if layer == 1 else 0
+	_spr_tex[idx] = frames
+	_spr_frames[idx] = frames.size()
+	_spr_life[idx] = 0.0
+	_spr_lmax[idx] = maxf(0.14, float(frames.size()) / 18.0)
+	_spr_scale[idx] = base_sc
+	_spr_layer[idx] = layer
+	_spr_tint[idx] = col
+
+
+## Двухслойный спрайтовый эффект: основной слой + усиливающий ореол-эхо.
+func _play_sprite_layers(id: String, slot: int, pos: Vector2, dir: Vector2, size: float, color: Color) -> void:
+	if id == "" or _sprites.is_empty() or not _has_sheet(id, slot):
+		return
+	var d: Vector2 = dir
+	if d.length() < 0.05:
+		d = Vector2.RIGHT
+	d = d.normalized()
+	var grow: float = 1.0 + float(_series_count) * 0.06
+	_play_sprite(id, slot, pos, d, size * grow, color, 0)
+	_play_sprite(id, slot, pos - d * 8.0, d.rotated(0.08), size * grow, color, 1)
+
+
+func register_series_hit() -> void:
+	_series_count = mini(_series_count + 1, 8)
+	_series_timer = 0.85
+
+
+func series_damage_mult() -> float:
+	return 1.0 + minf(0.45, float(_series_count) * 0.06)
 
 
 func _alloc_pools() -> void:
@@ -165,6 +357,15 @@ func spawn_slash(pos: Vector2, angle: float, color: Color, radius: float = 130.0
 	_ang[idx] = angle
 	_arc[idx] = arc
 	_aux[idx] = 9.0
+	if not _in_fruit_vfx and game != null and is_instance_valid(game) and game.player != null:
+		var p_ref: Player = game.player
+		var s_id: String = "fight"
+		if p_ref.active_slot == "sword" and p_ref.equipped_sword != "":
+			s_id = p_ref.equipped_sword
+		elif p_ref.active_slot == "fruit" and p_ref.current_fruit != "":
+			s_id = p_ref.current_fruit
+		var s_dir: Vector2 = Vector2(cos(angle), sin(angle))
+		_play_sprite_layers(s_id, 0, pos, s_dir, radius * 1.15, color)
 
 
 func spawn_bolt(from: Vector2, to: Vector2, color: Color, life: float = 0.24) -> void:
@@ -217,6 +418,8 @@ func spawn_fruit_vfx(fruit_id: String, slot: int, origin: Vector2, dir: Vector2,
 	var ang: float = d.angle()
 	var scale_f: float = 1.0 + float(slot) * 0.22
 	var rr: float = radius * scale_f
+	var prev_in_fruit: bool = _in_fruit_vfx
+	_in_fruit_vfx = true
 	match fruit_id:
 		"whirlwind":
 			spawn_ring(origin, color, rr * 1.05, 0.36)
@@ -270,6 +473,9 @@ func spawn_fruit_vfx(fruit_id: String, slot: int, origin: Vector2, dir: Vector2,
 		_:
 			spawn_ring(origin, color, rr * 0.9, 0.34)
 			spawn_burst(origin, color, 8 + slot * 2, 200.0, 3.4)
+	if not prev_in_fruit:
+		_play_sprite_layers(fruit_id, slot, origin + d * 24.0, d, rr * 1.5, color)
+	_in_fruit_vfx = prev_in_fruit
 
 
 func spawn_combo_flash(pos: Vector2, color: Color = Color("#FFE680"), radius: float = 96.0) -> void:
@@ -319,6 +525,41 @@ func spawn_damage(pos: Vector2, amount: float, color: Color = Color.WHITE, crit:
 
 func _process(delta: float) -> void:
 	time += delta
+	if _series_timer > 0.0:
+		_series_timer -= delta
+		if _series_timer <= 0.0:
+			_series_timer = 0.0
+			_series_count = 0
+	if game != null and is_instance_valid(game) and game.player != null:
+		var cur_slot: String = game.player.active_slot
+		if cur_slot != _last_slot:
+			if _last_slot != "":
+				_cancel_sprites()
+			_last_slot = cur_slot
+	var any_spr: bool = false
+	for i in range(_sprites.size()):
+		if _spr_frames[i] <= 0:
+			continue
+		var sp: Sprite2D = _sprites[i]
+		var sl: float = _spr_life[i] + delta
+		_spr_life[i] = sl
+		var lm: float = _spr_lmax[i]
+		if sl >= lm:
+			_spr_frames[i] = 0
+			if is_instance_valid(sp):
+				sp.visible = false
+			continue
+		any_spr = true
+		var st: float = sl / lm
+		var frames: Array = _spr_tex[i]
+		if not frames.is_empty() and is_instance_valid(sp):
+			var fi: int = clampi(int(st * float(frames.size())), 0, frames.size() - 1)
+			sp.texture = frames[fi] as Texture2D
+			var sc: float = _spr_scale[i] * (1.0 + st * 0.18)
+			sp.scale = Vector2(sc, sc)
+			var tc: Color = _spr_tint[i]
+			tc.a = clampf((1.0 - st) * 1.6, 0.0, 1.0) * _spr_tint[i].a
+			sp.modulate = tc
 	var any_vfx: bool = false
 	for i in range(MAX_VFX):
 		var k: int = _kind[i]
@@ -357,7 +598,7 @@ func _process(delta: float) -> void:
 				any_num = true
 				_n_pos[i] = _n_pos[i] + Vector2(_n_vx[i] * delta, -52.0 * delta)
 	var has_proj: bool = game != null and is_instance_valid(game) and not game.projectiles.is_empty()
-	var active: bool = any_vfx or any_num or has_proj
+	var active: bool = any_vfx or any_num or has_proj or any_spr
 	if active or was_active:
 		queue_redraw()
 	was_active = active

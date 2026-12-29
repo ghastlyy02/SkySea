@@ -30,18 +30,20 @@ static func palette() -> Dictionary:
 		"ocean_teal": Color("#1E96D6"),
 		"wave": Color("#38B6E8"),
 		"foam": Color("#EBF8FF"),
-		"card": Color("#F7FBFF"),
-		"active": Color("#CBE6FF"),
-		"on_active": Color("#063B61"),
-		"text": Color("#0E1C2A"),
-		"muted": Color("#486076"),
-		"accent": Color("#0B67A3"),
-		"on_accent": Color("#FFFFFF"),
-		"shadow": Color(0.06, 0.18, 0.29, 0.18),
-		"overlay": Color(0.04, 0.12, 0.19, 0.42),
-		"good": Color("#187A4A"),
-		"danger": Color("#B63C3C"),
-		"xp": Color("#5B4BC4")
+		"card": Color("#0A0B0E"),
+		"nested": Color("#14161C"),
+		"active": Color("#232733"),
+		"on_active": Color("#F5F7FA"),
+		"text": Color("#F5F7FA"),
+		"muted": Color("#9AA3B2"),
+		"accent": Color("#F5F7FA"),
+		"on_accent": Color("#0A0B0E"),
+		"azure": Color("#7CE8FF"),
+		"shadow": Color(0.0, 0.0, 0.0, 0.42),
+		"overlay": Color(0.0, 0.0, 0.0, 0.55),
+		"good": Color("#7DE2A8"),
+		"danger": Color("#FF7B7B"),
+		"xp": Color("#7CE8FF")
 	}
 	return _palette_cache
 

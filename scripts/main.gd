@@ -1,7 +1,7 @@
 class_name SkySeaMain
 extends Node2D
 
-## SkySea — единый бесшовный океан Первого моря: мир, бой, лодки, NPC, сохранение.
+## Sable Fruits — единый бесшовный океан Первого моря: мир, бой, лодки, NPC, сохранение.
 
 const SAVE_PATH := "user://save.json"
 const AUTOSAVE_INTERVAL := 20.0
@@ -34,6 +34,8 @@ const PICKUP_INTERACT_DIST := 96.0
 @onready var fx: VfxManager = $Fx
 @onready var hud: GameHud = $HudLayer/Hud
 
+var accounts: AccountManager = null
+var net: NetManager = null
 var player: Player
 var enemies: Array[Enemy] = []
 var npcs: Array[Npc] = []
@@ -95,6 +97,10 @@ var _ellipse_buf: PackedVector2Array = PackedVector2Array()
 func _ready() -> void:
 	rng.randomize()
 	islands_list = WorldData.islands()
+	accounts = AccountManager.new()
+	accounts.name = "Accounts"
+	add_child(accounts)
+	accounts.auto_login()
 	if fx != null:
 		fx.setup(self)
 	var pscene: PackedScene = load("res://scenes/player.tscn") as PackedScene
@@ -118,6 +124,12 @@ func _ready() -> void:
 	_refresh_compass_target(false)
 	aim_preview = AimPreview.new()
 	add_child(aim_preview)
+	net = NetManager.new()
+	net.name = "Net"
+	add_child(net)
+	net.setup(self)
+	if saved.get("net", {}) is Dictionary:
+		net.apply_save_dict(saved.get("net", {}) as Dictionary)
 	_pal_cache = WorldData.palette()
 	_pickup_sb = StyleBoxFlat.new()
 	_pickup_sb.bg_color = _pal_cache["card"] as Color
@@ -126,8 +138,10 @@ func _ready() -> void:
 	target_zoom = DEFAULT_ZOOM
 	if hud != null:
 		hud.bind_game(self)
-		if not game_started:
-			hud.open_modal("faction")
+		if accounts != null and accounts.is_logged_in():
+			hud.open_modal("menu")
+		else:
+			hud.open_modal("auth")
 	if camera != null:
 		camera.ignore_rotation = false
 		camera.rotation = 0.0
@@ -205,10 +219,17 @@ func _build_island_views() -> void:
 # Сохранение и загрузка
 # ---------------------------------------------------------------------------
 
+func _save_path() -> String:
+	if accounts != null and accounts.is_logged_in():
+		return accounts.save_path()
+	return ""
+
+
 func _load_save() -> Dictionary:
-	if not FileAccess.file_exists(SAVE_PATH):
+	var path: String = _save_path()
+	if path == "" or not FileAccess.file_exists(path):
 		return {}
-	var f: FileAccess = FileAccess.open(SAVE_PATH, FileAccess.READ)
+	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return {}
 	var text: String = f.get_as_text()
@@ -258,7 +279,12 @@ func save_game() -> void:
 	data["quest_target"] = quest_target
 	data["completed_quests"] = Array(completed_quests)
 	data["saved_at"] = Time.get_unix_time_from_system()
-	var f: FileAccess = FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if net != null:
+		data["net"] = net.to_save_dict()
+	var path: String = _save_path()
+	if path == "":
+		return
+	var f: FileAccess = FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		return
 	f.store_string(JSON.stringify(data, "\t"))
@@ -280,7 +306,7 @@ func choose_hero(hero_id: String) -> void:
 		_remove_aligned_enemies()
 	if hud != null:
 		hud.close_modal()
-		hud.toast("Героиня: %s. Комната выбрана!" % Player.hero_display_name(norm))
+		hud.toast("Герой: %s. Комната выбрана!" % Player.hero_display_name(norm))
 	if fx != null:
 		fx.spawn_ring(player.global_position, player.hero_accent_color(), 150.0, 0.6)
 		fx.spawn_burst(player.global_position, player.hero_trail_color(), 24, 260.0)
@@ -297,6 +323,111 @@ func choose_faction(faction_name: String) -> void:
 		choose_hero("akari")
 	elif faction_name == "Пират":
 		choose_hero("izumi")
+
+
+# ---------------------------------------------------------------------------
+# Аккаунты, главное меню, загрузка
+# ---------------------------------------------------------------------------
+
+func _reset_player_for_account(saved: Dictionary) -> void:
+	if player != null and is_instance_valid(player):
+		player.queue_free()
+	player = null
+	var pscene: PackedScene = load("res://scenes/player.tscn") as PackedScene
+	if pscene != null:
+		player = pscene.instantiate() as Player
+	if player == null:
+		player = Player.new()
+	player.game = self
+	entities.add_child(player)
+	game_started = false
+	completed_quests = []
+	active_quest_id = ""
+	active_quest_island = ""
+	active_quest_offer = {}
+	quest_progress = 0
+	quest_target = 0
+	if not saved.is_empty():
+		player.apply_save_dict(saved)
+		_restore_extra(saved)
+	else:
+		player.coins = 300
+	_place_player_after_load()
+	game_started = player.faction != ""
+	_compass_level = player.level
+	_refresh_compass_target(false)
+	if net != null:
+		net.apply_save_dict({})
+		var nd: Variant = saved.get("net", {})
+		if nd is Dictionary:
+			net.apply_save_dict(nd as Dictionary)
+		net._spawn_rivals()
+	if fx != null and player != null:
+		fx.spawn_ring(player.global_position, player.hero_accent_color(), 150.0, 0.5)
+
+
+func on_account_authenticated() -> void:
+	var saved: Dictionary = _load_save()
+	_reset_player_for_account(saved)
+	if camera != null and player != null:
+		camera.global_position = player.global_position + CAMERA_OFFSET
+		camera.reset_smoothing()
+	if hud != null:
+		hud.close_modal()
+		var nick: String = accounts.active_nick() if accounts != null else ""
+		if nick != "":
+			hud.toast("Аккаунт: %s" % nick)
+		hud.open_modal("menu")
+
+
+func menu_play() -> void:
+	if hud != null:
+		hud.open_modal("loading")
+
+
+func finish_loading() -> void:
+	if hud == null:
+		return
+	if not game_started:
+		hud.open_modal("faction")
+	else:
+		hud.close_modal()
+		if player != null:
+			_compass_level = player.level
+			_refresh_compass_target(false)
+		hud.toast("Вперёд, к приключениям!")
+
+
+func menu_open_room() -> void:
+	if hud != null:
+		hud.open_modal("faction")
+
+
+func menu_open_settings() -> void:
+	if hud != null:
+		hud.open_modal("settings")
+
+
+func menu_telegram() -> void:
+	OS.shell_open("https://t.me/ghastlyy02")
+
+
+func menu_switch_account() -> void:
+	save_game()
+	if accounts != null:
+		accounts.logout()
+	game_started = false
+	if net != null:
+		net.disconnect_game()
+	if hud != null:
+		hud.open_modal("auth")
+
+
+func toggle_pvp() -> void:
+	if net != null:
+		net.toggle_player_pvp()
+	if hud != null:
+		hud.queue_redraw()
 
 
 func _respawn_world_enemies() -> void:
@@ -864,8 +995,6 @@ func end_dialogue() -> void:
 	dialogue_line_index = 0
 	dialogue_line = ""
 	_cam_blend_target = 0.0
-	if camera != null:
-		camera.rotation = 0.0
 	if aim_preview != null:
 		aim_preview.clear_aim()
 	if hud != null:
@@ -968,6 +1097,105 @@ func dialogue_has_quest() -> bool:
 	return dialogue_role == "quest" or dialogue_role == "arena"
 
 
+## 1–2 живые реплики текущего диалога.
+func dialogue_live_lines() -> Array[String]:
+	var out: Array[String] = []
+	if dialogue_line != "":
+		out.append(dialogue_line)
+	var lines: Array = _dialogue_lines_for(dialogue_role)
+	if not lines.is_empty() and out.size() < 2:
+		var extra: String = String(lines[posmod(dialogue_line_index + 1, lines.size())])
+		if out.is_empty() or extra != out[0]:
+			out.append(extra)
+	return out
+
+
+## Прямые варианты ответа NPC вместо кнопок «Магазин»/«Квесты».
+func dialogue_options() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if player == null:
+		return out
+	match dialogue_role:
+		"boat":
+			for info in Boat.all_types():
+				var tid: String = String(info.get("id", "sloop"))
+				var bname: String = String(info.get("name", "Лодка"))
+				var price: int = int(info.get("price", 0))
+				if player.owned_boats.has(tid):
+					out.append({"id": "boat:" + tid, "label": "Вызвать · %s" % bname})
+				else:
+					out.append({"id": "boat:" + tid, "label": "%s · %s мон." % [bname, _fmt(price)]})
+		"fruit_spinner":
+			out.append({"id": "spin", "label": "Крутить плод · %s мон." % _fmt(gacha_cost())})
+		"sword_dealer":
+			var stock: Array[String] = SwordData.dealer_stock(dialogue_island)
+			for sid in stock:
+				var sd: Dictionary = SwordData.sword(sid)
+				if sd.is_empty():
+					continue
+				var sname: String = String(sd.get("name", "Меч"))
+				if player.owned_swords.has(sid):
+					out.append({"id": "equip:" + sid, "label": "%s · %s" % [sname, "в руках" if player.equipped_sword == sid else "взять"]})
+				else:
+					out.append({"id": "sword:" + sid, "label": "%s · %s мон." % [sname, _fmt(int(sd.get("price", 0)))]})
+		"technique_teacher":
+			for tech in ["aura", "instinct", "air_jump"]:
+				if bool(player.techniques.get(tech, false)):
+					if tech == "aura" or tech == "instinct":
+						var on_now: bool = player.aura_active if tech == "aura" else player.instinct_active
+						out.append({"id": "tech:" + tech, "label": "%s · %s" % [_technique_name(tech), "вкл" if on_now else "выкл"]})
+				else:
+					out.append({"id": "learn:" + tech, "label": "Изучить %s · %s мон." % [_technique_name(tech), _fmt(_technique_price(tech))]})
+		"weapon_merchant":
+			if player.weapon_level < 10:
+				out.append({"id": "upgrade", "label": "Заточить меч +%d · %s мон." % [player.weapon_level + 1, _fmt(weapon_upgrade_cost())]})
+			if player.hp < player.max_hp - 0.5:
+				out.append({"id": "heal", "label": "Лечение · 80 мон."})
+		"fruit_merchant":
+			var ids: Array[String] = []
+			for key in FruitData.fruits().keys():
+				ids.append(String(key))
+			ids.sort()
+			var shown: int = 0
+			for fid in ids:
+				if shown >= 4:
+					break
+				var fd: Dictionary = FruitData.fruit(fid)
+				if fd.is_empty():
+					continue
+				out.append({"id": "fruit:" + fid, "label": "%s · %s мон." % [String(fd.get("name", "Плод")), _fmt(fruit_price(fid))]})
+				shown += 1
+			out.append({"id": "fruits", "label": "Все плоды"})
+		"home_point":
+			out.append({"id": "home", "label": "Сделать точку дома"})
+		_:
+			var offers: Array[Dictionary] = quest_offers(dialogue_island)
+			if not offers.is_empty():
+				var off0: Dictionary = offers[0]
+				var lvl_txt: String = "Lv.%d" % int(off0.get("level", 1))
+				out.append({"id": "quest", "label": "Квест (%s): %s" % [lvl_txt, String(off0.get("title", "Квест"))]})
+			var next_f: String = "Дозорный" if player.faction == "Пират" else "Пират"
+			out.append({"id": "faction", "label": "Сменить фракцию → %s" % next_f})
+	return out
+
+
+func _fmt(n: int) -> String:
+	var neg: bool = n < 0
+	var s: String = str(absi(n))
+	var out: String = ""
+	while s.length() > 3:
+		out = " " + s.substr(s.length() - 3, 3) + out
+		s = s.substr(0, s.length() - 3)
+	out = s + out
+	return ("-" + out) if neg else out
+
+
+func _dialogue_reply(text: String) -> void:
+	dialogue_line = text
+	if hud != null:
+		hud.queue_redraw()
+
+
 func dialogue_action(action: String) -> void:
 	if not dialogue_open:
 		return
@@ -992,10 +1220,84 @@ func dialogue_action(action: String) -> void:
 			end_dialogue()
 			if hud != null:
 				hud.open_npc_modal(s_role, s_island, s_name)
+		"fruits":
+			var f_island: String = dialogue_island
+			var f_name: String = dialogue_name
+			end_dialogue()
+			if hud != null:
+				hud.open_modal("fruit_shop", f_island, f_name)
 		"home":
 			_apply_home_point_action()
+		"spin":
+			var res: Dictionary = perform_gacha_spin()
+			if res.is_empty():
+				var now: float = Time.get_unix_time_from_system()
+				if player != null and now < player.gacha_ready_at:
+					_dialogue_reply("Барабан остывает: осталось %d с." % int(ceil(player.gacha_ready_at - now)))
+				else:
+					_dialogue_reply("Нужно %s монет для оборота барабана." % _fmt(gacha_cost()))
+			else:
+				var rfid: String = String(res.get("id", ""))
+				var rname: String = FruitData.fruit_name(rfid)
+				var where: String = grant_fruit_item(rfid, true)
+				_dialogue_reply("Выпал плод: %s — %s!" % [rname, "в сумку [4]" if where == "held" else "в тайник"])
+				if fx != null and player != null:
+					fx.spawn_ring(player.global_position, Color("#F2C14E"), 130.0, 0.5)
+					fx.spawn_burst(player.global_position, Color("#FFE680"), 18, 230.0)
+		"upgrade":
+			var err_u: String = buy_weapon_upgrade()
+			_dialogue_reply(err_u if err_u != "" else "Меч заточен до +%d." % player.weapon_level)
+		"heal":
+			var err_h: String = buy_heal()
+			_dialogue_reply(err_h if err_h != "" else "Раны затянулись — здоровье полное.")
+		"faction":
+			if player != null:
+				var target_hero: String = "akari" if player.selected_hero != "akari" else "izumi"
+				var old_bounty: int = net.bounty if net != null else 0
+				var old_honor: int = net.honor if net != null else 0
+				switch_hero(target_hero)
+				if net != null:
+					net.bounty = old_bounty
+					net.honor = old_honor
+				_dialogue_reply("Фракция: %s. %s" % [player.faction if player.faction != "" else "выбрана", Player.hero_display_name(target_hero)])
+				save_game()
+				if hud != null:
+					hud.queue_redraw()
 		_:
-			pass
+			if action.begins_with("boat:"):
+				var bid: String = action.trim_prefix("boat:")
+				var was_owned: bool = player != null and player.owned_boats.has(bid)
+				var err_b: String = request_boat(dialogue_island, bid)
+				if err_b != "":
+					_dialogue_reply(err_b)
+				else:
+					var bname: String = String(Boat.type_info(bid).get("name", "Лодка"))
+					_dialogue_reply("Лодка у причала: %s%s." % [bname, "" if was_owned else " — куплена"])
+			elif action.begins_with("sword:"):
+				var sid: String = action.trim_prefix("sword:")
+				var err_s: String = buy_sword(sid)
+				_dialogue_reply(err_s if err_s != "" else "%s отправлен в «Вещи» → «Рюкзак»." % SwordData.sword_name(sid))
+			elif action.begins_with("equip:"):
+				var sid_eq: String = action.trim_prefix("equip:")
+				var err_e: String = equip_sword(sid_eq)
+				_dialogue_reply(err_e if err_e != "" else "В руках: %s." % SwordData.sword_name(sid_eq))
+			elif action.begins_with("fruit:"):
+				var fid: String = action.trim_prefix("fruit:")
+				var err_f: String = buy_fruit(fid)
+				_dialogue_reply(err_f if err_f != "" else "Куплен плод: %s." % FruitData.fruit_name(fid))
+			elif action.begins_with("learn:"):
+				var tech: String = action.trim_prefix("learn:")
+				var err_t: String = learn_technique(tech)
+				_dialogue_reply(err_t if err_t != "" else "Изучено: %s." % _technique_name(tech))
+			elif action.begins_with("tech:"):
+				var tech_t: String = action.trim_prefix("tech:")
+				if toggle_technique(tech_t) and player != null:
+					var is_on: bool = player.aura_active if tech_t == "aura" else player.instinct_active
+					_dialogue_reply("%s: %s." % [_technique_name(tech_t), "включено" if is_on else "выключено"])
+				else:
+					_dialogue_reply("Техника недоступна.")
+			else:
+				pass
 
 
 func _apply_home_point_action() -> void:
@@ -1112,7 +1414,11 @@ func quest_offers(island_id: String) -> Array[Dictionary]:
 					break
 			if not hostile_any:
 				continue
+			# Квесты подбираются по уровню игрока.
+			if int(off.get("level", 1)) > player.level + 2:
+				continue
 		out.append(off)
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.get("level", 1)) < int(b.get("level", 1)))
 	return out
 
 
@@ -1999,24 +2305,26 @@ func _process(delta: float) -> void:
 		if not dialogue_open:
 			user_zoom = target_zoom
 		var eased: float = _cam_blend * _cam_blend * (3.0 - 2.0 * _cam_blend)
-		var vp: Vector2 = get_viewport_rect().size
-		var dzoom: float = clampf(user_zoom * DIALOGUE_ZOOM_MULT, ZOOM_MIN, ZOOM_MAX)
+		# Камера строго от NPC: фокус между NPC и игроком, zoom 1.65, наклон до 0.035 рад.
+		var dzoom: float = 1.65
 		var cam_target_pos: Vector2 = player.global_position + CAMERA_OFFSET
-		if eased > 0.001:
-			var vw: float = vp.x / maxf(dzoom, 0.1)
-			var vh: float = vp.y / maxf(dzoom, 0.1)
-			# Героиня левее и чуть ниже центра; нижняя треть кадра свободна под карточку.
-			var dlg_pos: Vector2 = player.global_position + Vector2(vw * 0.10, -vh * 0.05)
-			cam_target_pos = cam_target_pos.lerp(dlg_pos, eased)
+		var want_rot: float = 0.0
+		if eased > 0.001 and dialogue_npc != null and is_instance_valid(dialogue_npc):
+			var focus_pos: Vector2 = dialogue_npc.global_position.lerp(player.global_position, 0.24) + Vector2(0.0, 38.0)
+			cam_target_pos = cam_target_pos.lerp(focus_pos, eased)
+			var to_npc: Vector2 = dialogue_npc.global_position - player.global_position
+			want_rot = clampf(to_npc.x * 0.00035, -0.035, 0.035)
 		camera.global_position = cam_target_pos
-		if not dialogue_open:
-			camera.rotation = 0.0
 		var eff_zoom: float = lerpf(user_zoom, dzoom, eased)
 		var cur_z: float = camera.zoom.x
 		var new_z: float = lerpf(cur_z, eff_zoom, 1.0 - exp(-10.0 * delta))
 		if absf(new_z - eff_zoom) < 0.0005:
 			new_z = eff_zoom
 		camera.zoom = Vector2(new_z, new_z)
+		var new_rot: float = lerp_angle(camera.rotation, want_rot * eased, 1.0 - exp(-8.0 * delta))
+		if absf(new_rot) < 0.0003:
+			new_rot = 0.0
+		camera.rotation = new_rot
 		if shake_timer > 0.0:
 			shake_timer = maxf(0.0, shake_timer - delta)
 			var sk: float = clampf(shake_timer / maxf(shake_duration, 0.01), 0.0, 1.0)
@@ -2306,6 +2614,8 @@ func _nearest_enemy(origin: Vector2, max_dist: float) -> Enemy:
 
 
 func _hit_circle(center: Vector2, radius: float, damage: float, element: String, knockback: float, slow: float = 0.0, stun: float = 0.0, source_slot: String = "", is_skill: bool = false, opens_combo: bool = false) -> void:
+	if net != null:
+		net.hit_rivals_circle(center, radius, damage, source_slot if source_slot != "" else "fruit")
 	var i: int = enemies.size() - 1
 	while i >= 0:
 		var e: Enemy = enemies[i]
@@ -2321,6 +2631,9 @@ func _hit_circle(center: Vector2, radius: float, damage: float, element: String,
 
 
 func _hit_cone(origin: Vector2, dir: Vector2, radius: float, half_angle: float, damage: float, element: String, knockback: float, slow: float = 0.0, stun: float = 0.0, source_slot: String = "", is_skill: bool = false, opens_combo: bool = false) -> void:
+	if net != null:
+		net.hit_rivals_cone(origin, dir, radius, half_angle, damage, source_slot if source_slot != "" else "fruit")
+		net.hit_remote_players_cone(origin, dir, radius, half_angle, damage)
 	var i: int = enemies.size() - 1
 	while i >= 0:
 		var e: Enemy = enemies[i]
@@ -2337,6 +2650,8 @@ func _hit_cone(origin: Vector2, dir: Vector2, radius: float, half_angle: float, 
 
 
 func _hit_segment(a: Vector2, b: Vector2, width: float, damage: float, element: String, knockback: float, slow: float = 0.0, stun: float = 0.0, source_slot: String = "", is_skill: bool = false, opens_combo: bool = false) -> void:
+	if net != null:
+		net.hit_rivals_segment(a, b, width, damage, source_slot if source_slot != "" else "fruit")
 	var ab: Vector2 = b - a
 	var len_sq: float = maxf(ab.length_squared(), 0.001)
 	var ndir: Vector2 = ab.normalized()

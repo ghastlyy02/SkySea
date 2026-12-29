@@ -77,8 +77,8 @@ static func normalize_hero(hero_id: String) -> String:
 
 static func hero_display_name(hero_id: String) -> String:
 	if normalize_hero(hero_id) == "akari":
-		return "Акари"
-	return "Идзуми"
+		return "Персик"
+	return "Соболь"
 
 
 func hero_accent_color() -> Color:
@@ -113,6 +113,7 @@ func _ready() -> void:
 	collision_layer = 1
 	collision_mask = 1
 	z_index = 5
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	recalc_stats()
 	dodge_charges = dodge_max_charges()
 	_refresh_hero_portrait()
@@ -588,6 +589,9 @@ func attack() -> void:
 		base_dmg *= 1.30
 	atk_range *= range_mult
 	var dmg: float = base_dmg * dmg_mult
+	if game.fx != null:
+		dmg *= game.fx.series_damage_mult()
+		game.fx.register_series_hit()
 	attack_lock = lock_time
 	attack_anim = maxf(0.18, lock_time + 0.04)
 	attack_timer = attack_lock
@@ -608,6 +612,10 @@ func attack() -> void:
 				hit_any = true
 				if stat_gain_sword:
 					sword_mastery += 0.55
+	if game.net != null:
+		if game.net.hit_rivals_cone(global_position, facing, atk_range, 0.75, dmg, slot_mode):
+			hit_any = true
+		game.net.hit_remote_players_cone(global_position, facing, atk_range, 0.75, dmg)
 	if hit_any:
 		game.fx.spawn_burst(global_position + facing * 46.0, slash_col.lightened(0.25), 5, 150.0)
 	if is_ice:
@@ -1025,17 +1033,9 @@ func _draw() -> void:
 	_ellipse(Vector2(0.0, 15.0), 20.0 - jump_ratio * 7.0, 8.0 - jump_ratio * 2.5, Color(shadow_col.r, shadow_col.g, shadow_col.b, shadow_col.a * (0.68 - jump_ratio * 0.25)))
 	var body_y: float = -jump_height * 0.55 + sin(bob_time * 2.5) * 1.0
 	var is_akari: bool = selected_hero == "akari"
-	# Палитра героини: Идзуми — тёмно-синие/небесные волосы, светлая накидка, голубой акцент;
-	# Акари — каштаново-коралловые волосы, светлая туника, коралловый акцент.
-	var hair_main: Color = Color("#B65A3C") if is_akari else Color("#2B5FA8")
-	var hair_light: Color = Color("#F08D70") if is_akari else Color("#6FC4F2")
-	var outfit_col: Color = Color("#FFF1E2") if is_akari else Color("#EAF6FF")
 	var accent_col: Color = Color("#FF7B6B") if is_akari else Color("#3FB4F0")
 	var skin_col: Color = Color("#F2C9A0")
 	if hit_flash > 0.0:
-		outfit_col = Color("#FFFFFF")
-		hair_main = hair_main.lightened(0.45)
-		hair_light = Color("#FFFFFF")
 		accent_col = accent_col.lightened(0.35)
 	if flight_timer > 0.0:
 		var glow: Color = Color("#FFE680")
@@ -1049,77 +1049,16 @@ func _draw() -> void:
 		aura_col.a = 0.28 + 0.08 * sin(bob_time * 4.0)
 		draw_circle(Vector2(0.0, body_y), 34.0, aura_col)
 		draw_arc(Vector2(0.0, body_y), 40.0, 0.0, TAU, 26, Color(0.12, 0.08, 0.20, 0.55), 5.0, true)
-	# Вместо процедурной фигурки рисуем вырезанное фото героини (если файл есть).
-	if _hero_portrait_key != normalize_hero(selected_hero):
-		_refresh_hero_portrait()
-	var use_portrait: bool = _hero_portrait != null
-	if use_portrait:
-		var ts: Vector2 = _hero_portrait.get_size()
-		var target_h: float = 78.0
-		var target_w: float = target_h * ts.x / maxf(ts.y, 1.0)
-		if target_w > 92.0:
-			target_w = 92.0
-			target_h = target_w * ts.y / maxf(ts.x, 1.0)
-		var prect: Rect2 = Rect2(-target_w * 0.5, body_y - target_h + 18.0, target_w, target_h)
-		var mod_col: Color = Color("#FFFFFF")
-		if hit_flash > 0.0:
-			mod_col = Color(1.0, 0.70, 0.70, 1.0)
-		draw_texture_rect(_hero_portrait, prect, false, mod_col)
-	else:
-		# Длинные пряди/хвост волос позади.
-		if is_akari:
-			_ellipse(Vector2(0.0, body_y - 13.0), 13.5, 11.0, hair_main)
-		else:
-			_ellipse(Vector2(-13.0, body_y - 12.0), 5.5, 15.0, hair_main)
-			_ellipse(Vector2(13.0, body_y - 12.0), 5.5, 15.0, hair_main)
-			_ellipse(Vector2(-13.0, body_y - 5.0), 3.2, 9.0, hair_light)
-			_ellipse(Vector2(13.0, body_y - 5.0), 3.2, 9.0, hair_light)
-		# Накидка/туника и силуэт тела.
-		var cape_x: float = -facing.x * 5.0
-		_ellipse(Vector2(cape_x, body_y + 5.0), 21.0, 25.0, outfit_col)
-		if is_akari:
-			# Лёгкая туника с коралловым поясом.
-			_ellipse(Vector2(0.0, body_y + 6.0), 16.0, 21.0, outfit_col.darkened(0.04))
-			draw_line(Vector2(-15.0, body_y + 6.0), Vector2(15.0, body_y + 8.0), accent_col, 4.0, true)
-			draw_line(Vector2(-9.0, body_y - 2.0), Vector2(-2.0, body_y - 9.0), accent_col, 2.5, true)
-		else:
-			# Светлая накидка с голубой отделкой.
-			_ellipse(Vector2(cape_x * 1.2, body_y + 9.0), 20.0, 21.0, Color("#FFFFFF"))
-			draw_arc(Vector2(0.0, body_y + 1.0), 15.0, 0.35, PI - 0.35, 12, accent_col, 3.2, true)
-			draw_line(Vector2(-14.0, body_y - 1.0), Vector2(-5.0, body_y + 12.0), accent_col, 2.5, true)
-			draw_line(Vector2(14.0, body_y - 1.0), Vector2(5.0, body_y + 12.0), accent_col, 2.5, true)
-		# Голова и волосы.
-		draw_circle(Vector2(0.0, body_y - 23.0), 11.5, skin_col)
-		draw_circle(Vector2(0.0, body_y - 25.5), 12.0, hair_main)
-		draw_arc(Vector2(0.0, body_y - 26.0), 11.2, PI * 1.04, TAU * 0.96, 14, hair_light, 3.2, true)
-		if is_akari:
-			draw_circle(Vector2(9.5, body_y - 31.0), 3.6, accent_col)
-			draw_circle(Vector2(9.5, body_y - 31.0), 1.6, Color("#FFE2C8"))
-		else:
-			draw_circle(Vector2(10.0, body_y - 32.0), 3.4, accent_col)
-			draw_circle(Vector2(10.0, body_y - 32.0), 1.4, Color("#EAF6FF"))
-		# Лицо: глаза и лёгкий румянец.
-		draw_circle(Vector2(-6.0, body_y - 21.0), 2.6, Color(0.95, 0.55, 0.50, 0.28))
-		draw_circle(Vector2(6.0, body_y - 21.0), 2.6, Color(0.95, 0.55, 0.50, 0.28))
-		draw_circle(Vector2(facing.x * 3.5 - 3.5, body_y - 24.0 + facing.y * 2.0), 1.7, Color("#17232E"))
-		draw_circle(Vector2(facing.x * 3.5 + 3.5, body_y - 24.0 + facing.y * 2.0), 1.7, Color("#17232E"))
-	# Руки и меч.
-	var hand_col: Color = skin_col
-	if aura_active and bool(techniques.get("aura", false)):
-		hand_col = Color("#8B5BD6")
-		var dark_glow: Color = Color("#31185E")
-		dark_glow.a = 0.65
-		draw_circle(Vector2(-19, body_y + 2), 9.0, dark_glow)
-		draw_circle(Vector2(19, body_y + 2), 9.0, dark_glow)
-	if not use_portrait:
-		draw_circle(Vector2(-18.0, body_y + 2.0), 5.5, hand_col)
-		draw_circle(Vector2(18.0, body_y + 2.0), 5.5, hand_col)
-	var hand_r: Vector2 = Vector2(18.0, body_y + 2.0)
-	var hand_l: Vector2 = Vector2(-18.0, body_y + 2.0)
+	# Чубрик: тело рисуется всегда, руки — только в слоте [1] «Борьба».
+	var atk_total: float = 0.30 if (active_slot == "fruit" and current_fruit == "ice") else (0.32 if active_slot == "sword" else 0.27)
+	var base: Vector2 = Vector2(0.0, body_y + 18.0)
+	ChubrikVisuals.draw_chubrik(self, base, 1.0, selected_hero, facing, bob_time, active_slot, combo_index, attack_anim, atk_total, hit_flash)
 	var fwd: Vector2 = facing if facing.length() > 0.1 else Vector2.RIGHT
+	fwd = fwd.normalized()
 	var side: Vector2 = Vector2(-fwd.y, fwd.x)
+	var hand_r: Vector2 = Vector2(19.0, body_y + 2.0)
+	var hand_l: Vector2 = Vector2(-19.0, body_y + 2.0)
 	if active_slot == "sword" and equipped_sword != "":
-		# Клинок из SwordData: форма и цвет зависят от купленного меча.
 		var sdata: Dictionary = SwordData.sword(equipped_sword)
 		var scol: Color = sdata.get("color", Color("#E8F4FF")) as Color
 		match equipped_sword:
@@ -1169,29 +1108,34 @@ func _draw() -> void:
 				draw_line(hand_r, hand_r + fwd * s_len + side * 6.0, scol, 4.4, true)
 				draw_line(hand_r, hand_r + fwd * s_len + side * 8.0, scol.lightened(0.4), 1.6, true)
 				draw_line(hand_r - side * 5.0, hand_r + side * 5.0, Color("#F2B84B"), 2.5, true)
-		# Плод в руке — единый процедурный рендерер.
 	elif active_slot == "fruit" and current_fruit == "ice":
-		# Ледяной кристальный трезубец #7CE8FF / #E6FBFF.
 		_draw_trident(hand_r, fwd, side, 50.0 + float(weapon_level) * 1.5, Color("#7CE8FF"), Color("#E6FBFF"))
 	elif active_slot == "fruit" and current_fruit != "":
-		FruitVisuals.draw_fruit_icon(self, current_fruit, Vector2(-20.0, body_y + 2.0), 34.0, bob_time)
-	else:
-		# Режим борьбы: обмотки на кулаках без оружия.
+		FruitVisuals.draw_fruit_icon(self, current_fruit, Vector2(-21.0, body_y + 2.0), 34.0, bob_time)
+	elif active_slot == "fight":
+		# Слот [1] «Борьба»: руки чубрика с выпадами на 1/2/3 ударах комбо.
+		var l_c: Vector2 = Vector2(-20.0, body_y + 2.0)
+		var r_c: Vector2 = Vector2(20.0, body_y + 2.0)
+		var st: float = 0.0
+		if attack_anim > 0.0:
+			var prog: float = 1.0 - clampf(attack_anim / 0.27, 0.0, 1.0)
+			st = sin(prog * PI)
+			if combo_index == 1:
+				l_c += fwd * (18.0 * st) + side * (5.0 * st)
+			elif combo_index == 2:
+				r_c += fwd * (23.0 * st) - side * (5.0 * st)
+				l_c += fwd * (9.0 * st)
+			else:
+				r_c += fwd * (18.0 * st)
+				l_c += fwd * (4.0 * st)
 		var wrap_col: Color = Color("#E8D2B0") if not is_akari else Color("#FFD9C4")
-		draw_arc(hand_r, 9.0, 0.0, TAU, 12, wrap_col, 3.4, true)
-		draw_arc(hand_l, 9.0, 0.0, TAU, 12, wrap_col, 3.4, true)
-		draw_circle(hand_r, 5.2, hand_col)
-		draw_circle(hand_l, 5.2, hand_col)
+		draw_arc(r_c, 8.0, 0.0, TAU, 12, wrap_col, 3.0, true)
+		draw_arc(l_c, 8.0, 0.0, TAU, 12, wrap_col, 3.0, true)
+		draw_circle(r_c, 4.6, skin_col)
+		draw_circle(l_c, 4.6, skin_col)
 	# Визуал удара.
 	if attack_anim > 0.0:
-		var anim_total: float = 0.36
-		if active_slot == "fruit" and current_fruit == "ice":
-			anim_total = 0.30
-		elif active_slot == "sword":
-			anim_total = 0.32
-		elif active_slot == "fight":
-			anim_total = 0.27
-		var progress: float = 1.0 - clampf(attack_anim / anim_total, 0.0, 1.0)
+		var progress: float = 1.0 - clampf(attack_anim / atk_total, 0.0, 1.0)
 		var col: Color = accent_col.lightened(0.45)
 		if active_slot == "fruit" and current_fruit == "ice":
 			col = Color("#7CE8FF")
@@ -1204,8 +1148,6 @@ func _draw() -> void:
 		col.a = clampf(attack_anim * 3.2, 0.0, 0.9)
 		var radius: float = 55.0 + progress * 42.0
 		draw_arc(Vector2(0.0, body_y), radius, facing.angle() - 1.1, facing.angle() + 1.1, 20, col, 7.0, true)
-
-
 func _draw_trident(hand: Vector2, fwd: Vector2, side: Vector2, shaft_len: float, col_a: Color, col_b: Color) -> void:
 	# Древко и трёхзубая кристальная головка.
 	var glow: Color = col_a

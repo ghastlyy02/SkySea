@@ -1,16 +1,16 @@
 ; Engine configuration file.
-; Tyan Fruits — 2D top-down action RPG для Godot 4.3.
+; Sable Fruits — 2D top-down action RPG для Godot 4.3.
 
 config_version=5
 
 [application]
 
-config/name="Tyan Fruits"
-config/description="Tyan Fruits — 2D top-down action RPG Первого моря"
+config/name="Sable Fruits"
+config/description="Sable Fruits — 2D top-down action RPG Первого моря"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
-config/icon="res://assets/logo.png"
-boot_splash/bg_color=Color(0.968627, 0.984314, 1, 1)
+config/icon="res://assets/icon.png"
+boot_splash/bg_color=Color(0.039216, 0.043137, 0.054902, 1)
 boot_splash/show_image=true
 boot_splash/image="res://assets/logo.png"
 boot_splash/fullsize=false

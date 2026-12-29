@@ -1,0 +1,901 @@
+class_name NetManager
+extends Node2D
+
+## Онлайн-модуль Sable Fruits на Godot 4 MultiplayerAPI (ENet / WebSocket):
+## хост/вход по IP:порт или коду комнаты, синхронизация позиции, чубрика,
+## активного слота, ударов/скиллов, PvP и чата на 15 Гц с интерполяцией.
+## Оффлайн по умолчанию: 3 живых NPC-соперника «Охотник морей», PvP-пилюля
+## с 5-секундным отсчётом, выключение через 8 с после боя, раздельные
+## Баунти (Пираты) / Честь (Моряки), звания, бонус 0..+20%, чат и облачка.
+
+const SYNC_RATE := 15.0
+const PVP_COUNTDOWN := 5.0
+const PVP_COMBAT_LINGER := 8.0
+const SPEECH_TIME := 3.5
+const NET_PORT_DEFAULT := 29100
+
+var game: SkySeaMain = null
+var time: float = 0.0
+var online: bool = false
+var is_host: bool = false
+var port: int = NET_PORT_DEFAULT
+var room_code: String = ""
+var local_peer_id: int = 1
+
+var rivals: Array[Dictionary] = []
+var remote_players: Dictionary = {}
+
+var player_pvp_active: bool = false
+var player_pvp_countdown: float = 0.0
+var combat_time_left: float = 0.0
+var duel_wins: int = 0
+var duel_total: int = 3
+var bounty: int = 0
+var honor: int = 0
+
+var chat_lines: Array[Dictionary] = []
+var active_chat_tab: String = "general"
+var player_speech: String = ""
+var player_speech_until: float = 0.0
+var rival_speech: Dictionary = {}
+var _sync_timer: float = 0.0
+var _pvp_hint_cd: float = 0.0
+var _font: Font = null
+
+
+func _ready() -> void:
+	_font = ThemeDB.fallback_font
+	z_index = 12
+	multiplayer.connected_to_server.connect(_on_connected_to_server)
+	multiplayer.connection_failed.connect(_on_connection_failed)
+	multiplayer.server_disconnected.connect(_on_server_disconnected)
+	multiplayer.peer_connected.connect(_on_peer_connected)
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+
+
+func setup(main_ref: SkySeaMain) -> void:
+	game = main_ref
+	if _font == null:
+		_font = ThemeDB.fallback_font
+	_spawn_rivals()
+	set_process(true)
+	queue_redraw()
+
+
+func _spawn_rivals() -> void:
+	rivals.clear()
+	if game == null or game.player == null:
+		return
+	var ppos: Vector2 = game.player.global_position
+	var offsets: Array[Vector2] = [Vector2(230.0, 70.0), Vector2(-210.0, 150.0), Vector2(120.0, -190.0)]
+	var names: Array[String] = ["Охотник морей", "Охотник морей", "Охотник морей"]
+	for i in range(3):
+		var spawn_p: Vector2 = ppos + offsets[i]
+		if game.has_method("nearest_safe_point"):
+			spawn_p = game.nearest_safe_point(spawn_p, false)
+		rivals.append({
+			"id": i + 1,
+			"net_id": -(i + 1),
+			"name": names[i],
+			"level": 2 + i,
+			"pos": spawn_p,
+			"home": spawn_p,
+			"dir": Vector2.RIGHT,
+			"hero_id": "akari" if i % 2 == 1 else "izumi",
+			"hp": 160.0 + float(i) * 45.0,
+			"max_hp": 160.0 + float(i) * 45.0,
+			"pvp_active": false,
+			"pvp_countdown": 0.0,
+			"attack_cd": 1.0,
+			"attack_anim": 0.0,
+			"combo": 0,
+			"dead": false,
+			"respawn": 0.0,
+			"wander_t": float(i) * 1.7,
+			"flash": 0.0,
+			"rank": "Охотник морей"
+		})
+
+
+func _process(delta: float) -> void:
+	time += delta
+	if _pvp_hint_cd > 0.0:
+		_pvp_hint_cd = maxf(0.0, _pvp_hint_cd - delta)
+	if game == null or game.player == null:
+		return
+	var p: Player = game.player
+	if not game.game_started:
+		return
+	# --- PvP-пилюля: 5-секундный отсчёт ---
+	if player_pvp_countdown > 0.0:
+		player_pvp_countdown = maxf(0.0, player_pvp_countdown - delta)
+		if player_pvp_countdown <= 0.0 and not player_pvp_active:
+			player_pvp_active = true
+			combat_time_left = PVP_COMBAT_LINGER
+			if game.hud != null:
+				game.hud.toast("PvP включён! Соперники рядом активировали ответный PvP")
+				game.hud.queue_redraw()
+	if player_pvp_active:
+		if combat_time_left > 0.0:
+			combat_time_left = maxf(0.0, combat_time_left - delta)
+			if combat_time_left <= 0.0:
+				player_pvp_active = false
+				player_pvp_countdown = 0.0
+				for r in rivals:
+					r["pvp_active"] = false
+					r["pvp_countdown"] = 0.0
+				if game.hud != null:
+					game.hud.toast("PvP выключен: 8 секунд без боя")
+					game.hud.queue_redraw()
+	# Речевое облачко игрока живёт 3.5 с.
+	if player_speech != "" and time > player_speech_until:
+		player_speech = ""
+	if not online:
+		_update_rivals(delta)
+	# --- Сетевая синхронизация 15 Гц ---
+	_sync_timer += delta
+	if _sync_timer >= 1.0 / SYNC_RATE:
+		_sync_timer = 0.0
+		if online and _has_peers():
+			rpc_state.rpc(p.global_position, p.selected_hero, p.active_slot, p.facing, player_pvp_active, p.combo_index)
+	# Интерполяция удалённых игроков.
+	for key in remote_players.keys():
+		var rp: Dictionary = remote_players[key] as Dictionary
+		var cur: Vector2 = rp.get("pos", Vector2.ZERO) as Vector2
+		var tgt: Vector2 = rp.get("target_pos", cur) as Vector2
+		var npos: Vector2 = cur.lerp(tgt, clampf(delta * 11.0, 0.0, 1.0))
+		rp["pos"] = npos
+		remote_players[key] = rp
+	queue_redraw()
+
+
+func _has_peers() -> bool:
+	var peer: MultiplayerPeer = multiplayer.multiplayer_peer
+	if peer == null or peer is OfflineMultiplayerPeer:
+		return false
+	return not multiplayer.get_peers().is_empty()
+
+
+# ---------------------------------------------------------------------------
+# Онлайн: хост / вход / отключение
+# ---------------------------------------------------------------------------
+
+static func code_to_port(code: String) -> int:
+	var digits: String = ""
+	for i in range(code.length()):
+		var ch: String = code.substr(i, 1)
+		if ch >= "0" and ch <= "9":
+			digits += ch
+	if digits == "":
+		return NET_PORT_DEFAULT
+	return NET_PORT_DEFAULT + (digits.to_int() % 900)
+
+
+func port_to_code(p: int) -> String:
+	return "%04d" % maxi(0, p - NET_PORT_DEFAULT + 1)
+
+
+func host_game(wanted_port: int = NET_PORT_DEFAULT) -> String:
+	disconnect_game()
+	var peer: ENetMultiplayerPeer = ENetMultiplayerPeer.new()
+	var err: int = peer.create_server(wanted_port, 8)
+	if err != OK:
+		var ws: WebSocketMultiplayerPeer = WebSocketMultiplayerPeer.new()
+		err = ws.create_server(wanted_port)
+		if err != OK:
+			return "Не удалось открыть комнату на порту %d" % wanted_port
+		multiplayer.multiplayer_peer = ws
+	else:
+		multiplayer.multiplayer_peer = peer
+	online = true
+	is_host = true
+	port = wanted_port
+	room_code = port_to_code(wanted_port)
+	local_peer_id = 1
+	add_chat("Система", "Комната создана. Код: %s (порт %d)" % [room_code, wanted_port])
+	return ""
+
+
+func join_game(address: String, wanted_port: int = 0) -> String:
+	disconnect_game()
+	var addr: String = address.strip_edges()
+	if addr == "":
+		return "Введите IP:порт или код комнаты"
+	if addr.begins_with("ws://") or addr.begins_with("wss://"):
+		var ws: WebSocketMultiplayerPeer = WebSocketMultiplayerPeer.new()
+		var werr: int = ws.create_client(addr)
+		if werr != OK:
+			return "Не удалось подключиться к WebSocket-серверу"
+		multiplayer.multiplayer_peer = ws
+		online = true
+		is_host = false
+		room_code = addr
+		add_chat("Система", "Подключение к %s..." % addr)
+		return ""
+	var ip: String = addr
+	var p: int = wanted_port
+	if addr.find(":") >= 0:
+		var parts: PackedStringArray = addr.split(":")
+		ip = parts[0]
+		if parts.size() > 1 and parts[1].is_valid_int():
+			p = parts[1].to_int()
+	elif p <= 0:
+		if addr.is_valid_int():
+			p = code_to_port(addr)
+			ip = "127.0.0.1"
+			room_code = addr
+		else:
+			ip = addr
+			p = NET_PORT_DEFAULT
+	if p <= 0:
+		p = NET_PORT_DEFAULT
+	var peer: ENetMultiplayerPeer = ENetMultiplayerPeer.new()
+	var err: int = peer.create_client(ip, p)
+	if err != OK:
+		multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+		online = false
+		return "Не удалось подключиться к %s:%d" % [ip, p]
+	multiplayer.multiplayer_peer = peer
+	online = true
+	is_host = false
+	port = p
+	if room_code == "":
+		room_code = port_to_code(p)
+	add_chat("Система", "Подключение к %s:%d..." % [ip, p])
+	return ""
+
+
+func disconnect_game() -> void:
+	var peer: MultiplayerPeer = multiplayer.multiplayer_peer
+	if peer != null and not (peer is OfflineMultiplayerPeer):
+		peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	online = false
+	is_host = false
+	remote_players.clear()
+	player_pvp_active = false
+	player_pvp_countdown = 0.0
+	combat_time_left = 0.0
+
+
+func _on_connected_to_server() -> void:
+	local_peer_id = multiplayer.get_unique_id()
+	add_chat("Система", "Подключено к комнате %s" % room_code)
+	if game != null and game.hud != null:
+		game.hud.toast("Онлайн: подключено к комнате %s" % room_code)
+
+
+func _on_connection_failed() -> void:
+	online = false
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	add_chat("Система", "Не удалось подключиться к комнате")
+	if game != null and game.hud != null:
+		game.hud.toast("Онлайн: не удалось подключиться")
+
+
+func _on_server_disconnected() -> void:
+	online = false
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	remote_players.clear()
+	add_chat("Система", "Соединение с хостом потеряно")
+	if game != null and game.hud != null:
+		game.hud.toast("Онлайн: соединение потеряно")
+
+
+func _on_peer_connected(id: int) -> void:
+	if is_host and game != null and game.player != null:
+		var p: Player = game.player
+		var nick: String = "Игрок %d" % id
+		if game.accounts != null:
+			nick = game.accounts.active_nick()
+		rpc_welcome.rpc_id(id, nick, bounty, honor)
+		add_chat("Система", "Игрок %d подключился" % id)
+
+
+func _on_peer_disconnected(id: int) -> void:
+	remote_players.erase(id)
+	add_chat("Система", "Игрок %d отключился" % id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func rpc_welcome(nick: String, host_bounty: int, host_honor: int) -> void:
+	local_peer_id = multiplayer.get_unique_id()
+	add_chat("Система", "Добро пожаловать, %s! Хост: Баунти %d / Честь %d" % [nick, host_bounty, host_honor])
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func rpc_state(pos: Vector2, hero_id: String, active_slot: String, facing: Vector2, pvp: bool, combo: int) -> void:
+	var sender: int = multiplayer.get_remote_sender_id()
+	var rp: Dictionary = remote_players.get(sender, {}) as Dictionary
+	if rp.is_empty():
+		rp = {"pos": pos, "target_pos": pos, "hero_id": hero_id, "slot": active_slot, "facing": facing, "pvp": pvp, "combo": combo, "name": "Игрок %d" % sender, "speech": "", "speech_until": 0.0}
+	else:
+		rp["target_pos"] = pos
+		rp["hero_id"] = hero_id
+		rp["slot"] = active_slot
+		rp["facing"] = facing
+		rp["pvp"] = pvp
+		rp["combo"] = combo
+	remote_players[sender] = rp
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_chat(sender_name: String, text: String) -> void:
+	var sid: int = multiplayer.get_remote_sender_id()
+	add_chat(sender_name, text)
+	var rp: Dictionary = remote_players.get(sid, {}) as Dictionary
+	if not rp.is_empty():
+		rp["name"] = sender_name
+		rp["speech"] = text
+		rp["speech_until"] = time + SPEECH_TIME
+		remote_players[sid] = rp
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_hit_fx(pos: Vector2, color: Color, radius: float, dmg: float) -> void:
+	if game != null and game.fx != null:
+		game.fx.spawn_ring(pos, color, radius, 0.32)
+		game.fx.spawn_burst(pos, color, 10, 190.0)
+		game.fx.spawn_damage(pos + Vector2(0.0, -40.0), dmg, Color("#FFE680"), false, true)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_request_damage(dmg: float, origin: Vector2) -> void:
+	if game == null or game.player == null:
+		return
+	if not player_pvp_active or not can_pvp_at(game.player.global_position):
+		return
+	if game.is_peaceful_world(game.player.global_position):
+		return
+	combat_time_left = PVP_COMBAT_LINGER
+	game.fx.spawn_damage(game.player.global_position + Vector2(0.0, -42.0), dmg, Color("#FF7B7B"), false)
+	game.player.take_damage(dmg, origin)
+
+
+# ---------------------------------------------------------------------------
+# PvP: пилюля, мирная зона, соперники, победы, баунти/честь
+# ---------------------------------------------------------------------------
+
+func can_pvp_at(pos: Vector2) -> bool:
+	if game == null:
+		return false
+	if game.has_method("is_peaceful_world") and game.is_peaceful_world(pos):
+		return false
+	return true
+
+
+func toggle_player_pvp() -> void:
+	if game == null or game.player == null:
+		return
+	if player_pvp_active:
+		if combat_time_left > 0.0:
+			if game.hud != null:
+				game.hud.toast("Нельзя выключить PvP во время боя")
+			return
+		player_pvp_active = false
+		player_pvp_countdown = 0.0
+		if game.hud != null:
+			game.hud.toast("PvP выключен")
+		return
+	if player_pvp_countdown > 0.0:
+		player_pvp_countdown = 0.0
+		if game.hud != null:
+			game.hud.toast("Отсчёт PvP отменён")
+		return
+	if not can_pvp_at(game.player.global_position):
+		if game.hud != null:
+			game.hud.toast("Здесь мирная зона — PvP недоступен")
+		return
+	player_pvp_countdown = PVP_COUNTDOWN
+	player_pvp_active = false
+	# Ближайшие оффлайн-соперники отвечают встречным 5-секундным отсчётом.
+	if not online:
+		var ppos: Vector2 = game.player.global_position
+		for r in rivals:
+			if bool(r.get("dead", false)):
+				continue
+			if _rpos(r).distance_to(ppos) < 520.0:
+				r["pvp_active"] = false
+				r["pvp_countdown"] = PVP_COUNTDOWN
+	if game.hud != null:
+		game.hud.toast("PvP включится через 5 секунд...")
+		game.hud.queue_redraw()
+
+
+func player_pvp_status_text() -> String:
+	if player_pvp_active:
+		return "PvP"
+	if player_pvp_countdown > 0.0:
+		return "PvP через %d..." % int(ceil(player_pvp_countdown))
+	return "PvP"
+
+
+func in_combat() -> bool:
+	return player_pvp_active and combat_time_left > 0.0
+
+
+func combat_banner_text() -> String:
+	if not in_combat() or game == null or game.player == null:
+		return ""
+	var who: String = "Баунти" if game.player.faction == "Пират" else "Честь"
+	return "В бою — %s под угрозой" % who
+
+
+func bounty_rank(value: int) -> String:
+	if value >= 1500:
+		return "Легенда океана"
+	if value >= 800:
+		return "Гроза морей"
+	if value >= 350:
+		return "Морской волк"
+	if value >= 120:
+		return "Пират-наёмник"
+	if value >= 40:
+		return "Юнга-пират"
+	return "Новичок моря"
+
+
+func honor_rank(value: int) -> String:
+	if value >= 1500:
+		return "Адмирал флота"
+	if value >= 800:
+		return "Капитан"
+	if value >= 350:
+		return "Штурман"
+	if value >= 120:
+		return "Матрос"
+	if value >= 40:
+		return "Вахтенный"
+	return "Юнга"
+
+
+func player_rank_title() -> String:
+	if game == null or game.player == null:
+		return "Новичок моря"
+	if game.player.faction == "Пират":
+		return bounty_rank(bounty)
+	return honor_rank(honor)
+
+
+func pvp_bonus() -> float:
+	return clampf(float(bounty + honor) * 0.0001, 0.0, 0.20)
+
+
+func pvp_bonus_percent() -> int:
+	return int(round(pvp_bonus() * 100.0))
+
+
+func _rpos(r: Dictionary) -> Vector2:
+	return r.get("pos", Vector2.ZERO) as Vector2
+
+
+func _update_rivals(delta: float) -> void:
+	if game == null or game.player == null:
+		return
+	var p: Player = game.player
+	var ppos: Vector2 = p.global_position
+	for r in rivals:
+		if float(r.get("flash", 0.0)) > 0.0:
+			r["flash"] = maxf(0.0, float(r.get("flash", 0.0)) - delta * 4.0)
+		if float(r.get("attack_anim", 0.0)) > 0.0:
+			r["attack_anim"] = maxf(0.0, float(r.get("attack_anim", 0.0)) - delta)
+		if bool(r.get("dead", false)):
+			r["respawn"] = float(r.get("respawn", 0.0)) - delta
+			if float(r.get("respawn", 0.0)) <= 0.0:
+				r["dead"] = false
+				r["hp"] = float(r.get("max_hp", 160.0))
+				r["pos"] = r.get("home", ppos) as Vector2
+				r["pvp_active"] = false
+				r["pvp_countdown"] = 0.0
+			continue
+		if float(r.get("pvp_countdown", 0.0)) > 0.0:
+			r["pvp_countdown"] = maxf(0.0, float(r.get("pvp_countdown", 0.0)) - delta)
+			if float(r.get("pvp_countdown", 0.0)) <= 0.0:
+				r["pvp_active"] = true
+		var rpos: Vector2 = _rpos(r)
+		var rdir: Vector2 = r.get("dir", Vector2.RIGHT) as Vector2
+		var to_p: Vector2 = ppos - rpos
+		var dist: float = to_p.length()
+		var rival_pvp: bool = bool(r.get("pvp_active", false)) and player_pvp_active and not game.is_peaceful_world(rpos) and not game.is_peaceful_world(ppos)
+		if rival_pvp:
+			# Соперник преследует игрока и бьёт в PvP.
+			if dist > 4.0:
+				rdir = to_p / dist
+				if dist > 74.0:
+					rpos += rdir * minf(120.0, dist - 60.0) * delta
+			r["attack_cd"] = float(r.get("attack_cd", 1.0)) - delta
+			if dist < 92.0 and float(r.get("attack_cd", 0.0)) <= 0.0:
+				r["attack_cd"] = 1.15
+				r["attack_anim"] = 0.28
+				r["combo"] = (int(r.get("combo", 0)) + 1) % 3
+				combat_time_left = PVP_COMBAT_LINGER
+				var dmg: float = (11.0 + float(r.get("level", 2)) * 1.7) * (1.0 + pvp_bonus() * 0.5)
+				game.fx.spawn_slash(rpos + rdir * 22.0, rdir.angle(), Color("#FF8A72"), 88.0, 1.15, 0.22)
+				p.take_damage(dmg, rpos)
+		else:
+			# Мирное патрулирование вокруг дома.
+			r["wander_t"] = float(r.get("wander_t", 0.0)) + delta
+			var home: Vector2 = r.get("home", rpos) as Vector2
+			if rpos.distance_to(home) > 260.0:
+				rdir = (home - rpos).normalized()
+			else:
+				var wt: float = float(r.get("wander_t", 0.0))
+				if int(wt) % 3 == 0:
+					rdir = Vector2(cos(wt * 1.1 + float(r.get("id", 1))), sin(wt * 0.9 + float(r.get("id", 1))))
+					if rdir.length() > 0.1:
+						rdir = rdir.normalized()
+			if not game.is_on_land(rpos + rdir * 42.0):
+				rpos += rdir * 34.0 * delta
+				if rpos.distance_to(home) > 290.0:
+					rdir = (home - rpos).normalized()
+				else:
+					r["dir"] = -rdir
+		r["pos"] = rpos
+		r["dir"] = rdir
+		# Автовыключение PvP соперника, если бой затих.
+		if bool(r.get("pvp_active", false)) and (not player_pvp_active or combat_time_left <= 0.0):
+			if combat_time_left <= 0.5:
+				r["pvp_active"] = false
+
+
+func hit_rivals_circle(center: Vector2, radius: float, damage: float, source_slot: String) -> bool:
+	var any: bool = false
+	for r in rivals:
+		if bool(r.get("dead", false)):
+			continue
+		var rr: float = radius + 26.0
+		if _rpos(r).distance_squared_to(center) <= rr * rr:
+			if _try_hit_rival(r, damage, source_slot, _rpos(r) - center):
+				any = true
+	return any
+
+
+func hit_rivals_cone(origin: Vector2, dir: Vector2, radius: float, half_angle: float, damage: float, source_slot: String) -> bool:
+	var any: bool = false
+	var d: Vector2 = dir
+	if d.length() < 0.05:
+		d = Vector2.RIGHT
+	d = d.normalized()
+	for r in rivals:
+		if bool(r.get("dead", false)):
+			continue
+		var to_r: Vector2 = _rpos(r) - origin
+		var dist: float = to_r.length() - 26.0
+		if dist > radius:
+			continue
+		if dist > 32.0 and absf(d.angle_to(to_r)) > half_angle:
+			continue
+		if _try_hit_rival(r, damage, source_slot, to_r):
+			any = true
+	return any
+
+
+func hit_rivals_segment(a: Vector2, b: Vector2, width: float, damage: float, source_slot: String) -> bool:
+	var any: bool = false
+	var ab: Vector2 = b - a
+	var len_sq: float = maxf(ab.length_squared(), 0.001)
+	for r in rivals:
+		if bool(r.get("dead", false)):
+			continue
+		var rp: Vector2 = _rpos(r)
+		var t: float = clampf((rp - a).dot(ab) / len_sq, 0.0, 1.0)
+		var closest: Vector2 = a + ab * t
+		if rp.distance_to(closest) <= width + 26.0:
+			if _try_hit_rival(r, damage, source_slot, rp - closest):
+				any = true
+	return any
+
+
+func _try_hit_rival(r: Dictionary, damage: float, source_slot: String, push_dir: Vector2) -> bool:
+	if game == null or game.player == null:
+		return false
+	var rpos: Vector2 = _rpos(r)
+	if not player_pvp_active or not bool(r.get("pvp_active", false)):
+		if _pvp_hint_cd <= 0.0:
+			_pvp_hint_cd = 2.2
+			if game.hud != null:
+				game.hud.toast("Включите PvP-пилюлю — и соперник ответит тем же")
+		return false
+	if not can_pvp_at(rpos) or not can_pvp_at(game.player.global_position):
+		if _pvp_hint_cd <= 0.0:
+			_pvp_hint_cd = 2.2
+			if game.hud != null:
+				game.hud.toast("Мирная зона: PvP-урон запрещён")
+		return false
+	var final_dmg: float = damage * (1.0 + pvp_bonus())
+	r["hp"] = maxf(0.0, float(r.get("hp", 100.0)) - final_dmg)
+	r["flash"] = 1.0
+	r["pos"] = rpos + (push_dir.normalized() * 8.0 if push_dir.length() > 0.1 else Vector2.ZERO)
+	combat_time_left = PVP_COMBAT_LINGER
+	if game.fx != null:
+		var fcol: Color = Color("#FFE680") if source_slot == "fight" else Color("#7CE8FF")
+		game.fx.spawn_burst(rpos + Vector2(0.0, -28.0), fcol, 6, 170.0)
+		game.fx.spawn_damage(rpos + Vector2(0.0, -64.0), final_dmg, Color("#FFE680"), false, source_slot != "fight")
+	if online and _has_peers():
+		rpc_hit_fx.rpc(rpos, Color("#FFE680"), 74.0, final_dmg)
+	if float(r.get("hp", 0.0)) <= 0.0:
+		_defeat_rival(r)
+	return true
+
+
+func _defeat_rival(r: Dictionary) -> void:
+	r["dead"] = true
+	r["respawn"] = 5.0
+	r["pvp_active"] = false
+	r["pvp_countdown"] = 0.0
+	if game == null or game.player == null:
+		return
+	var gain: int = 55 + int(r.get("level", 2)) * 8
+	var is_pirate: bool = game.player.faction == "Пират"
+	if is_pirate:
+		bounty += gain
+	else:
+		honor += gain
+	var coins_gain: int = 24 + int(r.get("level", 2)) * 4
+	game.player.add_coins(coins_gain)
+	duel_wins = mini(duel_total, duel_wins + 1)
+	if duel_wins >= duel_total:
+		var bonus_gain: int = gain * 2
+		if is_pirate:
+			bounty += bonus_gain
+			honor += bonus_gain / 3
+		else:
+			honor += bonus_gain
+			bounty += bonus_gain / 3
+		game.player.add_coins(80)
+		if game.hud != null:
+			game.hud.toast("Победы %d/%d! %s +%d · монеты +80" % [duel_total, duel_total, "Баунти" if is_pirate else "Честь", bonus_gain])
+		duel_wins = 0
+		combat_time_left = 0.0
+	elif game.hud != null:
+		game.hud.toast("Победа %d/%d · %s +%d · монеты +%d" % [duel_wins, duel_total, "Баунти" if is_pirate else "Честь", gain, coins_gain])
+	if game.fx != null:
+		game.fx.spawn_ring(_rpos(r), Color("#FFE680"), 140.0, 0.5)
+		game.fx.spawn_burst(_rpos(r), Color("#FFD36E"), 22, 250.0)
+	game.save_game()
+
+
+func hit_remote_players_cone(origin: Vector2, dir: Vector2, radius: float, half_angle: float, damage: float) -> void:
+	if not online or not player_pvp_active:
+		return
+	var d: Vector2 = dir
+	if d.length() < 0.05:
+		d = Vector2.RIGHT
+	d = d.normalized()
+	for key in remote_players.keys():
+		var rp: Dictionary = remote_players[key] as Dictionary
+		if not bool(rp.get("pvp", false)):
+			continue
+		var rpos: Vector2 = rp.get("pos", Vector2.ZERO) as Vector2
+		if not can_pvp_at(rpos):
+			continue
+		var to_r: Vector2 = rpos - origin
+		if to_r.length() - 26.0 > radius:
+			continue
+		if to_r.length() > 32.0 and absf(d.angle_to(to_r)) > half_angle:
+			continue
+		var final_dmg: float = damage * (1.0 + pvp_bonus())
+		combat_time_left = PVP_COMBAT_LINGER
+		rpc_request_damage.rpc_id(int(key), final_dmg, origin)
+		if game.fx != null:
+			game.fx.spawn_burst(rpos + Vector2(0.0, -28.0), Color("#FFE680"), 8, 190.0)
+			game.fx.spawn_damage(rpos + Vector2(0.0, -60.0), final_dmg, Color("#FFE680"), false, true)
+
+
+# ---------------------------------------------------------------------------
+# Чат, рейтинг, облачка
+# ---------------------------------------------------------------------------
+
+func quick_phrases() -> Array[String]:
+	return ["Привет!", "Го в PvP?", "Хороший бой!", "Помогите!", "Красивое море"]
+
+
+func add_chat(sender: String, text: String, channel: String = "general") -> void:
+	var clean: String = text.strip_edges()
+	if clean == "":
+		return
+	chat_lines.append({"sender": sender, "text": clean, "channel": channel, "t": 0.0, "born": time})
+	if chat_lines.size() > 30:
+		chat_lines.pop_front()
+	if game != null and game.hud != null:
+		game.hud.queue_redraw()
+
+
+func send_chat(text: String) -> void:
+	var clean: String = text.strip_edges()
+	if clean == "":
+		return
+	var sender: String = "Игрок"
+	if game != null and game.accounts != null and game.accounts.is_logged_in():
+		sender = game.accounts.active_nick()
+	add_chat(sender, clean)
+	say(clean)
+	if online and _has_peers():
+		rpc_chat.rpc(sender, clean)
+
+
+func say(text: String) -> void:
+	player_speech = text.strip_edges()
+	player_speech_until = time + SPEECH_TIME
+	queue_redraw()
+
+
+func rating_entries(kind: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var pname: String = "Игрок"
+	if game != null and game.accounts != null and game.accounts.is_logged_in():
+		pname = game.accounts.active_nick()
+	var is_pirate: bool = game != null and game.player != null and game.player.faction == "Пират"
+	var my_val: int = bounty if kind == "bounty" else honor
+	var my_title: String = bounty_rank(bounty) if kind == "bounty" else honor_rank(honor)
+	out.append({"name": pname, "value": my_val, "title": my_title, "is_player": true})
+	var rival_vals: Array[int] = [86, 54, 132] if kind == "bounty" else [64, 118, 42]
+	for i in range(rivals.size()):
+		var r: Dictionary = rivals[i]
+		var val: int = rival_vals[i % rival_vals.size()]
+		var title: String = bounty_rank(val) if kind == "bounty" else honor_rank(val)
+		out.append({"name": String(r.get("name", "Охотник морей")), "value": val, "title": title, "is_player": false})
+	for key in remote_players.keys():
+		var rp: Dictionary = remote_players[key] as Dictionary
+		out.append({"name": String(rp.get("name", "Игрок")), "value": 0, "title": "Новичок моря" if kind == "bounty" else "Юнга", "is_player": false})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.get("value", 0)) > int(b.get("value", 0)))
+	return out
+
+
+func to_save_dict() -> Dictionary:
+	return {
+		"bounty": bounty,
+		"honor": honor,
+		"duel_wins": duel_wins
+	}
+
+
+func apply_save_dict(data: Dictionary) -> void:
+	bounty = maxi(0, int(data.get("bounty", 0)))
+	honor = maxi(0, int(data.get("honor", 0)))
+	duel_wins = clampi(int(data.get("duel_wins", 0)), 0, duel_total - 1)
+	player_pvp_active = false
+	player_pvp_countdown = 0.0
+	combat_time_left = 0.0
+
+
+# ---------------------------------------------------------------------------
+# Отрисовка мира: соперники, удалённые игроки, пилюли PvP и облачка
+# ---------------------------------------------------------------------------
+
+func _draw_pill(center: Vector2, text: String, bg: Color, fg: Color, fs: int = 12) -> void:
+	var fnt: Font = _font if _font != null else ThemeDB.fallback_font
+	var tw: float = fnt.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
+	var r: Rect2 = Rect2(center.x - tw * 0.5 - 12.0, center.y - 11.0, tw + 24.0, 22.0)
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.set_corner_radius_all(8)
+	sb.set_border_width_all(0)
+	draw_style_box(sb, r)
+	draw_string(fnt, Vector2(r.position.x + 12.0, r.position.y + 15.5), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, fg)
+
+
+func _draw_speech(pos: Vector2, text: String) -> void:
+	if text == "":
+		return
+	var fnt: Font = _font if _font != null else ThemeDB.fallback_font
+	var fs: int = 12
+	var tw: float = minf(220.0, fnt.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x + 8.0)
+	var lines: int = 1
+	if fnt.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x > 210.0:
+		lines = 2
+	var bh: float = 16.0 + float(lines) * 15.0
+	var r: Rect2 = Rect2(pos.x - tw * 0.5 - 10.0, pos.y - 52.0 - bh, tw + 20.0, bh)
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = Color("#0A0B0E")
+	sb.set_corner_radius_all(12)
+	sb.set_border_width_all(0)
+	draw_style_box(sb, r)
+	draw_string(fnt, Vector2(r.position.x + 10.0, r.position.y + 18.0), text, HORIZONTAL_ALIGNMENT_LEFT, tw, fs, Color("#F5F7FA"))
+
+
+func _draw_rival(r: Dictionary) -> void:
+	if bool(r.get("dead", false)):
+		return
+	var pos: Vector2 = _rpos(r)
+	var dir: Vector2 = r.get("dir", Vector2.RIGHT) as Vector2
+	var hid: String = String(r.get("hero_id", "izumi"))
+	var anim: float = float(r.get("attack_anim", 0.0))
+	var combo: int = int(r.get("combo", 0))
+	ChubrikVisuals._ellipse(self, pos + Vector2(0.0, 16.0), 22.0, 8.0, Color(0.0, 0.0, 0.0, 0.35))
+	if bool(r.get("pvp_active", false)):
+		var aura: Color = Color("#FF6B5E")
+		aura.a = 0.26 + 0.08 * sin(time * 5.0)
+		draw_arc(pos + Vector2(0.0, -22.0), 42.0, 0.0, TAU, 24, aura, 3.0, true)
+	ChubrikVisuals.draw_chubrik(self, pos + Vector2(0.0, 18.0), 1.05, hid, dir, time + float(r.get("id", 1)), "fight", combo, anim, 0.3, float(r.get("flash", 0.0)))
+	# Звание и имя.
+	var fnt: Font = _font if _font != null else ThemeDB.fallback_font
+	var label_txt: String = String(r.get("name", "Охотник морей"))
+	var nm_w: float = fnt.get_string_size(label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x
+	var nr: Rect2 = Rect2(pos.x - nm_w * 0.5 - 10.0, pos.y - 108.0, nm_w + 20.0, 20.0)
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = Color("#0A0B0E")
+	sb.set_corner_radius_all(8)
+	sb.set_border_width_all(0)
+	draw_style_box(sb, nr)
+	draw_string(fnt, Vector2(nr.position.x + 10.0, nr.position.y + 14.0), label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color("#F5F7FA"))
+	# Полоска здоровья.
+	var hpw: float = 84.0
+	var hpr: Rect2 = Rect2(pos.x - hpw * 0.5, pos.y - 84.0, hpw, 6.0)
+	var hb: StyleBoxFlat = StyleBoxFlat.new()
+	hb.bg_color = Color("#232733")
+	hb.set_corner_radius_all(4)
+	draw_style_box(hb, hpr)
+	var hp_ratio: float = clampf(float(r.get("hp", 1.0)) / maxf(1.0, float(r.get("max_hp", 1.0))), 0.0, 1.0)
+	if hp_ratio > 0.0:
+		var hf: StyleBoxFlat = StyleBoxFlat.new()
+		hf.bg_color = Color("#FF7B7B")
+		hf.set_corner_radius_all(4)
+		draw_style_box(hf, Rect2(hpr.position.x, hpr.position.y, maxf(4.0, hpw * hp_ratio), 6.0))
+	# PvP-пилюля / отсчёт.
+	if bool(r.get("pvp_active", false)):
+		_draw_pill(pos + Vector2(0.0, -128.0), "PvP", Color("#B63C3C"), Color("#F5F7FA"), 11)
+	elif float(r.get("pvp_countdown", 0.0)) > 0.0:
+		_draw_pill(pos + Vector2(0.0, -128.0), "PvP через %d..." % int(ceil(float(r.get("pvp_countdown", 0.0)))), Color("#232733"), Color("#F5F7FA"), 11)
+	# Облачко.
+	var rid: int = int(r.get("id", 0))
+	if rival_speech.has(rid):
+		var sp: Dictionary = rival_speech[rid] as Dictionary
+		if time < float(sp.get("until", 0.0)):
+			_draw_speech(pos, String(sp.get("text", "")))
+		else:
+			rival_speech.erase(rid)
+
+
+func _draw_remote_player(key: int, rp: Dictionary) -> void:
+	var pos: Vector2 = rp.get("pos", Vector2.ZERO) as Vector2
+	var hid: String = String(rp.get("hero_id", "izumi"))
+	var slot: String = String(rp.get("slot", "fight"))
+	var dir: Vector2 = rp.get("facing", Vector2.RIGHT) as Vector2
+	var combo: int = int(rp.get("combo", 0))
+	ChubrikVisuals._ellipse(self, pos + Vector2(0.0, 16.0), 22.0, 8.0, Color(0.0, 0.0, 0.0, 0.35))
+	if bool(rp.get("pvp", false)):
+		var aura: Color = Color("#FF6B5E")
+		aura.a = 0.26 + 0.08 * sin(time * 5.0)
+		draw_arc(pos + Vector2(0.0, -22.0), 42.0, 0.0, TAU, 24, aura, 3.0, true)
+	ChubrikVisuals.draw_chubrik(self, pos + Vector2(0.0, 18.0), 1.05, hid, dir, time + float(key) * 0.7, slot, combo, 0.0, 0.3, 0.0)
+	var fnt: Font = _font if _font != null else ThemeDB.fallback_font
+	var label_txt: String = String(rp.get("name", "Игрок"))
+	var nm_w: float = fnt.get_string_size(label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x
+	var nr: Rect2 = Rect2(pos.x - nm_w * 0.5 - 10.0, pos.y - 108.0, nm_w + 20.0, 20.0)
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = Color("#0A0B0E")
+	sb.set_corner_radius_all(8)
+	sb.set_border_width_all(0)
+	draw_style_box(sb, nr)
+	draw_string(fnt, Vector2(nr.position.x + 10.0, nr.position.y + 14.0), label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color("#F5F7FA"))
+	if bool(rp.get("pvp", false)):
+		_draw_pill(pos + Vector2(0.0, -128.0), "PvP", Color("#B63C3C"), Color("#F5F7FA"), 11)
+	if time < float(rp.get("speech_until", 0.0)):
+		_draw_speech(pos, String(rp.get("speech", "")))
+
+
+func _draw() -> void:
+	if game == null or game.player == null:
+		return
+	if not game.game_started:
+		return
+	if not online:
+		for r in rivals:
+			_draw_rival(r)
+	for key in remote_players.keys():
+		_draw_remote_player(int(key), remote_players[key] as Dictionary)
+	var p: Player = game.player
+	if not game.game_started:
+		return
+	var ppos: Vector2 = p.global_position
+	if player_pvp_active:
+		_draw_pill(ppos + Vector2(0.0, -126.0), "PvP", Color("#B63C3C"), Color("#F5F7FA"), 12)
+		_draw_pill(ppos + Vector2(0.0, -150.0), "%s · %d/%d" % [player_rank_title(), duel_wins, duel_total], Color("#0A0B0E"), Color("#9AA3B2"), 10)
+	elif player_pvp_countdown > 0.0:
+		_draw_pill(ppos + Vector2(0.0, -126.0), "PvP через %d..." % int(ceil(player_pvp_countdown)), Color("#232733"), Color("#F5F7FA"), 12)
+	if player_speech != "" and time <= player_speech_until:
+		_draw_speech(ppos, player_speech)
+	if in_combat():
+		var who: String = "Баунти" if p.faction == "Пират" else "Честь"
+		_draw_pill(ppos + Vector2(0.0, 39.0), "В бою — %s под угрозой · %.1f с" % [who, combat_time_left], Color("#3A1D1D"), Color("#F5F7FA"), 11)

@@ -1,7 +1,7 @@
 class_name GameHud
 extends Control
 
-## Полностью процедурный HUD Tyan Fruits: статус, компас, джойстик, боевые кнопки,
+## Полностью процедурный HUD Sable Fruits: статус, компас, джойстик, боевые кнопки,
 ## тосты и все модальные окна (выбор героини, персонаж, плоды, техники, лодки,
 ## учитель, крутильщик плодов, портал, оружейник, магазин плодов, квесты).
 
@@ -59,6 +59,29 @@ var _inv_anim_t: float = 0.0
 var _inv_tween: Tween = null
 var _inv_last_item: Dictionary = {}
 
+# --- Аккаунты, главное меню, загрузка ---
+var auth_mode: String = "register"
+var auth_nick: String = ""
+var auth_user: String = ""
+var auth_pass: String = ""
+var auth_show_pass: bool = false
+var auth_focus: String = ""
+var auth_error: String = ""
+var loading_t: float = 0.0
+var loading_done: bool = false
+var _menu_anim: Dictionary = {}
+var _slot_tex_cache: Dictionary = {}
+
+# --- Чат и онлайн ---
+var chat_open: bool = false
+var chat_tab: String = "general"
+var chat_input: String = ""
+var chat_focus: bool = false
+var online_addr: String = "127.0.0.1:29100"
+var online_code: String = ""
+var online_focus: String = ""
+var online_msg: String = ""
+
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -88,9 +111,25 @@ func open_modal(kind: String, island_id: String = "", npc_name: String = "") -> 
 		inv_search_focus = false
 		DisplayServer.virtual_keyboard_hide()
 	held_menu_open = false
+	if chat_focus:
+		_set_chat_focus(false)
+	if online_focus != "":
+		_set_online_focus("")
+	if auth_focus != "":
+		auth_focus = ""
+		DisplayServer.virtual_keyboard_hide()
 	modal_kind = kind
 	modal_island = island_id
 	modal_npc = npc_name
+	if kind == "loading":
+		loading_t = 0.0
+		loading_done = false
+	if kind == "auth":
+		auth_error = ""
+		auth_focus = ""
+		DisplayServer.virtual_keyboard_hide()
+	if kind == "menu":
+		_menu_anim.clear()
 	if kind == "inventory":
 		inv_tab = "backpack"
 		inv_filter = "all"
@@ -140,6 +179,13 @@ func close_modal() -> void:
 	inv_sel = ""
 	inv_panel_t = 0.0
 	_inv_animating = false
+	if chat_focus:
+		chat_focus = false
+		DisplayServer.virtual_keyboard_hide()
+	if online_focus != "":
+		online_focus = ""
+		DisplayServer.virtual_keyboard_hide()
+	auth_focus = ""
 	modal_kind = ""
 	modal_island = ""
 	modal_npc = ""
@@ -209,9 +255,56 @@ func _input(event: InputEvent) -> void:
 	if game == null:
 		return
 	if event is InputEventKey:
-		if modal_kind == "inventory" and inv_search_focus:
-			var ke: InputEventKey = event as InputEventKey
-			if ke.pressed and not ke.echo:
+		var ke: InputEventKey = event as InputEventKey
+		if ke.pressed and not ke.echo:
+			if modal_kind == "auth" and auth_focus != "":
+				if ke.keycode == KEY_BACKSPACE or ke.keycode == KEY_DELETE:
+					_auth_backspace()
+				elif ke.keycode == KEY_ENTER or ke.keycode == KEY_KP_ENTER:
+					_submit_auth()
+				elif ke.keycode == KEY_ESCAPE:
+					_set_auth_focus("")
+				elif ke.keycode == KEY_TAB:
+					_auth_cycle_focus()
+				elif ke.unicode >= 32:
+					_auth_type_char(String.chr(ke.unicode))
+				return
+			if chat_focus:
+				if ke.keycode == KEY_BACKSPACE or ke.keycode == KEY_DELETE:
+					if chat_input.length() > 0:
+						chat_input = chat_input.substr(0, chat_input.length() - 1)
+						queue_redraw()
+				elif ke.keycode == KEY_ENTER or ke.keycode == KEY_KP_ENTER:
+					if game.net != null and chat_input.strip_edges() != "":
+						game.net.send_chat(chat_input)
+						chat_input = ""
+					_set_chat_focus(false)
+				elif ke.keycode == KEY_ESCAPE:
+					_set_chat_focus(false)
+				elif ke.unicode >= 32 and chat_input.length() < 80:
+					chat_input += String.chr(ke.unicode)
+					queue_redraw()
+				return
+			if online_focus != "":
+				if ke.keycode == KEY_BACKSPACE or ke.keycode == KEY_DELETE:
+					if online_focus == "addr":
+						if online_addr.length() > 0:
+							online_addr = online_addr.substr(0, online_addr.length() - 1)
+					elif online_code.length() > 0:
+						online_code = online_code.substr(0, online_code.length() - 1)
+					queue_redraw()
+				elif ke.keycode == KEY_ENTER or ke.keycode == KEY_KP_ENTER or ke.keycode == KEY_ESCAPE:
+					_set_online_focus("")
+				elif ke.unicode >= 32:
+					var ch: String = String.chr(ke.unicode)
+					if online_focus == "addr":
+						if online_addr.length() < 26 and (ch == "." or ch == ":" or ch == "-" or (ch >= "0" and ch <= "9") or (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z")):
+							online_addr += ch
+					elif online_code.length() < 6 and ch >= "0" and ch <= "9":
+						online_code += ch
+					queue_redraw()
+				return
+			if modal_kind == "inventory" and inv_search_focus:
 				if ke.keycode == KEY_BACKSPACE or ke.keycode == KEY_DELETE:
 					if inv_search.length() > 0:
 						inv_search = inv_search.substr(0, inv_search.length() - 1)
@@ -253,6 +346,142 @@ func _set_inv_search_focus(on: bool) -> void:
 	else:
 		DisplayServer.virtual_keyboard_hide()
 	queue_redraw()
+
+
+func _auth_field_text(field: String) -> String:
+	if field == "nick":
+		return auth_nick
+	if field == "user":
+		return auth_user
+	if field == "pass":
+		return auth_pass
+	return ""
+
+
+func _set_auth_focus(field: String) -> void:
+	auth_focus = field
+	auth_error = ""
+	if field == "":
+		DisplayServer.virtual_keyboard_hide()
+	else:
+		var t: String = _auth_field_text(field)
+		DisplayServer.virtual_keyboard_show(t, Rect2(), 28, t.length(), t.length())
+	queue_redraw()
+
+
+func _auth_cycle_focus() -> void:
+	if auth_mode == "register":
+		if auth_focus == "nick":
+			_set_auth_focus("user")
+		elif auth_focus == "user":
+			_set_auth_focus("pass")
+		else:
+			_set_auth_focus("nick")
+	else:
+		_set_auth_focus("pass" if auth_focus == "user" else "user")
+
+
+func _auth_backspace() -> void:
+	if auth_focus == "nick":
+		if auth_nick.length() > 0:
+			auth_nick = auth_nick.substr(0, auth_nick.length() - 1)
+	elif auth_focus == "user":
+		if auth_user.length() > 0:
+			auth_user = auth_user.substr(0, auth_user.length() - 1)
+	elif auth_focus == "pass":
+		if auth_pass.length() > 0:
+			auth_pass = auth_pass.substr(0, auth_pass.length() - 1)
+	_refresh_auth_kb()
+	queue_redraw()
+
+
+func _auth_type_char(ch: String) -> void:
+	if ch == "" or ch.unicode_at(0) < 32:
+		return
+	if auth_focus == "nick":
+		if auth_nick.length() < 18:
+			auth_nick += ch
+	elif auth_focus == "user":
+		var low: String = ch.to_lower()
+		if low == "_" or (low >= "a" and low <= "z") or (low >= "0" and low <= "9"):
+			if auth_user.length() < 16:
+				auth_user += low
+	elif auth_focus == "pass":
+		if auth_pass.length() < 32:
+			auth_pass += ch
+	_refresh_auth_kb()
+	queue_redraw()
+
+
+func _refresh_auth_kb() -> void:
+	if auth_focus == "":
+		return
+	var t: String = _auth_field_text(auth_focus)
+	DisplayServer.virtual_keyboard_show(t, Rect2(), 28, t.length(), t.length())
+
+
+func _submit_auth() -> void:
+	if game == null or game.accounts == null:
+		return
+	var err: String = ""
+	if auth_mode == "register":
+		err = game.accounts.register(auth_nick, auth_user, auth_pass)
+	else:
+		err = game.accounts.login(auth_user, auth_pass)
+	if err != "":
+		auth_error = err
+		queue_redraw()
+		return
+	auth_error = ""
+	auth_focus = ""
+	auth_nick = ""
+	auth_user = ""
+	auth_pass = ""
+	auth_show_pass = false
+	DisplayServer.virtual_keyboard_hide()
+	game.on_account_authenticated()
+
+
+func _set_chat_focus(on: bool) -> void:
+	chat_focus = on
+	if on:
+		chat_open = true
+		DisplayServer.virtual_keyboard_show(chat_input, Rect2(), 28, chat_input.length(), chat_input.length())
+	else:
+		DisplayServer.virtual_keyboard_hide()
+	queue_redraw()
+
+
+func _set_online_focus(field: String) -> void:
+	online_focus = field
+	if field == "":
+		DisplayServer.virtual_keyboard_hide()
+	else:
+		var t: String = online_addr if field == "addr" else online_code
+		DisplayServer.virtual_keyboard_show(t, Rect2(), 28, t.length(), t.length())
+	queue_redraw()
+
+
+func _online_host() -> String:
+	if game == null or game.net == null:
+		return "Сеть недоступна"
+	var err: String = game.net.host_game(NetManager.NET_PORT_DEFAULT)
+	if err != "":
+		return err
+	return "Комната создана · код %s · порт %d" % [game.net.room_code, game.net.port]
+
+
+func _online_join() -> String:
+	if game == null or game.net == null:
+		return "Сеть недоступна"
+	var code: String = online_code.strip_edges()
+	var src: String = code if code != "" else online_addr.strip_edges()
+	if src == "":
+		return "Введите IP:порт или код комнаты"
+	var err: String = game.net.join_game(src)
+	if err != "":
+		return err
+	return "Подключение к %s..." % src
 
 
 func _energy_ratio(p: Player) -> float:
@@ -310,7 +539,12 @@ func _dialogue_card_rect() -> Rect2:
 	var left: float = maxf(280.0, sw * 0.24)
 	if left > right - 220.0:
 		left = maxf(12.0, right - 220.0)
-	return Rect2(left, sh - 196.0, maxf(220.0, right - left), 180.0)
+	var opts_n: int = 1
+	if game != null and game.dialogue_open:
+		opts_n = game.dialogue_options().size() + 1
+	var rows: int = int(ceil(float(maxi(1, opts_n)) / 3.0))
+	var h: float = 128.0 + float(rows) * 44.0 + 14.0
+	return Rect2(left, sh - h - 12.0, maxf(220.0, right - left), h)
 
 
 func _held_menu_rect() -> Rect2:
@@ -468,13 +702,111 @@ func _activate(id: String, meta: Dictionary) -> void:
 		return
 	var p: Player = game.player
 	if id == "close_modal":
-		close_modal()
+		if game != null and not game.game_started and game.accounts != null and game.accounts.is_logged_in():
+			open_modal("menu")
+		else:
+			close_modal()
 		return
 	if id == "open_stats":
 		open_modal("stats")
 		return
 	if id == "open_inventory":
 		open_modal("inventory")
+		return
+	if id == "auth_tab_register" or id == "auth_tab_login":
+		var nm_tab: String = id.trim_prefix("auth_tab_")
+		if auth_mode != nm_tab:
+			auth_mode = nm_tab
+			auth_error = ""
+			auth_focus = ""
+			DisplayServer.virtual_keyboard_hide()
+		queue_redraw()
+		return
+	if id == "auth_eye":
+		auth_show_pass = not auth_show_pass
+		queue_redraw()
+		return
+	if id.begins_with("auth_field_"):
+		var fld: String = id.trim_prefix("auth_field_")
+		if fld == "nick" and auth_mode != "register":
+			return
+		_set_auth_focus("" if auth_focus == fld else fld)
+		return
+	if id == "auth_submit":
+		_submit_auth()
+		return
+	if id == "menu_play":
+		_menu_anim[id] = 0.0
+		game.menu_play()
+		return
+	if id == "menu_room":
+		_menu_anim[id] = 0.0
+		game.menu_open_room()
+		return
+	if id == "menu_settings":
+		_menu_anim[id] = 0.0
+		game.menu_open_settings()
+		return
+	if id == "menu_telegram":
+		_menu_anim[id] = 0.0
+		game.menu_telegram()
+		return
+	if id == "menu_switch":
+		_menu_anim[id] = 0.0
+		game.menu_switch_account()
+		return
+	if id == "pvp_toggle" or id == "settings_pvp":
+		if game.has_method("toggle_pvp"):
+			game.toggle_pvp()
+		queue_redraw()
+		return
+	if id == "chat_toggle":
+		chat_open = not chat_open
+		if not chat_open and chat_focus:
+			_set_chat_focus(false)
+		queue_redraw()
+		return
+	if id.begins_with("chat_tab_"):
+		chat_tab = id.trim_prefix("chat_tab_")
+		queue_redraw()
+		return
+	if id.begins_with("chat_quick_"):
+		var qi: int = int(String(id.trim_prefix("chat_quick_")))
+		if game.net != null:
+			var qp: Array[String] = game.net.quick_phrases()
+			if qi >= 0 and qi < qp.size():
+				game.net.send_chat(qp[qi])
+		return
+	if id == "chat_focus":
+		_set_chat_focus(not chat_focus)
+		return
+	if id == "chat_send":
+		if game.net != null and chat_input.strip_edges() != "":
+			game.net.send_chat(chat_input)
+			chat_input = ""
+		_set_chat_focus(false)
+		queue_redraw()
+		return
+	if id.begins_with("settings_field_"):
+		var sf: String = id.trim_prefix("settings_field_")
+		_set_online_focus("" if online_focus == sf else sf)
+		return
+	if id == "online_host":
+		online_msg = _online_host()
+		queue_redraw()
+		return
+	if id == "online_join":
+		online_msg = _online_join()
+		queue_redraw()
+		return
+	if id == "online_leave":
+		if game.net != null:
+			game.net.disconnect_game()
+		online_msg = "Онлайн выключен"
+		queue_redraw()
+		return
+	if id == "dlg_act":
+		game.dialogue_action(String(meta.get("act", "")))
 		return
 	if id == "stats_reset":
 		if p != null:
@@ -680,11 +1012,8 @@ func _activate(id: String, meta: Dictionary) -> void:
 				else:
 					toast("Слот [3] откроется после того, как вы съедите плод")
 		"slot_4":
-			if p != null:
-				if p.held_fruit_id != "":
-					held_menu_open = not held_menu_open
-				else:
-					toast("Сумка пуста: подберите или купите плод")
+			held_menu_open = false
+			open_modal("inventory")
 		"held_eat":
 			game.eat_held_fruit()
 			held_menu_open = false
@@ -874,6 +1203,26 @@ func _process(delta: float) -> void:
 		queue_redraw()
 		if _inv_anim_t >= 0.26:
 			_inv_animating = false
+	# Главное меню: пружинные кнопки и дыхание логотипа.
+	if modal_kind == "menu":
+		queue_redraw()
+		if not _menu_anim.is_empty():
+			var mkeys: Array = _menu_anim.keys()
+			for mk in mkeys:
+				var mv: float = float(_menu_anim[mk]) + delta / 0.34
+				if mv >= 1.0:
+					_menu_anim.erase(mk)
+				else:
+					_menu_anim[mk] = mv
+	# Экран загрузки: шаги 1/3..3/3 и полоса прогресса.
+	if modal_kind == "loading":
+		queue_redraw()
+		if not loading_done:
+			loading_t = minf(1.0, loading_t + delta / 2.4)
+			if loading_t >= 1.0:
+				loading_done = true
+				if game != null:
+					game.finish_loading()
 	# HUD и компас обновляются по таймеру 10 Гц, а не каждый кадр.
 	_tick_accum += delta
 	if _tick_accum < HUD_STATE_CHECK_INTERVAL:
@@ -992,6 +1341,31 @@ func _hud_state_signature() -> String:
 			parts.append(str(int(round(cd.x * 8.0))))
 			parts.append(str(int(round(cd.y * 8.0))))
 			parts.append(str(p.dead))
+		parts.append(auth_mode)
+		parts.append(auth_focus)
+		parts.append(auth_show_pass)
+		parts.append(auth_error)
+		parts.append(str(int(loading_t * 30.0)))
+		parts.append(str(chat_open))
+		parts.append(chat_tab)
+		parts.append(chat_input)
+		parts.append(str(chat_focus))
+		parts.append(online_focus)
+		parts.append(online_msg)
+		parts.append(str(online_code.is_empty()))
+		var net: NetManager = game.net
+		if net != null:
+			parts.append(str(net.player_pvp_active))
+			parts.append(str(int(ceil(net.player_pvp_countdown * 2.0))))
+			parts.append(str(int(ceil(net.combat_time_left * 2.0))))
+			parts.append(str(net.bounty))
+			parts.append(str(net.honor))
+			parts.append(str(net.duel_wins))
+			parts.append(str(net.online))
+			parts.append(str(net.room_code))
+			parts.append(str(net.chat_lines.size()))
+			parts.append(str(net.rating_entries("bounty").size()))
+			parts.append(str(int(net.time * 4.0)))
 	return "|".join(parts)
 
 
@@ -1214,9 +1588,28 @@ func _draw() -> void:
 	if game == null:
 		return
 	var pal: Dictionary = _pal()
-	var interactive: bool = modal_kind == ""
 	_base_center = Vector2.ZERO
 	_base_scale = 1.0
+	_end_scale()
+	if modal_kind == "auth":
+		_draw_auth_screen(pal)
+		_draw_toasts(pal)
+		return
+	if modal_kind == "menu":
+		_draw_menu_screen(pal)
+		_draw_toasts(pal)
+		return
+	if modal_kind == "loading":
+		_draw_loading_screen(pal)
+		_draw_toasts(pal)
+		return
+	if not game.game_started:
+		# До старта игры HUD скрыт: показываем только экран выбора комнаты/настроек.
+		if modal_kind != "":
+			_draw_modal_layer(pal)
+		_draw_toasts(pal)
+		return
+	var interactive: bool = modal_kind == ""
 	_draw_hud(pal, interactive)
 	if modal_kind != "":
 		_draw_modal_layer(pal)
@@ -1271,11 +1664,13 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 		_draw_dialogue_card(pal)
 		return
 
+	# --- PvP-пилюля, звание, плашка боя и компактный чат ---
+	_draw_pvp_widgets(pal, interactive)
+	_draw_chat(pal, interactive)
+
 	# --- Тонкие полоски Здоровья и Энергии + компактный хотбар ---
 	_draw_vital_bars(pal, p)
 	_draw_hotbar(pal, interactive)
-	if interactive and held_menu_open:
-		_draw_held_menu(pal, interactive)
 
 	# --- Кнопки действий ---
 	var hint: String = game.interaction_hint if interactive else ""
@@ -1303,7 +1698,7 @@ func _draw_vital_bars(pal: Dictionary, p: Player) -> void:
 	var total_w: float = bw * 2.0 + gap
 	var x0: float = (sw - total_w) * 0.5
 	var y: float = sh - 78.0
-	var bg_col: Color = Color("#DCE8F2")
+	var bg_col: Color = pal["active"] as Color
 	# Здоровье
 	var hp_ratio: float = clampf(p.hp / maxf(p.max_hp, 1.0), 0.0, 1.0)
 	_label(Vector2(x0, y - 4.0), "Здоровье %d/%d" % [int(ceil(p.hp)), int(round(p.max_hp))], 10, pal["muted"] as Color)
@@ -1319,7 +1714,7 @@ func _draw_vital_bars(pal: Dictionary, p: Player) -> void:
 	_label(Vector2(ex, y - 4.0), "Энергия %d%%" % int(round(en_ratio * 100.0)), 10, pal["muted"] as Color)
 	_card(Rect2(ex, y, bw, 8.0), bg_col, 4)
 	if en_ratio > 0.0:
-		_card(Rect2(ex, y, maxf(8.0, bw * en_ratio), 8.0), Color("#3B9BE0"), 4)
+		_card(Rect2(ex, y, maxf(8.0, bw * en_ratio), 8.0), pal["azure"] as Color, 4)
 
 
 func _draw_big_menu_button(rect: Rect2, id: String, label: String, pal: Dictionary, interactive: bool, dot: bool, dot_color: Color) -> void:
@@ -1338,6 +1733,17 @@ func _draw_big_menu_button(rect: Rect2, id: String, label: String, pal: Dictiona
 # Хотбар [1]-[4], меню плода в сумке, диалоговая карточка, прицел
 # ---------------------------------------------------------------------------
 
+func _slot_tex(asset_name: String) -> Texture2D:
+	if _slot_tex_cache.has(asset_name):
+		return _slot_tex_cache[asset_name] as Texture2D
+	var tex: Texture2D = null
+	var path: String = "res://assets/%s.png" % asset_name
+	if ResourceLoader.exists(path):
+		tex = load(path) as Texture2D
+	_slot_tex_cache[asset_name] = tex
+	return tex
+
+
 func _draw_hotbar(pal: Dictionary, interactive: bool) -> void:
 	var p: Player = game.player
 	if p == null:
@@ -1349,19 +1755,17 @@ func _draw_hotbar(pal: Dictionary, interactive: bool) -> void:
 	var total_w: float = 4.0 * cell + 3.0 * gap
 	var x0: float = (sw - total_w) * 0.5
 	var y: float = sh - 54.0
-	var active_col: Color = Color("#CBE6FF")
-	var off_col: Color = Color("#DCE8F2")
 	var text_col: Color = pal["text"] as Color
-	var on_active: Color = Color("#063B61")
 	var muted: Color = pal["muted"] as Color
-	if held_menu_open and p.held_fruit_id != "":
-		_card(Rect2(x0 - 22.0, y - 4.0, total_w + 44.0, cell + 8.0), pal["card"] as Color, 8, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 6, Vector2(0.0, 2.0))
+	var azure: Color = pal["azure"] as Color
+	var nested: Color = pal["nested"] as Color
 	for i in range(4):
 		var r: Rect2 = Rect2(x0 + float(i) * (cell + gap), y, cell, cell)
 		var avail: bool = true
 		var is_active: bool = false
 		match i:
 			0:
+				avail = true
 				is_active = p.active_slot == "fight"
 			1:
 				avail = p.has_sword()
@@ -1370,21 +1774,55 @@ func _draw_hotbar(pal: Dictionary, interactive: bool) -> void:
 				avail = p.eaten_fruit_id != ""
 				is_active = p.active_slot == "fruit"
 			_:
-				avail = p.held_fruit_id != ""
-				is_active = held_menu_open and avail
+				avail = true
+				is_active = false
 		var id: String = "slot_%d" % (i + 1)
 		var ps: float = _press_scale(id)
 		_begin_scale(r.get_center(), ps)
-		var bg: Color = active_col if is_active else (pal["card"] as Color if avail else off_col)
-		var fg: Color = on_active if is_active else (text_col if avail else muted)
-		_card(r, bg, 8)
+		# Подложка: PNG из assets (slot_melee / slot_empty / icon_flame_fruit / slot_more).
+		var tex_name: String = "slot_empty"
+		if i == 0:
+			tex_name = "slot_melee"
+		elif i == 2 and p.eaten_fruit_id == "flame":
+			tex_name = "icon_flame_fruit"
+		elif i == 3:
+			tex_name = "slot_more"
+		var tex: Texture2D = _slot_tex(tex_name)
+		var fg: Color = text_col if avail else muted
+		if tex != null:
+			var slot_mod: Color = Color(1.0, 1.0, 1.0, 1.0)
+			if not avail:
+				slot_mod = Color(0.62, 0.66, 0.74, 0.86)
+			elif not is_active:
+				slot_mod = Color(0.90, 0.92, 0.97, 1.0)
+			draw_texture_rect(tex, r, false, slot_mod)
+		else:
+			_card(r, (pal["active"] as Color) if is_active else (nested if avail else Color("#0E1015")), 8)
+		# Мини-иконка поверх пустой подложки.
+		var ic: Vector2 = Vector2(r.position.x + cell * 0.5, r.position.y + cell * 0.54)
+		if tex == null:
+			_draw_hotbar_icon(ic, i, fg, p)
+		elif i == 1:
+			if p.has_sword():
+				SwordVisuals.draw_sword_icon(self, p.equipped_sword, ic, 28.0, _now_t())
+		elif i == 2:
+			if p.eaten_fruit_id == "ice":
+				draw_line(ic + Vector2(0.0, 11.0), ic + Vector2(0.0, -10.0), Color("#7CE8FF"), 2.6, true)
+				draw_line(ic + Vector2(-8.0, -2.0), ic + Vector2(8.0, -2.0), Color("#7CE8FF"), 2.4, true)
+				draw_line(ic + Vector2(-8.0, -2.0), ic + Vector2(-8.0, -10.0), Color("#7CE8FF"), 2.4, true)
+				draw_line(ic + Vector2(8.0, -2.0), ic + Vector2(8.0, -10.0), Color("#7CE8FF"), 2.4, true)
+				draw_circle(ic + Vector2(0.0, -11.0), 2.6, Color("#E6FBFF"))
+				draw_circle(ic + Vector2(-8.0, -11.0), 2.2, Color("#E6FBFF"))
+				draw_circle(ic + Vector2(8.0, -11.0), 2.2, Color("#E6FBFF"))
+			elif p.eaten_fruit_id != "" and p.eaten_fruit_id != "flame":
+				FruitVisuals.draw_fruit_icon(self, p.eaten_fruit_id, ic, 20.0, _now_t())
+		# Активный слот: лазурная линия снизу.
+		if is_active:
+			_card(Rect2(r.position.x + 10.0, r.end.y - 4.0, r.size.x - 20.0, 3.0), azure, 2)
 		# Номер слота в маленьком кружке.
 		var nb: Vector2 = Vector2(r.position.x + 11.0, r.position.y + 11.0)
-		draw_circle(nb, 7.0, on_active if is_active else (pal["accent"] as Color if avail else off_col))
-		_label(Vector2(nb.x, nb.y + 3.2), str(i + 1), 9, Color("#FFFFFF") if not is_active else pal["on_active"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
-		# Мини-иконка по центру квадратика.
-		var ic: Vector2 = Vector2(r.position.x + cell * 0.5, r.position.y + cell * 0.56)
-		_draw_hotbar_icon(ic, i, fg if avail else muted, p)
+		draw_circle(nb, 7.0, azure if is_active else Color(0.04, 0.045, 0.058, 0.88))
+		_label(Vector2(nb.x, nb.y + 3.2), str(i + 1), 9, pal["on_accent"] as Color if is_active else text_col, HORIZONTAL_ALIGNMENT_CENTER)
 		_end_scale()
 		if interactive:
 			_push_region(id, r)
@@ -1419,13 +1857,10 @@ func _draw_hotbar_icon(center: Vector2, idx: int, col: Color, p: Player) -> void
 				draw_arc(center, 7.0, 0.0, TAU, 18, col, 2.0, true)
 				draw_line(center + Vector2(-5.0, 0.0), center + Vector2(5.0, 0.0), col, 2.0, true)
 		_:
-			if p != null and p.held_fruit_id != "":
-				FruitVisuals.draw_fruit_icon(self, p.held_fruit_id, center + Vector2(0.0, -1.0), 18.0, _now_t() + 0.4)
-				# Маленькая ручка сумки.
-				draw_arc(center + Vector2(0.0, -2.0), 10.0, PI * 1.15, PI * 1.85, 10, col, 1.8, true)
-			else:
-				draw_arc(center + Vector2(0.0, 1.0), 7.0, 0.0, TAU, 16, col, 2.0, true)
-				draw_line(center + Vector2(-5.0, 8.0), center + Vector2(5.0, 8.0), col, 2.0, true)
+			# Кнопка «...» — открывает инвентарь «Вещи».
+			draw_circle(center + Vector2(-7.0, 0.0), 2.6, col)
+			draw_circle(center, 2.6, col)
+			draw_circle(center + Vector2(7.0, 0.0), 2.6, col)
 
 
 func _draw_held_menu(pal: Dictionary, interactive: bool) -> void:
@@ -1451,35 +1886,48 @@ func _draw_held_menu(pal: Dictionary, interactive: bool) -> void:
 
 func _draw_dialogue_card(pal: Dictionary) -> void:
 	var rect: Rect2 = _dialogue_card_rect()
-	# Карточка #F7FBFF, скругление 22px, без stroke и стекла.
-	_card(rect, Color("#F7FBFF"), 22)
+	# Тёмная карточка #0A0B0E, скругление 22px, без stroke и стекла.
+	_card(rect, pal["card"] as Color, 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 10, Vector2(0.0, 5.0))
 	_push_region("dialogue_card", rect)
 	var tx: float = rect.position.x + 20.0
 	var name_txt: String = game.dialogue_name if game.dialogue_name != "" else "Житель острова"
-	_label(Vector2(tx, rect.position.y + 30.0), _fit_text(name_txt, 18, rect.size.x - 40.0), 18, Color("#0E1C2A"))
+	_label(Vector2(tx, rect.position.y + 30.0), _fit_text(name_txt, 18, rect.size.x - 40.0), 18, pal["text"] as Color)
 	var role_txt: String = game.dialogue_role_name()
 	var isl_txt: String = _island_name(game.dialogue_island)
 	if isl_txt != "":
 		role_txt = "%s · %s" % [role_txt, isl_txt]
-	_label(Vector2(tx, rect.position.y + 48.0), _fit_text(role_txt, 12, rect.size.x - 40.0), 12, Color("#0B67A3"))
-	_wrap(Rect2(tx, rect.position.y + 58.0, rect.size.x - 40.0, 52.0), game.dialogue_line, 14, Color("#24384A"), 2)
-	var btns: Array[Dictionary] = [{"id": "dialogue_talk", "label": "Поговорить", "style": "primary"}]
-	if game.dialogue_has_quest():
-		btns.append({"id": "dialogue_quest", "label": "Квесты", "style": "secondary"})
-	if game.dialogue_has_shop():
-		btns.append({"id": "dialogue_shop", "label": "Магазин", "style": "secondary"})
-	if game.dialogue_role == "home_point":
-		btns.append({"id": "dialogue_home", "label": "Точка дома", "style": "secondary"})
-	btns.append({"id": "dialogue_leave", "label": "Уйти", "style": "danger"})
+	_label(Vector2(tx, rect.position.y + 48.0), _fit_text(role_txt, 12, rect.size.x - 40.0), 12, pal["azure"] as Color)
+	# 1–2 живые реплики NPC.
+	var live: Array[String] = game.dialogue_live_lines()
+	var ly: float = rect.position.y + 68.0
+	for li in range(mini(2, live.size())):
+		_label(Vector2(tx, ly), _fit_text(live[li], 13, rect.size.x - 40.0), 13, pal["text"] as Color if li == 0 else pal["muted"] as Color)
+		ly += 18.0
+	# Прямые варианты ответа (без кнопок «Магазин»/«Квесты»).
+	var opts: Array[Dictionary] = game.dialogue_options()
+	var btns: Array[Dictionary] = []
+	for oi in range(opts.size()):
+		var od: Dictionary = opts[oi]
+		btns.append({
+			"id": "dlg_act",
+			"label": String(od.get("label", "Ответить")),
+			"style": "primary" if oi == 0 else "secondary",
+			"meta": {"act": String(od.get("id", ""))}
+		})
+	btns.append({"id": "dialogue_leave", "label": "Уйти", "style": "danger", "meta": {}})
+	var cols: int = 3
 	var gap: float = 8.0
-	var n: int = btns.size()
 	var avail_w: float = rect.size.x - 40.0
-	var bw: float = (avail_w - gap * float(n - 1)) / float(n)
+	var bw: float = (avail_w - gap * float(cols - 1)) / float(cols)
 	var bh: float = 38.0
-	var by: float = rect.end.y - 50.0
-	for i in range(n):
+	var rows: int = int(ceil(float(btns.size()) / float(cols)))
+	var by0: float = rect.end.y - 12.0 - float(rows) * bh - float(rows - 1) * gap
+	for i in range(btns.size()):
 		var bd: Dictionary = btns[i]
-		_btn(Rect2(tx + float(i) * (bw + gap), by, bw, bh), String(bd["id"]), String(bd["label"]), String(bd["style"]), pal, {}, 13)
+		var col_i: int = i % cols
+		var row_i: int = int(floor(float(i) / float(cols)))
+		var br: Rect2 = Rect2(tx + float(col_i) * (bw + gap), by0 + float(row_i) * (bh + gap), bw, bh)
+		_btn(br, String(bd["id"]), String(bd["label"]), String(bd["style"]), pal, bd.get("meta", {}) as Dictionary, 12)
 
 
 func _draw_aim_overlay(pal: Dictionary) -> void:
@@ -1527,16 +1975,13 @@ func _draw_buff_chips(pal: Dictionary, origin: Vector2) -> void:
 		_draw_chip(pal, Vector2(x, y), "Лодка: %s" % p.active_boat.display_name, Color("#7DE2A8"))
 
 
-func _draw_chip(_pal: Dictionary, pos: Vector2, text: String, col: Color) -> float:
+func _draw_chip(pal: Dictionary, pos: Vector2, text: String, col: Color) -> float:
 	var fs: int = 12
 	var cw: float = _tw(text, fs) + 24.0
 	var rect: Rect2 = Rect2(pos.x, pos.y, cw, 26.0)
-	var bg: Color = Color("#CBE6FF")
-	var fg: Color = Color("#063B61")
-	if col == Color("#B08CFF") or col == Color("#8CCBFF") or col == Color("#FFE680") or col == Color("#7DE2A8"):
-		bg = Color("#CBE6FF")
-		fg = Color("#063B61")
-	_card(rect, bg, 13, Color(0.0, 0.0, 0.0, 0.0), 0, Color(0.06, 0.18, 0.29, 0.16), 3, Vector2(0.0, 2.0))
+	var bg: Color = pal["active"] as Color
+	var fg: Color = pal["text"] as Color
+	_card(rect, bg, 13, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 4, Vector2(0.0, 2.0))
 	# Цветной маркер слева внутри пилюли.
 	draw_circle(Vector2(rect.position.x + 12.0, rect.position.y + 13.0), 4.0, col)
 	_label(Vector2(rect.position.x + 20.0, rect.position.y + 17.5), text, fs, fg)
@@ -1587,7 +2032,7 @@ func _draw_compass(pal: Dictionary) -> void:
 	var shadow: Color = pal["shadow"] as Color
 	_card(Rect2(14.0, 12.0, 176.0, 108.0), card, 22, Color(0.0, 0.0, 0.0, 0.0), 0, shadow, 6, Vector2(0.0, 3.0))
 	draw_circle(center + Vector2(0.0, 2.0), r, Color(shadow.r, shadow.g, shadow.b, shadow.a * 0.9))
-	draw_circle(center, r, Color("#EAF5FD"))
+	draw_circle(center, r, pal["nested"] as Color)
 	draw_arc(center, r - 1.0, 0.0, TAU, 40, pal["active"] as Color, 3.4, true)
 	for i in range(16):
 		var a: float = TAU * float(i) / 16.0
@@ -1815,6 +2260,9 @@ func _panel_for(kind: String) -> Rect2:
 		"quest":
 			want_w = 860.0
 			want_h = 640.0
+		"settings":
+			want_w = 820.0
+			want_h = 620.0
 		_:
 			pass
 	var pw: float = minf(want_w, sw - 24.0)
@@ -1832,11 +2280,10 @@ func _draw_modal_layer(pal: Dictionary) -> void:
 	var shadow: Color = pal["shadow"] as Color
 	var sh_a: float = minf(0.6, shadow.a * 1.7)
 	var panel_bg: Color = pal["card"] as Color
-	if modal_kind == "stats" or modal_kind == "inventory":
-		# Светлый фон-подложка, чтобы карточки #F7FBFF читались без рамок и стекла.
-		panel_bg = Color("#EAF3FB")
 	draw_style_box(_sb_flat(panel_bg, 22, Color(0.0, 0.0, 0.0, 0.0), 0, Color(shadow.r, shadow.g, shadow.b, sh_a), 18, Vector2(0.0, 8.0)), panel)
 	match modal_kind:
+		"settings":
+			_modal_settings(panel, pal)
 		"faction":
 			_modal_faction(panel, pal)
 		"stats":
@@ -1901,7 +2348,7 @@ func _btn(rect: Rect2, id: String, label: String, style: String, pal: Dictionary
 			bg = Color("#F2A93B")
 			fg = Color("#3A2500")
 		"danger":
-			bg = Color("#FBE0E0")
+			bg = Color("#2A171A")
 			fg = pal["danger"] as Color
 		"disabled":
 			bg = pal["active"] as Color
@@ -2003,15 +2450,18 @@ func _draw_logo(center: Vector2, s: float) -> void:
 	if _logo_tex != null:
 		draw_texture_rect(_logo_tex, Rect2(center - Vector2(s, s) * 0.5, Vector2(s, s)), false)
 		return
-	# Процедурная эмблема Tyan Fruits: squircle, волны и плод с листиком.
+	# Процедурная эмблема Sable Fruits: тёмный squircle, лазурные волны и тёмный плод.
 	var rect: Rect2 = Rect2(center - Vector2(s, s) * 0.5, Vector2(s, s))
-	_card(rect, Color("#0B67A3"), 22, Color(0.0, 0.0, 0.0, 0.0), 0, Color(0.06, 0.18, 0.29, 0.22), 6, Vector2(0.0, 3.0))
-	draw_circle(center + Vector2(0.0, 2.0), s * 0.27, Color("#FFB347"))
-	draw_circle(center + Vector2(-s * 0.09, -s * 0.06), s * 0.09, Color("#FFE0A8"))
-	draw_line(center + Vector2(s * 0.03, -s * 0.20), center + Vector2(s * 0.15, -s * 0.31), Color("#4A7C3A"), s * 0.055, true)
-	_ellipse(center + Vector2(s * 0.20, -s * 0.30), s * 0.11, s * 0.05, Color("#5DB96F"), 12)
-	draw_arc(center + Vector2(0.0, s * 0.12), s * 0.34, 0.30, PI - 0.30, 14, Color("#8FD8FF"), s * 0.055, true)
-	draw_arc(center + Vector2(0.0, s * 0.20), s * 0.38, 0.42, PI - 0.42, 14, Color("#EBF8FF"), s * 0.038, true)
+	_card(rect, Color("#14161C"), 22, Color(0.0, 0.0, 0.0, 0.0), 0, Color(0.0, 0.0, 0.0, 0.42), 8, Vector2(0.0, 4.0))
+	draw_circle(center + Vector2(0.0, -s * 0.03), s * 0.27, Color("#0A0B0E"))
+	draw_arc(center + Vector2(0.0, -s * 0.03), s * 0.27, 0.0, TAU, 28, Color("#F5F7FA"), maxf(2.0, s * 0.035), true)
+	draw_circle(center + Vector2(-s * 0.08, -s * 0.10), s * 0.07, Color("#F5F7FA"))
+	draw_line(center + Vector2(s * 0.02, -s * 0.28), center + Vector2(s * 0.16, -s * 0.38), Color("#7CE8FF"), maxf(2.0, s * 0.05), true)
+	_ellipse(center + Vector2(s * 0.20, -s * 0.37), s * 0.11, s * 0.05, Color("#7CE8FF"), 12)
+	draw_arc(center + Vector2(0.0, s * 0.16), s * 0.32, 0.25, PI - 0.25, 16, Color("#7CE8FF"), maxf(2.0, s * 0.045), true)
+	draw_arc(center + Vector2(0.0, s * 0.24), s * 0.38, 0.38, PI - 0.38, 16, Color("#F5F7FA"), maxf(1.5, s * 0.03), true)
+	if s >= 120.0:
+		_label(Vector2(center.x, rect.end.y - s * 0.12), "Sable Fruits", int(clampf(s * 0.11, 14.0, 38.0)), Color("#F5F7FA"), HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _hero_portrait_tex(hero_id: String) -> Texture2D:
@@ -2049,9 +2499,9 @@ func _modal_faction(panel: Rect2, pal: Dictionary) -> void:
 	var accent: Color = pal["accent"] as Color
 	var cx: float = panel.get_center().x
 	_draw_logo(Vector2(panel.position.x + 70.0, panel.position.y + 56.0), 72.0)
-	_label(Vector2(panel.position.x + 120.0, panel.position.y + 54.0), "Tyan Fruits", 32, accent)
-	_label(Vector2(panel.position.x + 120.0, panel.position.y + 80.0), "Выберите героиню", 15, text)
-	_label(Vector2(panel.end.x - 32.0, panel.position.y + 52.0), "Сменить героиню можно", 12, muted, HORIZONTAL_ALIGNMENT_RIGHT)
+	_label(Vector2(panel.position.x + 120.0, panel.position.y + 54.0), "Sable Fruits", 32, accent)
+	_label(Vector2(panel.position.x + 120.0, panel.position.y + 80.0), "Комнаты Соболя и Персика", 15, text)
+	_label(Vector2(panel.end.x - 32.0, panel.position.y + 52.0), "Сменить героя можно", 12, muted, HORIZONTAL_ALIGNMENT_RIGHT)
 	_label(Vector2(panel.end.x - 32.0, panel.position.y + 70.0), "в меню «Персонаж»", 12, muted, HORIZONTAL_ALIGNMENT_RIGHT)
 
 	var gap: float = 20.0
@@ -2060,39 +2510,31 @@ func _modal_faction(panel: Rect2, pal: Dictionary) -> void:
 	var ch: float = panel.end.y - 50.0 - top
 	var ids: Array[String] = ["hero_izumi", "hero_akari"]
 	var hero_ids: Array[String] = ["izumi", "akari"]
-	var titles: Array[String] = ["Идзуми", "Акари"]
-	var roles: Array[String] = ["Пират", "Дозорный"]
-	var backdrops: Array[Color] = [Color("#DCEFFF"), Color("#FFE4EC")]
-	var circles: Array[Color] = [Color("#BFE1FF"), Color("#FFCFDD")]
+	var titles: Array[String] = ["Соболь", "Персик"]
+	var roles: Array[String] = ["Пират · графитово-лазурный", "Дозорный · кораллово-персиковый"]
 	var descs: Array[String] = [
-		"Синие волосы, зелёные глаза и озорной хвостик. Вместо пиратов — Идзуми.",
-		"Розовые волосы, звёздная заколка и румянец. Вместо моряков — Акари."
+		"Пухлый беззубый чубрик с графитово-лазурной шубкой, светлым пузиком и голубым шарфиком. Комната с окном на море и картой островов.",
+		"Кораллово-персиковый чубрик со светлым пузиком и повязкой на лбу. Уютная комната с фонариком и грудой подушек."
 	]
-	var btn_labels: Array[String] = ["Выбрать Идзуми", "Выбрать Акари"]
+	var btn_labels: Array[String] = ["Выбрать Соболя", "Выбрать Персика"]
 	var now: float = _now_t()
 	for i in range(2):
 		var cr: Rect2 = Rect2(panel.position.x + 28.0 + float(i) * (cw + gap), top, cw, ch)
 		var id: String = ids[i]
 		var ps: float = _press_scale(id)
 		_begin_scale(cr.get_center(), ps)
-		_card(cr, pal["active"] as Color, 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 5, Vector2(0.0, 3.0))
-		var ph: float = 262.0
+		_card(cr, pal["nested"] as Color, 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 5, Vector2(0.0, 3.0))
+		var ph: float = clampf(ch * 0.54, 190.0, 262.0)
 		var pa: Rect2 = Rect2(cr.position.x + 18.0, cr.position.y + 16.0, cr.size.x - 36.0, ph)
-		_card(pa, backdrops[i], 18)
-		draw_circle(Vector2(pa.get_center().x, pa.position.y + pa.size.y * 0.62), pa.size.x * 0.36, circles[i])
-		var area: Rect2 = Rect2(pa.position.x + 10.0, pa.position.y + 6.0, pa.size.x - 20.0, pa.size.y - 12.0)
-		if not _draw_hero_portrait(area, hero_ids[i], now + float(i) * 0.9):
-			var col: Color = Color("#5B8FE8") if i == 0 else Color("#F08CA8")
-			draw_circle(area.get_center(), 74.0, col)
-			_label(Vector2(area.get_center().x, area.get_center().y + 20.0), String(titles[i]).substr(0, 1), 72, Color("#FFFFFF"), HORIZONTAL_ALIGNMENT_CENTER)
+		ChubrikVisuals.draw_room(self, pa, hero_ids[i], now + float(i) * 0.9)
 		_label(Vector2(cr.get_center().x, pa.end.y + 34.0), titles[i], 26, text, HORIZONTAL_ALIGNMENT_CENTER)
-		_label(Vector2(cr.get_center().x, pa.end.y + 56.0), roles[i], 14, accent, HORIZONTAL_ALIGNMENT_CENTER)
-		_wrap(Rect2(cr.position.x + 24.0, pa.end.y + 66.0, cr.size.x - 48.0, 38.0), descs[i], 12, muted, 2, HORIZONTAL_ALIGNMENT_CENTER)
+		_label(Vector2(cr.get_center().x, pa.end.y + 56.0), roles[i], 13, pal["azure"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+		_wrap(Rect2(cr.position.x + 24.0, pa.end.y + 66.0, cr.size.x - 48.0, 46.0), descs[i], 12, muted, 3, HORIZONTAL_ALIGNMENT_CENTER)
 		var btn_rect: Rect2 = Rect2(cr.position.x + 18.0, cr.end.y - 60.0, cr.size.x - 36.0, 46.0)
 		_btn(btn_rect, id, btn_labels[i], "primary" if i == 0 else "secondary", pal, {}, 16, false)
 		_end_scale()
 		_push_region(id, btn_rect)
-	_label(Vector2(cx, panel.end.y - 22.0), "Выбор сохраняется автоматически · уровень и плоды остаются при смене героини", 12, muted, HORIZONTAL_ALIGNMENT_CENTER)
+	_label(Vector2(cx, panel.end.y - 22.0), "Выбор сохраняется автоматически · уровень, плоды и рейтинг остаются при смене героя", 12, muted, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 # ---------------------------------------------------------------------------
@@ -2118,7 +2560,7 @@ func _modal_stats(panel: Rect2, pal: Dictionary) -> void:
 	var ry: float = top
 	for rd in row_defs:
 		var rr: Rect2 = Rect2(panel.position.x + 28.0, ry, row_w, row_h)
-		_card(rr, Color("#F7FBFF"), 8, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 4, Vector2(0.0, 2.0))
+		_card(rr, pal["nested"] as Color, 8, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 4, Vector2(0.0, 2.0))
 		var key: String = String(rd["key"])
 		var val: int = int(p.stats.get(key, 1))
 		_label(Vector2(rr.position.x + 18.0, rr.position.y + 27.0), String(rd["name"]), 16, pal["text"] as Color)
@@ -2127,7 +2569,7 @@ func _modal_stats(panel: Rect2, pal: Dictionary) -> void:
 		var plus_rect: Rect2 = Rect2(rr.end.x - 62.0, rr.position.y + 12.0, 46.0, 40.0)
 		_btn(plus_rect, "stat_" + key, "+", "gold" if p.stat_points > 0 else "disabled", pal, {}, 20)
 		ry += row_h + row_gap
-	var pts_col: Color = Color("#B0740E") if p.stat_points > 0 else pal["muted"] as Color
+	var pts_col: Color = pal["azure"] as Color if p.stat_points > 0 else pal["muted"] as Color
 	_label(Vector2(panel.position.x + 30.0, ry + 24.0), "Свободные очки: %d" % p.stat_points, 15, pts_col)
 	_label(Vector2(panel.position.x + 30.0, ry + 46.0), "Здоровье: %d / %d" % [int(ceil(p.hp)), int(round(p.max_hp))], 12, pal["muted"] as Color)
 	var reset_rect: Rect2 = Rect2(panel.end.x - 62.0 - 156.0, ry + 8.0, 156.0, 44.0)
@@ -2244,7 +2686,7 @@ func _draw_style_icon(center: Vector2, style_id: String, size: float, p: Player)
 			draw_circle(center + Vector2(-6.0, -7.0) * s, 6.0 * s, Color("#FFE0A8"))
 			draw_line(center + Vector2(3.0, -20.0) * s, center + Vector2(12.0, -29.0) * s, Color("#2E7D4F"), 3.0 * s, true)
 	else:
-		var col: Color = Color("#0B67A3")
+		var col: Color = Color("#7CE8FF")
 		draw_circle(center + Vector2(0.0, 5.0) * s, 16.0 * s, col)
 		draw_line(center + Vector2(-17.0, 2.0) * s, center + Vector2(-17.0, 20.0) * s, col, 6.0 * s, true)
 		draw_line(center + Vector2(-8.0, -8.0) * s, center + Vector2(-8.0, 10.0) * s, col, 5.0 * s, true)
@@ -2271,7 +2713,7 @@ func _modal_inventory(panel: Rect2, pal: Dictionary) -> void:
 	var p: Player = game.player
 	if p == null:
 		return
-	var sub: String = "Монеты: %s · %s · %s" % [_fmt(p.coins), Player.hero_display_name(p.selected_hero), p.faction if p.faction != "" else "героиня не выбрана"]
+	var sub: String = "Монеты: %s · %s · %s" % [_fmt(p.coins), Player.hero_display_name(p.selected_hero), p.faction if p.faction != "" else "герой не выбран"]
 	_modal_header(panel, "Вещи", sub, pal, true)
 	var top: float = panel.position.y + 82.0
 	var bottom: float = panel.end.y - 22.0
@@ -2304,7 +2746,7 @@ func _modal_inventory(panel: Rect2, pal: Dictionary) -> void:
 	var cw: float = right - cx
 	# Строка поиска (по тапу — фокус и экранная клавиатура).
 	var search_rect: Rect2 = Rect2(cx, top, 292.0, 38.0)
-	_card(search_rect, pal["active"] as Color if inv_search_focus else Color("#F7FBFF"), 8, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 3, Vector2(0.0, 1.5))
+	_card(search_rect, pal["active"] as Color if inv_search_focus else pal["nested"] as Color, 8, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 3, Vector2(0.0, 1.5))
 	var s_txt: String = inv_search if inv_search != "" else "Поиск по названию..."
 	_label(Vector2(search_rect.position.x + 12.0, search_rect.position.y + 24.0), _fit_text(s_txt, 13, search_rect.size.x - 24.0), 13, pal["text"] as Color if inv_search != "" or inv_search_focus else pal["muted"] as Color)
 	if inv_search_focus:
@@ -2376,7 +2818,7 @@ func _modal_inventory(panel: Rect2, pal: Dictionary) -> void:
 			var selected_i: bool = inv_sel == key_i
 			var ps: float = _press_scale("inv_pick_" + key_i)
 			_begin_scale(crd.get_center(), ps)
-			var bg_i: Color = pal["active"] as Color if selected_i else Color("#F7FBFF")
+			var bg_i: Color = pal["active"] as Color if selected_i else pal["nested"] as Color
 			_card(crd, bg_i, 8, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 3, Vector2(0.0, 1.5))
 			var ico_sz: float = clampf(crd.size.y - 18.0, 28.0, 56.0)
 			var ico_c: Vector2 = Vector2(crd.position.x + 14.0 + ico_sz * 0.5, crd.position.y + crd.size.y * 0.5)
@@ -2428,20 +2870,18 @@ func _modal_inventory(panel: Rect2, pal: Dictionary) -> void:
 
 
 func _modal_inventory_build(area: Rect2, pal: Dictionary, p: Player) -> void:
-	_card(area, Color("#F7FBFF"), 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 5, Vector2(0.0, 2.0))
+	_card(area, pal["nested"] as Color, 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 5, Vector2(0.0, 2.0))
 	var lx: float = area.position.x + 24.0
 	var hero_w: float = 250.0
-	_label(Vector2(lx, area.position.y + 34.0), "Героиня", 17, pal["text"] as Color)
+	_label(Vector2(lx, area.position.y + 34.0), "Герой", 17, pal["text"] as Color)
 	var port: Rect2 = Rect2(lx, area.position.y + 50.0, 112.0, 132.0)
-	_card(port, pal["active"] as Color, 16)
-	if not _draw_hero_portrait(Rect2(port.position.x + 6.0, port.position.y + 6.0, port.size.x - 12.0, port.size.y - 12.0), p.selected_hero, _now_t(), 1.2):
-		_label_rect(port, Player.hero_display_name(p.selected_hero).substr(0, 1), 40, pal["accent"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+	ChubrikVisuals.draw_room(self, port, p.selected_hero, _now_t())
 	_label(Vector2(lx, area.position.y + 204.0), Player.hero_display_name(p.selected_hero), 16, pal["text"] as Color)
 	_label(Vector2(lx, area.position.y + 224.0), "Lv.%d · %s" % [p.level, p.faction if p.faction != "" else "без фракции"], 12, pal["muted"] as Color)
 	var hb_w: float = (hero_w - 8.0) * 0.5
-	_btn(Rect2(lx, area.position.y + 242.0, hb_w, 40.0), "hero_izumi", "Идзуми", "primary" if p.selected_hero != "akari" else "secondary", pal, {}, 13)
-	_btn(Rect2(lx + hb_w + 8.0, area.position.y + 242.0, hb_w, 40.0), "hero_akari", "Акари", "primary" if p.selected_hero == "akari" else "secondary", pal, {}, 13)
-	_wrap(Rect2(lx, area.position.y + 294.0, hero_w, 60.0), "Смена героини сохраняет уровень, плоды, технику и снаряжение.", 11, pal["muted"] as Color, 3)
+	_btn(Rect2(lx, area.position.y + 242.0, hb_w, 40.0), "hero_izumi", "Соболь", "primary" if p.selected_hero != "akari" else "secondary", pal, {}, 13)
+	_btn(Rect2(lx + hb_w + 8.0, area.position.y + 242.0, hb_w, 40.0), "hero_akari", "Персик", "primary" if p.selected_hero == "akari" else "secondary", pal, {}, 13)
+	_wrap(Rect2(lx, area.position.y + 294.0, hero_w, 60.0), "Смена героя сохраняет уровень, плоды, технику и снаряжение.", 11, pal["muted"] as Color, 3)
 	# Текущая экипировка
 	var rx: float = area.position.x + hero_w + 48.0
 	var rw: float = area.end.x - 24.0 - rx
@@ -2477,7 +2917,7 @@ func _draw_inventory_detail(dr: Rect2, pal: Dictionary, p: Player, item: Diction
 	var rarity: String = String(item["rarity"])
 	var rcol: Color = SwordData.rarity_color(rarity) if kind == "sword" else FruitData.rarity_color(rarity)
 	var rname: String = SwordData.rarity_name(rarity) if kind == "sword" else FruitData.rarity_name(rarity)
-	_card(dr, Color("#F7FBFF"), 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 10, Vector2(0.0, 4.0))
+	_card(dr, pal["nested"] as Color, 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 10, Vector2(0.0, 4.0))
 	# Крестик закрытия панели деталей.
 	var close_r: Rect2 = Rect2(dr.end.x - 44.0, dr.position.y + 12.0, 32.0, 32.0)
 	_card(close_r, pal["active"] as Color, 8)
@@ -2513,7 +2953,7 @@ func _draw_inventory_detail(dr: Rect2, pal: Dictionary, p: Player, item: Diction
 	var my: float = dr.position.y + 246.0
 	_label(Vector2(dr.position.x + 18.0, my), "Уровень мастерства: %.0f" % mastery, 12, pal["text"] as Color)
 	var mbar: Rect2 = Rect2(dr.position.x + 18.0, my + 8.0, dr.size.x - 36.0, 8.0)
-	_card(mbar, Color("#DCE8F2"), 4)
+	_card(mbar, pal["active"] as Color, 4)
 	var m_ratio: float = 0.0
 	if kind == "sword":
 		m_ratio = clampf(mastery / 100.0, 0.0, 1.0)
@@ -2571,7 +3011,7 @@ func _draw_inventory_detail(dr: Rect2, pal: Dictionary, p: Player, item: Diction
 	for s in range(3):
 		var row_y: float = sy + float(s) * 30.0
 		var open_s: bool = s_open[s]
-		var kc: Color = pal["card"] as Color if open_s else Color("#DCE8F2")
+		var kc: Color = pal["card"] as Color if open_s else pal["active"] as Color
 		draw_circle(Vector2(dr.position.x + 29.0, row_y + 12.0), 11.0, kc)
 		_label(Vector2(dr.position.x + 29.0, row_y + 16.0), keys_k[s], 11, pal["accent"] as Color if open_s else pal["muted"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
 		_label(Vector2(dr.position.x + 46.0, row_y + 16.0), _fit_text(s_names[s], 12, dr.size.x - 148.0), 12, pal["text"] as Color if open_s else pal["muted"] as Color)
@@ -2657,17 +3097,16 @@ func _modal_character(panel: Rect2, pal: Dictionary) -> void:
 	_card(right, pal["active"] as Color, 22)
 	var rx: float = right.position.x + 18.0
 	# Смена героини без потери уровня и плодов: фото текущей героини + кнопки.
-	_label(Vector2(rx, right.position.y + 32.0), "Героиня: %s" % hero_title, 16, pal["text"] as Color)
+	_label(Vector2(rx, right.position.y + 32.0), "Герой: %s" % hero_title, 16, pal["text"] as Color)
 	var port_w: float = 74.0
 	var port_rect: Rect2 = Rect2(right.end.x - port_w - 12.0, right.position.y + 8.0, port_w, 74.0)
-	_card(port_rect, pal["card"] as Color, 16)
-	if not _draw_hero_portrait(Rect2(port_rect.position.x + 4.0, port_rect.position.y + 4.0, port_rect.size.x - 8.0, port_rect.size.y - 8.0), p.selected_hero, _now_t(), 1.2):
-		_label_rect(port_rect, hero_title.substr(0, 1), 30, pal["accent"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+	_card(port_rect, pal["nested"] as Color, 16)
+	ChubrikVisuals.draw_chubrik(self, Vector2(port_rect.get_center().x, port_rect.end.y - 6.0), 0.72, p.selected_hero, Vector2.RIGHT, _now_t(), "fight", 0, 0.0, 0.3, 0.0, 1)
 	var hgap: float = 8.0
 	var hbw: float = (right.size.x - 30.0 - hgap - port_w - 6.0) * 0.5
 	var hby: float = right.position.y + 42.0
-	_btn(Rect2(rx - 4.0, hby, hbw, 34.0), "hero_izumi", "Идзуми", "primary" if p.selected_hero != "akari" else "secondary", pal, {}, 13)
-	_btn(Rect2(rx - 4.0 + hbw + hgap, hby, hbw, 34.0), "hero_akari", "Акари", "primary" if p.selected_hero == "akari" else "secondary", pal, {}, 13)
+	_btn(Rect2(rx - 4.0, hby, hbw, 34.0), "hero_izumi", "Соболь", "primary" if p.selected_hero != "akari" else "secondary", pal, {}, 13)
+	_btn(Rect2(rx - 4.0 + hbw + hgap, hby, hbw, 34.0), "hero_akari", "Персик", "primary" if p.selected_hero == "akari" else "secondary", pal, {}, 13)
 	_label(Vector2(rx, right.position.y + 96.0), "Смена сохраняет уровень, плоды и техники", 11, pal["muted"] as Color)
 	var ty: float = right.position.y + 106.0
 	var tech_defs: Array[Dictionary] = [
@@ -2792,7 +3231,7 @@ func _modal_boat_shop(panel: Rect2, pal: Dictionary) -> void:
 	for i in range(types.size()):
 		var info: Dictionary = types[i]
 		var tid: String = String(info.get("id", "sloop"))
-		var col: Color = info.get("color", Color("#0B67A3")) as Color
+		var col: Color = info.get("color", Color("#7CE8FF")) as Color
 		var price: int = int(info.get("price", 0))
 		var owned: bool = p.owned_boats.has(tid)
 		var is_active: bool = p.active_boat_type == tid
@@ -3371,6 +3810,499 @@ func _draw_toasts(pal: Dictionary) -> void:
 		var fg: Color = pal["text"] as Color
 		fg.a = alpha
 		_label_rect(rect, _fit_text(txt, fs, bw - 22.0), fs, fg, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+# ---------------------------------------------------------------------------
+# Экран аккаунта: «Регистрация» / «Вход»
+# ---------------------------------------------------------------------------
+
+func _draw_auth_field(box: Rect2, field_id: String, value: String, placeholder: String, focused: bool, secret: bool, pal: Dictionary) -> void:
+	var nested: Color = pal["nested"] as Color
+	var text: Color = pal["text"] as Color
+	var muted: Color = pal["muted"] as Color
+	_card(box, pal["active"] as Color if focused else nested, 12, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 3, Vector2(0.0, 1.5))
+	var shown: String = value
+	if secret and not auth_show_pass and value != "":
+		var dots: String = ""
+		for _i in range(value.length()):
+			dots += "•"
+		shown = dots
+	var has_eye: bool = secret
+	var max_w: float = box.size.x - 26.0 - (46.0 if has_eye else 0.0)
+	var disp: String = shown if shown != "" else placeholder
+	var col: Color = text if shown != "" else muted
+	_label(Vector2(box.position.x + 14.0, box.position.y + box.size.y * 0.5 + 4.5), _fit_text(disp, 14, max_w), 14, col)
+	if focused:
+		var cw: float = minf(_tw(shown, 14), max_w)
+		draw_line(Vector2(box.position.x + 15.0 + cw, box.position.y + 12.0), Vector2(box.position.x + 15.0 + cw, box.position.y + box.size.y - 12.0), pal["azure"] as Color, 2.0)
+	if has_eye:
+		var er: Rect2 = Rect2(box.end.x - 44.0, box.position.y + 2.0, 40.0, box.size.y - 4.0)
+		var ec: Vector2 = er.get_center()
+		var ps: float = _press_scale("auth_eye")
+		_begin_scale(ec, ps)
+		draw_arc(ec, 8.5, 0.0, TAU, 18, text if auth_show_pass else muted, 2.0, true)
+		draw_circle(ec, 3.4, pal["azure"] as Color if auth_show_pass else muted)
+		if not auth_show_pass:
+			draw_line(ec + Vector2(-9.0, 9.0), ec + Vector2(9.0, -9.0), pal["azure"] as Color, 2.2, true)
+		_end_scale()
+		_push_region("auth_eye", er)
+	_push_region(field_id, box)
+
+
+func _draw_auth_screen(pal: Dictionary) -> void:
+	var sw: float = size.x
+	var sh: float = size.y
+	# Глубокий тёмный фон с мягким градиентом.
+	var top_bg: Color = Color("#0B111A")
+	var bot_bg: Color = Color("#06070A")
+	for i in range(24):
+		var f: float = float(i) / 23.0
+		draw_rect(Rect2(0.0, sh * f, sw, sh / 24.0 + 1.0), top_bg.lerp(bot_bg, f))
+	var cw: float = minf(468.0, sw - 32.0)
+	var ch: float = minf(612.0, sh - 24.0)
+	var card: Rect2 = Rect2((sw - cw) * 0.5, (sh - ch) * 0.5, cw, ch)
+	var text: Color = pal["text"] as Color
+	var muted: Color = pal["muted"] as Color
+	var azure: Color = pal["azure"] as Color
+	_card(card, pal["card"] as Color, 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 16, Vector2(0.0, 8.0))
+	var cx: float = card.get_center().x
+	_draw_logo(Vector2(cx, card.position.y + 62.0), 78.0)
+	_label(Vector2(cx, card.position.y + 126.0), "Sable Fruits", 30, text, HORIZONTAL_ALIGNMENT_CENTER)
+	_label(Vector2(cx, card.position.y + 150.0), "Аккаунт героя · отдельное сохранение и рейтинг", 12, muted, HORIZONTAL_ALIGNMENT_CENTER)
+	# Вкладки «Регистрация» / «Вход».
+	var tab_y: float = card.position.y + 172.0
+	var tab_gap: float = 10.0
+	var tab_w: float = (cw - 56.0 - tab_gap) * 0.5
+	var tab_reg: Rect2 = Rect2(card.position.x + 28.0, tab_y, tab_w, 42.0)
+	var tab_log: Rect2 = Rect2(card.position.x + 28.0 + tab_w + tab_gap, tab_y, tab_w, 42.0)
+	_btn(tab_reg, "auth_tab_register", "Регистрация", "primary" if auth_mode == "register" else "secondary", pal, {}, 15)
+	_btn(tab_log, "auth_tab_login", "Вход", "primary" if auth_mode == "login" else "secondary", pal, {}, 15)
+	var fy: float = card.position.y + 236.0
+	var fx: float = card.position.x + 28.0
+	var fw: float = cw - 56.0
+	if auth_mode == "register":
+		_label(Vector2(fx, fy - 8.0), "Ник", 11, muted)
+		_draw_auth_field(Rect2(fx, fy, fw, 46.0), "auth_field_nick", auth_nick, "Например, Соболь", auth_focus == "nick", false, pal)
+		fy += 72.0
+		_label(Vector2(fx, fy - 8.0), "@юзер (нижний регистр)", 11, muted)
+		_draw_auth_field(Rect2(fx, fy, fw, 46.0), "auth_field_user", ("@" + auth_user) if auth_user != "" else "", "@username", auth_focus == "user", false, pal)
+		fy += 72.0
+		_label(Vector2(fx, fy - 8.0), "Пароль", 11, muted)
+		_draw_auth_field(Rect2(fx, fy, fw, 46.0), "auth_field_pass", auth_pass, "Минимум 4 символа", auth_focus == "pass", true, pal)
+		fy += 72.0
+	else:
+		_label(Vector2(fx, fy - 8.0), "@юзер", 11, muted)
+		_draw_auth_field(Rect2(fx, fy, fw, 46.0), "auth_field_user", ("@" + auth_user) if auth_user != "" else "", "@username", auth_focus == "user", false, pal)
+		fy += 72.0
+		_label(Vector2(fx, fy - 8.0), "Пароль", 11, muted)
+		_draw_auth_field(Rect2(fx, fy, fw, 46.0), "auth_field_pass", auth_pass, "Ваш пароль", auth_focus == "pass", true, pal)
+		fy += 72.0
+	if auth_error != "":
+		_label(Vector2(cx, fy + 4.0), _fit_text(auth_error, 12, fw), 12, pal["danger"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
+		fy += 22.0
+	var submit_r: Rect2 = Rect2(fx, minf(fy + 8.0, card.end.y - 108.0), fw, 48.0)
+	_btn(submit_r, "auth_submit", "Создать аккаунт" if auth_mode == "register" else "Войти", "primary", pal, {}, 17)
+	_label(Vector2(cx, card.end.y - 34.0), "Пароль хранится как SHA-256 с солью · сохранение user://save_<юзер>.json", 10, muted, HORIZONTAL_ALIGNMENT_CENTER)
+	_label(Vector2(cx, card.end.y - 18.0), "Поля ввода работают с экранной клавиатурой и клавиатурой устройства", 10, muted, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+# ---------------------------------------------------------------------------
+# Главное меню над живым морем
+# ---------------------------------------------------------------------------
+
+func _draw_menu_action(rect: Rect2, id: String, label: String, style: String, pal: Dictionary) -> void:
+	var t: float = float(_menu_anim.get(id, 1.0))
+	var k: float = clampf(t, 0.0, 1.0)
+	var c1: float = 1.70158
+	var c3: float = c1 + 1.0
+	var e: float = 1.0 + c3 * pow(k - 1.0, 3.0) + c1 * pow(k - 1.0, 2.0)
+	if k >= 1.0:
+		e = 1.0
+	var sc: float = 1.0 - 0.04 * (1.0 - e)
+	var off: float = 10.0 * (1.0 - e)
+	var r: Rect2 = Rect2(rect.position + Vector2(off, 0.0), rect.size)
+	_begin_scale(r.get_center(), sc)
+	var bg: Color = pal["accent"] as Color if style == "primary" else pal["active"] as Color
+	var fg: Color = pal["on_accent"] as Color if style == "primary" else pal["on_active"] as Color
+	_card(r, bg, 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 8, Vector2(0.0, 4.0))
+	var fs: int = 19 if style == "primary" else 16
+	_label(Vector2(r.position.x + 24.0, r.position.y + r.size.y * 0.5 + float(fs) * 0.35), _fit_text(label, fs, r.size.x - 48.0), fs, fg)
+	if style == "primary":
+		# Маленькая стрелка «играть».
+		var ac: Vector2 = Vector2(r.end.x - 28.0, r.get_center().y)
+		draw_colored_polygon(PackedVector2Array([ac + Vector2(-7.0, -10.0), ac + Vector2(11.0, 0.0), ac + Vector2(-7.0, 10.0)]), fg)
+	_end_scale()
+	_push_region(id, rect)
+
+
+func _draw_menu_screen(pal: Dictionary) -> void:
+	var sw: float = size.x
+	var sh: float = size.y
+	var text: Color = pal["text"] as Color
+	var muted: Color = pal["muted"] as Color
+	var azure: Color = pal["azure"] as Color
+	# Живое море просвечивает сквозь лёгкое затемнение.
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.025, 0.04, 0.28))
+	var left_bg: Color = Color(0.02, 0.025, 0.04, 0.42)
+	draw_rect(Rect2(0.0, 0.0, sw * 0.44, sh), left_bg)
+	_draw_logo(Vector2(76.0, 64.0), 54.0)
+	_label(Vector2(116.0, 60.0), "Sable Fruits", 24, text)
+	_label(Vector2(116.0, 80.0), "Море ждёт своего героя", 12, muted)
+	# Левая пружинная колонка.
+	var bx: float = 64.0
+	var bw: float = minf(360.0, sw * 0.30)
+	var bh: float = 58.0
+	var gap: float = 12.0
+	var defs: Array[Dictionary] = [
+		{"id": "menu_play", "label": "Играть", "style": "primary"},
+		{"id": "menu_room", "label": "Комната", "style": "secondary"},
+		{"id": "menu_settings", "label": "Настройки", "style": "secondary"},
+		{"id": "menu_telegram", "label": "Telegram-канал", "style": "secondary"},
+		{"id": "menu_switch", "label": "Сменить аккаунт", "style": "secondary"}
+	]
+	var total_h: float = float(defs.size()) * bh + float(defs.size() - 1) * gap
+	var by: float = sh * 0.5 - total_h * 0.5 + 14.0
+	for bd in defs:
+		_draw_menu_action(Rect2(bx, by, bw, bh), String(bd["id"]), String(bd["label"]), String(bd["style"]), pal)
+		by += bh + gap
+	# Справа крупный логотип с дыханием по вертикали.
+	var now: float = _now_t()
+	var breathe: float = sin(now * 1.5) * 8.0
+	var logo_s: float = clampf(sw * 0.32, 240.0, 430.0)
+	var right_x: float = sw * 0.72
+	var right_y: float = sh * 0.40 + breathe
+	_draw_logo(Vector2(right_x, right_y), logo_s)
+	# Подпись активного аккаунта.
+	var nick: String = "Гость"
+	var uname: String = ""
+	if game.accounts != null and game.accounts.is_logged_in():
+		nick = game.accounts.active_nick()
+		uname = "@" + game.accounts.active_username()
+	var plate_r: Rect2 = Rect2(right_x - 190.0, right_y + logo_s * 0.5 + 22.0, 380.0, 96.0)
+	_card(plate_r, Color(0.03, 0.035, 0.048, 0.78), 22, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 8, Vector2(0.0, 4.0))
+	_label(Vector2(right_x, plate_r.position.y + 26.0), "Аккаунт: %s" % _fit_text(nick, 19, 340.0), 19, text, HORIZONTAL_ALIGNMENT_CENTER)
+	var line2: String = uname if uname != "" else "без аккаунта"
+	if game.net != null:
+		line2 += " · " + game.net.player_rank_title()
+	_label(Vector2(right_x, plate_r.position.y + 48.0), _fit_text(line2, 12, 340.0), 12, muted, HORIZONTAL_ALIGNMENT_CENTER)
+	if game.net != null:
+		var line3: String = "Баунти %d · Честь %d · PvP-бонус +%d%%" % [game.net.bounty, game.net.honor, game.net.pvp_bonus_percent()]
+		_label(Vector2(right_x, plate_r.position.y + 72.0), _fit_text(line3, 12, 340.0), 12, azure, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+# ---------------------------------------------------------------------------
+# Экран загрузки: градиент #4B92D6→#3A7FC4, контуры островов, шаги 1/3..3/3
+# ---------------------------------------------------------------------------
+
+func _draw_island_outline(cx: float, base_y: float, width: float, height: float, col: Color, thick: float) -> void:
+	var pts: PackedVector2Array = PackedVector2Array()
+	for i in range(33):
+		var t: float = float(i) / 32.0
+		var x: float = cx + (t - 0.5) * width
+		var y: float = base_y - sin(t * PI) * height * (0.78 + 0.22 * sin(t * PI * 2.0))
+		pts.append(Vector2(x, y))
+	draw_polyline(pts, col, thick, true)
+	# Пальма: ствол и листья-дуги.
+	var top: Vector2 = Vector2(cx + width * 0.05, base_y - height * 0.78)
+	draw_line(Vector2(cx + width * 0.02, base_y - height * 0.35), top, col, thick * 0.8, true)
+	for k in range(5):
+		var a: float = -PI * 0.92 + float(k) * PI * 0.21
+		var tip: Vector2 = top + Vector2(cos(a), sin(a)) * height * 0.34
+		draw_arc(top.lerp(tip, 0.5), height * 0.17, a - 0.9, a + 0.4, 8, col, thick * 0.65, true)
+
+
+func _draw_loading_screen(pal: Dictionary) -> void:
+	var sw: float = size.x
+	var sh: float = size.y
+	var top_c: Color = Color("#4B92D6")
+	var bot_c: Color = Color("#3A7FC4")
+	for i in range(40):
+		var f: float = float(i) / 39.0
+		draw_rect(Rect2(0.0, sh * f, sw, sh / 40.0 + 1.0), top_c.lerp(bot_c, f))
+	# Контуры островов в тон морю.
+	var line_col: Color = Color("#6BA7E2")
+	var line_col2: Color = Color("#5E9AD8")
+	_draw_island_outline(sw * 0.16, sh * 0.86, sw * 0.30, 118.0, line_col, 4.0)
+	_draw_island_outline(sw * 0.50, sh * 0.93, sw * 0.36, 152.0, line_col2, 4.5)
+	_draw_island_outline(sw * 0.82, sh * 0.85, sw * 0.24, 96.0, line_col, 3.5)
+	# Линии волн у нижнего края.
+	for wv in range(4):
+		var wy: float = sh * (0.88 + float(wv) * 0.032)
+		var wcol: Color = Color(0.78, 0.90, 1.0, 0.30 - float(wv) * 0.05)
+		var pts: PackedVector2Array = PackedVector2Array()
+		for i in range(41):
+			var tx: float = sw * float(i) / 40.0
+			pts.append(Vector2(tx, wy + sin(tx * 0.012 + float(wv) * 1.7 + _now_t() * 1.2) * 5.0))
+		draw_polyline(pts, wcol, 2.0, true)
+	# Логотип справа внизу.
+	var now: float = _now_t()
+	var logo_s: float = 230.0
+	var logo_c: Vector2 = Vector2(sw - 168.0, sh - 166.0 + sin(now * 1.6) * 4.0)
+	_draw_logo(logo_c, logo_s)
+	# Заголовок и шаги загрузки.
+	var lx: float = sw * 0.12
+	var text: Color = Color("#F5F7FA")
+	var soft: Color = Color(0.96, 0.98, 1.0, 0.82)
+	_label(Vector2(lx, sh * 0.40), "Загрузка мира", 34, text)
+	var step_i: int = clampi(int(floor(loading_t * 3.0)) + 1, 1, 3)
+	var step_names: Array[String] = ["Подготовка островов", "Наполнение морей и ветра", "Почти готово"]
+	_label(Vector2(lx, sh * 0.40 + 38.0), "Шаг %d/3 · %s" % [step_i, step_names[step_i - 1]], 16, soft)
+	# Полоса прогресса с делениями 1/3 и 2/3.
+	var bar_w: float = minf(sw * 0.46, 560.0)
+	var bar_r: Rect2 = Rect2(lx, sh * 0.40 + 62.0, bar_w, 14.0)
+	_card(bar_r, Color(0.10, 0.24, 0.44, 0.55), 7)
+	var fill_w: float = maxf(0.0, bar_w * clampf(loading_t, 0.0, 1.0))
+	if fill_w > 2.0:
+		_card(Rect2(bar_r.position.x, bar_r.position.y, maxf(10.0, fill_w), 14.0), text, 7)
+	for tick in [1, 2]:
+		var tx2: float = bar_r.position.x + bar_w * float(tick) / 3.0
+		draw_line(Vector2(tx2, bar_r.position.y - 4.0), Vector2(tx2, bar_r.end.y + 4.0), Color(0.96, 0.98, 1.0, 0.55), 2.0, true)
+	var pct_txt: String = "%d%%" % int(round(loading_t * 100.0))
+	_label(Vector2(bar_r.end.x, bar_r.position.y + 38.0), pct_txt, 14, soft, HORIZONTAL_ALIGNMENT_RIGHT)
+	_label(Vector2(lx, sh - 34.0), "Sable Fruits · море уже близко", 12, soft)
+
+
+# ---------------------------------------------------------------------------
+# Настройки: PvP, онлайн-комнаты и аккаунт
+# ---------------------------------------------------------------------------
+
+func _modal_settings(panel: Rect2, pal: Dictionary) -> void:
+	var text: Color = pal["text"] as Color
+	var muted: Color = pal["muted"] as Color
+	var azure: Color = pal["azure"] as Color
+	var nested: Color = pal["nested"] as Color
+	_modal_header(panel, "Настройки", "PvP, онлайн-комнаты и аккаунт", pal, true)
+	var x: float = panel.position.x + 28.0
+	var w: float = panel.size.x - 56.0
+	var net: NetManager = game.net
+	# --- PvP и рейтинг ---
+	var pvp_r: Rect2 = Rect2(x, panel.position.y + 86.0, w, 142.0)
+	_card(pvp_r, nested, 22)
+	_label(Vector2(pvp_r.position.x + 20.0, pvp_r.position.y + 30.0), "PvP и рейтинг", 17, text)
+	var status_txt: String = "Оффлайн · 3 соперника «Охотник морей»"
+	var pvp_btn_txt: String = "Включить PvP"
+	var pvp_on: bool = false
+	var pvp_count: bool = false
+	if net != null:
+		status_txt = "PvP: %s" % net.player_pvp_status_text()
+		pvp_on = net.player_pvp_active
+		pvp_count = net.player_pvp_countdown > 0.0
+		pvp_btn_txt = "Отменить отсчёт" if pvp_count else ("Выключить PvP" if pvp_on else "Включить PvP")
+		_label(Vector2(pvp_r.position.x + 20.0, pvp_r.position.y + 54.0), status_txt + " · " + net.player_rank_title(), 13, text)
+		_label(Vector2(pvp_r.position.x + 20.0, pvp_r.position.y + 76.0), "Баунти: %d (%s) · Честь: %d (%s)" % [net.bounty, net.bounty_rank(net.bounty), net.honor, net.honor_rank(net.honor)], 12, muted)
+		_label(Vector2(pvp_r.position.x + 20.0, pvp_r.position.y + 98.0), "Пассивный бонус: +%d%% · Победы: %d/%d · В бою: %s" % [net.pvp_bonus_percent(), net.duel_wins, net.duel_total, "да" if net.in_combat() else "нет"], 12, azure)
+		_label(Vector2(pvp_r.position.x + 20.0, pvp_r.position.y + 120.0), "Урон в PvP — только при активном PvP у обоих вне мирной зоны.", 11, muted)
+	else:
+		_label(Vector2(pvp_r.position.x + 20.0, pvp_r.position.y + 54.0), status_txt, 13, muted)
+	var pvp_btn: Rect2 = Rect2(pvp_r.end.x - 196.0, pvp_r.position.y + 20.0, 176.0, 42.0)
+	_btn(pvp_btn, "pvp_toggle", pvp_btn_txt, "danger" if pvp_on else "primary", pal, {}, 14)
+	# --- Онлайн-комната ---
+	var on_r: Rect2 = Rect2(x, pvp_r.end.y + 14.0, w, 196.0)
+	_card(on_r, nested, 22)
+	_label(Vector2(on_r.position.x + 20.0, on_r.position.y + 30.0), "Онлайн-комната", 17, text)
+	var on_status: String = "Оффлайн по умолчанию"
+	if net != null:
+		if net.online:
+			on_status = "Онлайн · %s%s" % ["хост" if net.is_host else "клиент", (" · код " + net.room_code) if net.room_code != "" else ""]
+		else:
+			on_status = "Оффлайн по умолчанию · ENet / WebSocket"
+	_label(Vector2(on_r.position.x + 20.0, on_r.position.y + 52.0), on_status, 12, muted)
+	_label(Vector2(on_r.position.x + 20.0, on_r.position.y + 74.0), "IP:порт", 11, muted)
+	var addr_r: Rect2 = Rect2(on_r.position.x + 20.0, on_r.position.y + 80.0, 292.0, 42.0)
+	_card(addr_r, pal["active"] as Color if online_focus == "addr" else pal["card"] as Color, 8)
+	_label(Vector2(addr_r.position.x + 12.0, addr_r.position.y + 26.0), _fit_text(online_addr if online_addr != "" else "127.0.0.1:29100", 13, addr_r.size.x - 24.0), 13, text if online_addr != "" else muted)
+	if online_focus == "addr":
+		var cwa: float = minf(_tw(online_addr, 13), addr_r.size.x - 26.0)
+		draw_line(Vector2(addr_r.position.x + 12.0 + cwa, addr_r.position.y + 10.0), Vector2(addr_r.position.x + 12.0 + cwa, addr_r.position.y + 32.0), azure, 2.0)
+	_push_region("settings_field_addr", addr_r)
+	_label(Vector2(on_r.position.x + 328.0, on_r.position.y + 74.0), "Код комнаты", 11, muted)
+	var code_r: Rect2 = Rect2(on_r.position.x + 328.0, on_r.position.y + 80.0, 132.0, 42.0)
+	_card(code_r, pal["active"] as Color if online_focus == "code" else pal["card"] as Color, 8)
+	_label(Vector2(code_r.position.x + 12.0, code_r.position.y + 26.0), online_code if online_code != "" else "0001", 13, text if online_code != "" else muted)
+	if online_focus == "code":
+		var cwc: float = minf(_tw(online_code, 13), code_r.size.x - 26.0)
+		draw_line(Vector2(code_r.position.x + 12.0 + cwc, code_r.position.y + 10.0), Vector2(code_r.position.x + 12.0 + cwc, code_r.position.y + 32.0), azure, 2.0)
+	_push_region("settings_field_code", code_r)
+	var by_o: float = on_r.position.y + 134.0
+	_btn(Rect2(on_r.position.x + 20.0, by_o, 190.0, 42.0), "online_host", "Создать комнату", "primary", pal, {}, 14)
+	_btn(Rect2(on_r.position.x + 220.0, by_o, 126.0, 42.0), "online_join", "Войти", "secondary", pal, {}, 14)
+	if net != null and net.online:
+		_btn(Rect2(on_r.position.x + 356.0, by_o, 116.0, 42.0), "online_leave", "Выйти", "danger", pal, {}, 14)
+	_label(Vector2(on_r.position.x + 20.0, on_r.position.y + 190.0), _fit_text(online_msg if online_msg != "" else "Хост открывает порт 29100; клиент вводит IP:порт или 4-значный код.", 12, w - 40.0), 12, azure if online_msg != "" else muted)
+	# --- Аккаунт ---
+	var acc_r: Rect2 = Rect2(x, on_r.end.y + 14.0, w, panel.end.y - 22.0 - (on_r.end.y + 14.0))
+	if acc_r.size.y >= 60.0:
+		_card(acc_r, nested, 22)
+		var nick: String = game.accounts.active_nick() if game.accounts != null else "Гость"
+		var uname: String = ("@" + game.accounts.active_username()) if game.accounts != null and game.accounts.is_logged_in() else "без аккаунта"
+		_label(Vector2(acc_r.position.x + 20.0, acc_r.position.y + 30.0), "Аккаунт", 17, text)
+		_label(Vector2(acc_r.position.x + 20.0, acc_r.position.y + 54.0), "%s · %s" % [nick, uname], 13, muted)
+		var sw_btn: Rect2 = Rect2(acc_r.end.x - 206.0, acc_r.position.y + maxf(14.0, (acc_r.size.y - 42.0) * 0.5), 186.0, 42.0)
+		_btn(sw_btn, "menu_switch", "Сменить аккаунт", "secondary", pal, {}, 13)
+
+
+# ---------------------------------------------------------------------------
+# HUD: PvP-пилюля, плашка звания под ником, плашка боя и компактный чат
+# ---------------------------------------------------------------------------
+
+func _draw_pvp_widgets(pal: Dictionary, interactive: bool) -> void:
+	if game == null or game.net == null or game.player == null:
+		return
+	var net: NetManager = game.net
+	var sw: float = size.x
+	var text: Color = pal["text"] as Color
+	var muted: Color = pal["muted"] as Color
+	var azure: Color = pal["azure"] as Color
+	var shadow: Color = pal["shadow"] as Color
+	# Пилюля PvP с 5-секундным отсчётом.
+	var pill: Rect2 = Rect2(sw - 168.0, 14.0, 152.0, 40.0)
+	var ps: float = _press_scale("pvp_toggle")
+	_begin_scale(pill.get_center(), ps)
+	var bg: Color = pal["active"] as Color
+	var fg: Color = text
+	var label_txt: String = "PvP"
+	if net.player_pvp_active:
+		bg = Color("#3A171B")
+		fg = Color("#FFD6D6")
+		label_txt = "PvP · бой"
+	elif net.player_pvp_countdown > 0.0:
+		bg = Color("#3A2E14")
+		fg = Color("#FFD36E")
+		label_txt = net.player_pvp_status_text()
+	_card(pill, bg, 22, Color(0.0, 0.0, 0.0, 0.0), 0, shadow, 6, Vector2(0.0, 3.0))
+	draw_circle(Vector2(pill.position.x + 20.0, pill.get_center().y), 5.0, fg)
+	_label(Vector2(pill.position.x + 32.0, pill.get_center().y + 5.0), _fit_text(label_txt, 13, pill.size.x - 42.0), 13, fg)
+	_end_scale()
+	if interactive:
+		_push_region("pvp_toggle", pill)
+	# Плашка звания под ником.
+	var plate: Rect2 = Rect2(sw - 196.0, 62.0, 180.0, 64.0)
+	_card(plate, Color(0.04, 0.045, 0.058, 0.86), 12)
+	_label(Vector2(plate.position.x + 12.0, plate.position.y + 18.0), _fit_text(net.player_rank_title(), 12, 156.0), 12, text)
+	_label(Vector2(plate.position.x + 12.0, plate.position.y + 35.0), "Баунти %d · Честь %d" % [net.bounty, net.honor], 10, muted)
+	_label(Vector2(plate.position.x + 12.0, plate.position.y + 52.0), "+%d%% PvP · Победы %d/%d" % [net.pvp_bonus_percent(), net.duel_wins, net.duel_total], 10, azure)
+	# Плашка «В бою — ... под угрозой».
+	var banner: String = net.combat_banner_text()
+	if banner != "":
+		var bw: float = minf(sw - 32.0, _tw(banner, 14) + 52.0)
+		var br: Rect2 = Rect2((sw - bw) * 0.5, 14.0, bw, 34.0)
+		_card(br, Color("#3A171B"), 17, Color(0.0, 0.0, 0.0, 0.0), 0, shadow, 6, Vector2(0.0, 3.0))
+		draw_circle(Vector2(br.position.x + 18.0, br.get_center().y), 5.0, pal["danger"] as Color)
+		_label(Vector2(br.position.x + 30.0, br.get_center().y + 5.0), _fit_text(banner, 14, br.size.x - 42.0), 14, Color("#FFD6D6"))
+
+
+func _draw_chat(pal: Dictionary, interactive: bool) -> void:
+	if game == null or game.net == null:
+		return
+	var net: NetManager = game.net
+	var text: Color = pal["text"] as Color
+	var muted: Color = pal["muted"] as Color
+	var azure: Color = pal["azure"] as Color
+	var x: float = 202.0
+	var y: float = 12.0
+	if not chat_open:
+		# Свёрнутый вид: 2 затухающие строки.
+		var rect: Rect2 = Rect2(x, y, 312.0, 78.0)
+		_card(rect, Color(0.04, 0.045, 0.058, 0.78), 12)
+		_label(Vector2(x + 12.0, y + 19.0), "Чат", 11, muted)
+		var toggle_r: Rect2 = Rect2(rect.end.x - 40.0, y + 5.0, 32.0, 20.0)
+		_card(toggle_r, pal["active"] as Color, 8)
+		_label_rect(toggle_r, "▲", 10, azure, HORIZONTAL_ALIGNMENT_CENTER)
+		if interactive:
+			_push_region("chat_toggle", toggle_r)
+		var shown: int = 0
+		var lines: Array[Dictionary] = net.chat_lines
+		for i in range(lines.size() - 1, -1, -1):
+			if shown >= 2:
+				break
+			var ln: Dictionary = lines[i]
+			var age: float = net.time - float(ln.get("born", 0.0))
+			var alpha: float = clampf(1.0 - (age - 3.0) / 3.5, 0.0, 1.0)
+			if alpha <= 0.02:
+				continue
+			var col: Color = text
+			col.a = alpha
+			var line_txt: String = "%s: %s" % [String(ln.get("sender", "")), String(ln.get("text", ""))]
+			_label(Vector2(x + 12.0, y + 39.0 + float(shown) * 18.0), _fit_text(line_txt, 12, rect.size.x - 24.0), 12, col)
+			shown += 1
+		if shown == 0:
+			_label(Vector2(x + 12.0, y + 42.0), "Тихо · нажмите ▲, чтобы открыть", 11, muted)
+		return
+	# Развёрнутый вид: вкладки «Общий», рейтинг «Баунти»/«Честь», быстрые фразы и ввод.
+	var rect2: Rect2 = Rect2(x, y, 344.0, 296.0)
+	_card(rect2, Color(0.03, 0.035, 0.048, 0.94), 12, Color(0.0, 0.0, 0.0, 0.0), 0, pal["shadow"] as Color, 8, Vector2(0.0, 4.0))
+	var tx: float = x + 10.0
+	var tabs: Array = [["general", "Общий"], ["bounty", "Баунти"], ["honor", "Честь"]]
+	for td in tabs:
+		var tab_id: String = String(td[0])
+		var tab_lbl: String = String(td[1])
+		var tw_tab: float = _tw(tab_lbl, 12) + 20.0
+		var tr: Rect2 = Rect2(tx, y + 8.0, tw_tab, 28.0)
+		var on_t: bool = chat_tab == tab_id
+		_card(tr, pal["accent"] as Color if on_t else pal["active"] as Color, 12)
+		_label_rect(tr, tab_lbl, 12, pal["on_accent"] as Color if on_t else text, HORIZONTAL_ALIGNMENT_CENTER)
+		if interactive:
+			_push_region("chat_tab_" + tab_id, tr)
+		tx += tw_tab + 6.0
+	var collapse_r: Rect2 = Rect2(rect2.end.x - 38.0, y + 8.0, 28.0, 28.0)
+	_card(collapse_r, pal["active"] as Color, 12)
+	_label_rect(collapse_r, "▼", 10, azure, HORIZONTAL_ALIGNMENT_CENTER)
+	if interactive:
+		_push_region("chat_toggle", collapse_r)
+	if chat_tab == "general":
+		var lines2: Array[Dictionary] = net.chat_lines
+		var start_i: int = maxi(0, lines2.size() - 7)
+		var yy0: float = y + 56.0
+		for i in range(start_i, lines2.size()):
+			var ln2: Dictionary = lines2[i]
+			var t2: String = "%s: %s" % [String(ln2.get("sender", "")), String(ln2.get("text", ""))]
+			var col2: Color = text if i == lines2.size() - 1 else muted
+			_label(Vector2(x + 12.0, yy0), _fit_text(t2, 12, rect2.size.x - 24.0), 12, col2)
+			yy0 += 18.0
+		if lines2.is_empty():
+			_label(Vector2(x + 12.0, y + 58.0), "Пока тихо. Напишите первым!", 12, muted)
+		# Быстрые фразы.
+		var qps: Array[String] = net.quick_phrases()
+		var qx: float = x + 10.0
+		var qy: float = y + 188.0
+		for qi in range(qps.size()):
+			var qw: float = _tw(qps[qi], 11) + 18.0
+			if qx + qw > rect2.end.x - 8.0:
+				qx = x + 10.0
+				qy += 32.0
+			var qr: Rect2 = Rect2(qx, qy, qw, 26.0)
+			_card(qr, pal["active"] as Color, 12)
+			_label_rect(qr, qps[qi], 11, text, HORIZONTAL_ALIGNMENT_CENTER)
+			if interactive:
+				_push_region("chat_quick_%d" % qi, qr)
+			qx += qw + 5.0
+		# Поле ввода и отправка.
+		var in_r: Rect2 = Rect2(x + 10.0, rect2.end.y - 42.0, rect2.size.x - 62.0, 34.0)
+		_card(in_r, pal["active"] as Color if chat_focus else pal["nested"] as Color, 8)
+		var in_txt: String = chat_input if chat_input != "" else "Сообщение..."
+		_label(Vector2(in_r.position.x + 10.0, in_r.position.y + 22.0), _fit_text(in_txt, 12, in_r.size.x - 20.0), 12, text if chat_input != "" else muted)
+		if chat_focus:
+			var cw_t: float = minf(_tw(chat_input, 12), in_r.size.x - 22.0)
+			draw_line(Vector2(in_r.position.x + 11.0 + cw_t, in_r.position.y + 9.0), Vector2(in_r.position.x + 11.0 + cw_t, in_r.position.y + 26.0), azure, 2.0)
+		if interactive:
+			_push_region("chat_focus", in_r)
+		var send_r: Rect2 = Rect2(rect2.end.x - 46.0, rect2.end.y - 42.0, 36.0, 34.0)
+		_btn(send_r, "chat_send", "→", "primary", pal, {}, 15)
+	else:
+		# Рейтинг «Баунти» / «Честь».
+		var entries: Array[Dictionary] = net.rating_entries(chat_tab)
+		var ey: float = y + 66.0
+		for ei_e in range(mini(5, entries.size())):
+			var en: Dictionary = entries[ei_e]
+			var er: Rect2 = Rect2(x + 10.0, ey - 14.0, rect2.size.x - 20.0, 38.0)
+			var is_me: bool = bool(en.get("is_player", false))
+			if is_me:
+				_card(er, pal["active"] as Color, 8)
+			var nm: String = "%d. %s" % [ei_e + 1, String(en.get("name", "Игрок"))]
+			_label(Vector2(er.position.x + 8.0, ey), _fit_text(nm, 12, 190.0), 12, azure if is_me else text)
+			_label(Vector2(er.end.x - 8.0, ey + 2.0), "%d" % int(en.get("value", 0)), 13, text, HORIZONTAL_ALIGNMENT_RIGHT)
+			_label(Vector2(er.position.x + 8.0, ey + 15.0), _fit_text(String(en.get("title", "")), 10, 240.0), 10, muted)
+			ey += 42.0
 
 
 

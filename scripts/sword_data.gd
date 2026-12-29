@@ -1,7 +1,7 @@
 class_name SwordData
 extends RefCounted
 
-## Каталог мечей Tyan Fruits: цены, редкость, урон, дальность и два навыка Z / X.
+## Каталог мечей Sable Fruits: цены, редкость, урон, дальность и два навыка Z / X.
 ## Каждый навык содержит готовые параметры прицеливания (aim / range / radius / half_angle).
 
 
