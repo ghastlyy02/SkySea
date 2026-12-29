@@ -342,7 +342,8 @@ func _input(event: InputEvent) -> void:
 func _set_inv_search_focus(on: bool) -> void:
 	inv_search_focus = on
 	if on:
-		DisplayServer.virtual_keyboard_show(inv_search, Rect2(), 28, inv_search.length(), inv_search.length())
+		# type=0 (KEYBOARD_TYPE_DEFAULT): индекс в enum Android-клавиатуры Godot, любое другое значение роняет приложение.
+		DisplayServer.virtual_keyboard_show(inv_search, Rect2(), 0, 28, inv_search.length())
 	else:
 		DisplayServer.virtual_keyboard_hide()
 	queue_redraw()
@@ -365,7 +366,10 @@ func _set_auth_focus(field: String) -> void:
 		DisplayServer.virtual_keyboard_hide()
 	else:
 		var t: String = _auth_field_text(field)
-		DisplayServer.virtual_keyboard_show(t, Rect2(), 28, t.length(), t.length())
+		# Тип клавиатуры — валидный индекс VirtualKeyboardType (0 default, 6 password).
+		var kb_type: int = 6 if field == "pass" else 0
+		var kb_max: int = 18 if field == "nick" else (16 if field == "user" else 32)
+		DisplayServer.virtual_keyboard_show(t, Rect2(), kb_type, kb_max, t.length())
 	queue_redraw()
 
 
@@ -414,10 +418,9 @@ func _auth_type_char(ch: String) -> void:
 
 
 func _refresh_auth_kb() -> void:
-	if auth_focus == "":
-		return
-	var t: String = _auth_field_text(auth_focus)
-	DisplayServer.virtual_keyboard_show(t, Rect2(), 28, t.length(), t.length())
+	# Повторный вызов virtual_keyboard_show на каждый символ сбрасывал IME и мог ронять ввод,
+	# поэтому клавиатура открывается один раз при фокусе и остаётся открытой.
+	pass
 
 
 func _submit_auth() -> void:
@@ -446,7 +449,7 @@ func _set_chat_focus(on: bool) -> void:
 	chat_focus = on
 	if on:
 		chat_open = true
-		DisplayServer.virtual_keyboard_show(chat_input, Rect2(), 28, chat_input.length(), chat_input.length())
+		DisplayServer.virtual_keyboard_show(chat_input, Rect2(), 0, 80, chat_input.length())
 	else:
 		DisplayServer.virtual_keyboard_hide()
 	queue_redraw()
@@ -458,7 +461,9 @@ func _set_online_focus(field: String) -> void:
 		DisplayServer.virtual_keyboard_hide()
 	else:
 		var t: String = online_addr if field == "addr" else online_code
-		DisplayServer.virtual_keyboard_show(t, Rect2(), 28, t.length(), t.length())
+		var kb_type: int = 0 if field == "addr" else 2
+		var kb_max: int = 26 if field == "addr" else 6
+		DisplayServer.virtual_keyboard_show(t, Rect2(), kb_type, kb_max, t.length())
 	queue_redraw()
 
 
