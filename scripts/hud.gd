@@ -249,7 +249,7 @@ func _input(event: InputEvent) -> void:
 func _set_inv_search_focus(on: bool) -> void:
 	inv_search_focus = on
 	if on:
-		DisplayServer.virtual_keyboard_show(inv_search, 28, inv_search.length(), inv_search.length())
+		DisplayServer.virtual_keyboard_show(inv_search, Rect2(), 28, inv_search.length(), inv_search.length())
 	else:
 		DisplayServer.virtual_keyboard_hide()
 	queue_redraw()
