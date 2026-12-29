@@ -192,6 +192,8 @@ static func draw_chubrik(canvas: CanvasItem, base: Vector2, sc: float, hero_id: 
 		_ellipse(canvas, Vector2(cx + body_w * 0.18, base.y - body_h * 0.03), body_w * 0.13, body_h * 0.07, dark_col)
 	# Аксессуары героя поверх тела: голубой шарфик Соболя / повязка Персика.
 	var acc: Color = cols["accent"] as Color
+	var light_col: Color = acc.lightened(0.55)
+	light_col.a = 0.6
 	var neck_y: float = base.y - body_h * 0.40
 	if hid == "izumi":
 		canvas.draw_line(Vector2(base.x - body_w * 0.34, neck_y), Vector2(base.x + body_w * 0.34, neck_y), acc, maxf(4.0, 6.0 * sc), true)

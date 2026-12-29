@@ -1343,7 +1343,7 @@ func _hud_state_signature() -> String:
 			parts.append(str(p.dead))
 		parts.append(auth_mode)
 		parts.append(auth_focus)
-		parts.append(auth_show_pass)
+		parts.append(str(auth_show_pass))
 		parts.append(auth_error)
 		parts.append(str(int(loading_t * 30.0)))
 		parts.append(str(chat_open))
