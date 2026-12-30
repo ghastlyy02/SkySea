@@ -407,7 +407,8 @@ func finish_loading() -> void:
 
 
 func menu_open_room() -> void:
-	// Комнаты удалены — единый общий мир. Ничего не открываем.
+	# Комнаты удалены — единый общий мир. Ничего не открываем.
+	pass
 
 
 func menu_open_settings() -> void:
