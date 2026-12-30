@@ -43,6 +43,8 @@ func _role_color() -> Color:
 			return Color("#B35935")
 		"sword_dealer":
 			return Color("#5E5A7A")
+		"recruiter":
+			return Color("#7CE8FF")
 		_:
 			return Color("#4C7FA6")
 
@@ -106,8 +108,16 @@ func _draw() -> void:
 	elif role in ["quest", "arena"]:
 		draw_line(Vector2(-11, 0 + bob), Vector2(11, 0 + bob), Color("#FFFFFF"), 4.0, true)
 		draw_line(Vector2(0, 0 + bob), Vector2(0, 20 + bob), Color("#FFFFFF"), 4.0, true)
+	elif role == "recruiter":
+		# Знак вербовщика: звёзда на груди и шейный знак.
+		draw_line(Vector2(0, -10 + bob), Vector2(4, -2 + bob), Color("#F2B84B"), 3.0, true)
+		draw_line(Vector2(4, -2 + bob), Vector2(0, 6 + bob), Color("#F2B84B"), 3.0, true)
+		draw_line(Vector2(0, 6 + bob), Vector2(-4, -2 + bob), Color("#F2B84B"), 3.0, true)
+		draw_line(Vector2(-4, -2 + bob), Vector2(0, -10 + bob), Color("#F2B84B"), 3.0, true)
+		draw_line(Vector2(0, -10 + bob), Vector2(0, -6 + bob), Color("#F2B84B"), 3.0, true)
+		draw_circle(Vector2(0, 12 + bob), 3.0, Color("#F2B84B"))
 	# Маркер задания / особого NPC
-	if role in ["quest", "arena", "fruit_spinner", "technique_teacher", "sword_dealer"]:
+	if role in ["quest", "arena", "fruit_spinner", "technique_teacher", "sword_dealer", "recruiter"]:
 		var marker_col: Color = Color("#F2B84B")
 		var marker_text: Color = Color("#3A2600")
 		if role in ["quest", "arena"]:

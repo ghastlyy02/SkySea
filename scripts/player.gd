@@ -104,7 +104,6 @@ func _refresh_hero_portrait() -> void:
 
 func set_selected_hero(hero_id: String) -> void:
 	selected_hero = normalize_hero(hero_id)
-	faction = "Дозорный" if selected_hero == "akari" else "Пират"
 	_refresh_hero_portrait()
 	queue_redraw()
 
@@ -923,7 +922,11 @@ func apply_save_dict(data: Dictionary) -> void:
 	level = maxi(1, int(data.get("level", 1)))
 	xp = maxf(0.0, float(data.get("xp", 0.0)))
 	coins = maxi(0, int(data.get("coins", 0)))
-	faction = String(data.get("faction", ""))
+	var raw_faction: String = String(data.get("faction", ""))
+	if raw_faction == "Пират" or raw_faction == "Дозорный":
+		faction = raw_faction
+	else:
+		faction = ""
 	stat_points = maxi(0, int(data.get("stat_points", 0)))
 	var saved_stats: Dictionary = data.get("stats", {}) as Dictionary
 	for key in ["melee", "defense", "sword", "fruit"]:
@@ -949,8 +952,6 @@ func apply_save_dict(data: Dictionary) -> void:
 	equipped_sword = String(data.get("equipped_sword", ""))
 	if equipped_sword != "" and not owned_swords.has(equipped_sword):
 		equipped_sword = ""
-	if equipped_sword == "" and not owned_swords.is_empty():
-		equipped_sword = owned_swords[0]
 	active_slot = String(data.get("active_slot", "fight"))
 	if not ["fight", "sword", "fruit"].has(active_slot):
 		active_slot = "fight"
@@ -1034,7 +1035,6 @@ func _draw() -> void:
 	var body_y: float = -jump_height * 0.55 + sin(bob_time * 2.5) * 1.0
 	var is_akari: bool = selected_hero == "akari"
 	var accent_col: Color = Color("#FF7B6B") if is_akari else Color("#3FB4F0")
-	var skin_col: Color = Color("#F2C9A0")
 	if hit_flash > 0.0:
 		accent_col = accent_col.lightened(0.35)
 	if flight_timer > 0.0:
@@ -1112,27 +1112,8 @@ func _draw() -> void:
 		_draw_trident(hand_r, fwd, side, 50.0 + float(weapon_level) * 1.5, Color("#7CE8FF"), Color("#E6FBFF"))
 	elif active_slot == "fruit" and current_fruit != "":
 		FruitVisuals.draw_fruit_icon(self, current_fruit, Vector2(-21.0, body_y + 2.0), 34.0, bob_time)
-	elif active_slot == "fight":
-		# Слот [1] «Борьба»: руки чубрика с выпадами на 1/2/3 ударах комбо.
-		var l_c: Vector2 = Vector2(-20.0, body_y + 2.0)
-		var r_c: Vector2 = Vector2(20.0, body_y + 2.0)
-		var st: float = 0.0
-		if attack_anim > 0.0:
-			var prog: float = 1.0 - clampf(attack_anim / 0.27, 0.0, 1.0)
-			st = sin(prog * PI)
-			if combo_index == 1:
-				l_c += fwd * (18.0 * st) + side * (5.0 * st)
-			elif combo_index == 2:
-				r_c += fwd * (23.0 * st) - side * (5.0 * st)
-				l_c += fwd * (9.0 * st)
-			else:
-				r_c += fwd * (18.0 * st)
-				l_c += fwd * (4.0 * st)
-		var wrap_col: Color = Color("#E8D2B0") if not is_akari else Color("#FFD9C4")
-		draw_arc(r_c, 8.0, 0.0, TAU, 12, wrap_col, 3.0, true)
-		draw_arc(l_c, 8.0, 0.0, TAU, 12, wrap_col, 3.0, true)
-		draw_circle(r_c, 4.6, skin_col)
-		draw_circle(l_c, 4.6, skin_col)
+	# Руки чубрика рисует ChubrikVisuals: ровно две (левая и правая) только на слоте «Борьба»,
+	# на слотах меча и плода руки полностью скрыты. Процедурные руки здесь не дублируются.
 	# Визуал удара.
 	if attack_anim > 0.0:
 		var progress: float = 1.0 - clampf(attack_anim / atk_total, 0.0, 1.0)

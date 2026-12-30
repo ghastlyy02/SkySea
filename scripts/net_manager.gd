@@ -21,6 +21,10 @@ var is_host: bool = false
 var port: int = NET_PORT_DEFAULT
 var room_code: String = ""
 var local_peer_id: int = 1
+var world_connecting: bool = false
+var world_timeout: float = 0.0
+var world_address: String = ""
+var _offline_notice_shown: bool = false
 
 var rivals: Array[Dictionary] = []
 var remote_players: Dictionary = {}
@@ -101,6 +105,10 @@ func _process(delta: float) -> void:
 	time += delta
 	if _pvp_hint_cd > 0.0:
 		_pvp_hint_cd = maxf(0.0, _pvp_hint_cd - delta)
+	if world_connecting:
+		world_timeout -= delta
+		if world_timeout <= 0.0:
+			_fallback_offline()
 	if game == null or game.player == null:
 		return
 	var p: Player = game.player
@@ -157,6 +165,48 @@ func _has_peers() -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Единый общий мир: автоподключение и бесшовный офлайн-фолбэк
+# ---------------------------------------------------------------------------
+
+## Адрес общего мира берётся из ProjectSettings "sable/world_server" или env SABLE_WORLD_SERVER.
+## Если сервера нет или он недоступен — мгновенно включается локальный режим с NPC-соперниками.
+func auto_connect_world() -> void:
+	if game == null:
+		return
+	var addr: String = OS.get_environment("SABLE_WORLD_SERVER").strip_edges()
+	if addr == "":
+		addr = String(ProjectSettings.get_setting("sable/world_server", "")).strip_edges()
+	world_address = addr
+	if addr == "":
+		_fallback_offline()
+		return
+	var err: String = join_game(addr)
+	if err != "":
+		_fallback_offline()
+		return
+	world_connecting = true
+	world_timeout = 2.5
+
+
+func _fallback_offline() -> void:
+	var peer: MultiplayerPeer = multiplayer.multiplayer_peer
+	if peer != null and not (peer is OfflineMultiplayerPeer):
+		peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	online = false
+	is_host = false
+	world_connecting = false
+	world_timeout = 0.0
+	room_code = ""
+	remote_players.clear()
+	if rivals.is_empty():
+		_spawn_rivals()
+	if not _offline_notice_shown:
+		_offline_notice_shown = true
+		add_chat("Система", "Общий мир: локальный режим — рядом NPC-соперники «Охотник морей»")
+	queue_redraw()
+
+
 # Онлайн: хост / вход / отключение
 # ---------------------------------------------------------------------------
 
@@ -252,6 +302,8 @@ func disconnect_game() -> void:
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	online = false
 	is_host = false
+	world_connecting = false
+	world_timeout = 0.0
 	remote_players.clear()
 	player_pvp_active = false
 	player_pvp_countdown = 0.0
@@ -260,26 +312,21 @@ func disconnect_game() -> void:
 
 func _on_connected_to_server() -> void:
 	local_peer_id = multiplayer.get_unique_id()
-	add_chat("Система", "Подключено к комнате %s" % room_code)
+	world_connecting = false
+	world_timeout = 0.0
+	rivals.clear()
+	add_chat("Система", "Общий мир Первого моря: подключено")
 	if game != null and game.hud != null:
-		game.hud.toast("Онлайн: подключено к комнате %s" % room_code)
+		game.hud.toast("Общий мир: вы вошли в Первое море")
+		game.hud.queue_redraw()
 
 
 func _on_connection_failed() -> void:
-	online = false
-	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
-	add_chat("Система", "Не удалось подключиться к комнате")
-	if game != null and game.hud != null:
-		game.hud.toast("Онлайн: не удалось подключиться")
+	_fallback_offline()
 
 
 func _on_server_disconnected() -> void:
-	online = false
-	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
-	remote_players.clear()
-	add_chat("Система", "Соединение с хостом потеряно")
-	if game != null and game.hud != null:
-		game.hud.toast("Онлайн: соединение потеряно")
+	_fallback_offline()
 
 
 func _on_peer_connected(id: int) -> void:

@@ -1,12 +1,12 @@
 class_name VfxManager
 extends Node2D
 
-## Единый менеджер VFX: жёсткий пул до 48 эффектов и 16 цифр урона.
+## Единый менеджер VFX: жёсткий пул до 32 эффектов и 12 цифр урона.
 ## Все данные лежат в предвыделенных packed-массивах; _draw() не создаёт
 ## массивов и словарей. При пустом пуле _process автоматически отключается.
 
-const MAX_VFX := 48
-const MAX_NUMBERS := 16
+const MAX_VFX := 32
+const MAX_NUMBERS := 12
 const MAX_SPRITES := 16
 const SPRITE_DIR := "res://assets/vfx/"
 const SPRITE_FRAME_COUNTS: Array[int] = [8, 6, 5, 4, 3, 2, 1, 12, 16]

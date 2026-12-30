@@ -247,7 +247,8 @@ static func _compact_islands() -> Array[Dictionary]:
 		"npcs": [
 			{"id": "boat_start", "name": "Торговец лодок", "role": "boat", "pos": Vector2(350, 250)},
 			{"id": "quest_start", "name": "Смотритель острова", "role": "quest", "pos": Vector2(55, -40)},
-			{"id": "sword_dealer_start", "name": "Дилер мечей", "role": "sword_dealer", "pos": Vector2(-170, 70)}
+			{"id": "sword_dealer_start", "name": "Дилер мечей", "role": "sword_dealer", "pos": Vector2(-170, 70)},
+			{"id": "recruiter_start", "name": "Вербовщик флота", "role": "recruiter", "pos": Vector2(190, 60)}
 		],
 		"enemies": [
 			{"kind": "battle_cat", "name": "Боевой кот", "level": 5, "count": 3}

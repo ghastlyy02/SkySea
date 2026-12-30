@@ -78,15 +78,13 @@ static func _box(canvas: CanvasItem, rect: Rect2, radius: int, color: Color) -> 
 
 
 static func _hand_rect(tex: Texture2D, fallback_size: Vector2, center: Vector2) -> Rect2:
+	# Строгий aspect ratio 1:1 (centered): размеры по X и Y масштабируются одинаково.
 	var sz: Vector2 = fallback_size
 	if tex != null:
 		var ts: Vector2 = tex.get_size()
 		if ts.x > 0.0 and ts.y > 0.0:
-			var h: float = fallback_size.y
-			sz = Vector2(h * ts.x / ts.y, h)
-			if sz.x > fallback_size.x * 1.6:
-				sz.x = fallback_size.x * 1.6
-				sz.y = sz.x * ts.y / maxf(ts.x, 1.0)
+			var k: float = minf(fallback_size.x / ts.x, fallback_size.y / ts.y)
+			sz = ts * k
 	return Rect2(center - sz * 0.5, sz)
 
 
@@ -129,6 +127,10 @@ static func draw_chubrik(canvas: CanvasItem, base: Vector2, sc: float, hero_id: 
 			if body_w > 78.0 * sc:
 				body_w = 78.0 * sc
 				body_h = body_w * ts.y / ts.x
+			# Строгий aspect ratio 1:1: одинаковый масштаб по X и Y, без растяжения.
+			var body_scale: float = minf(body_w / ts.x, body_h / ts.y)
+			body_w = ts.x * body_scale
+			body_h = ts.y * body_scale
 	var top_y: float = base.y - body_h
 	var body_rect: Rect2 = Rect2(base.x - body_w * 0.5, top_y, body_w, body_h)
 	var tint: Color = hero_tint(hid, hit_flash)

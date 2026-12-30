@@ -6,13 +6,13 @@ extends Node2D
 const SAVE_PATH := "user://save.json"
 const AUTOSAVE_INTERVAL := 20.0
 const ENEMY_NEAR_DIST := 1100.0
-const ENEMY_ACTIVE_DIST := 2000.0
+const ENEMY_ACTIVE_DIST := 1800.0
 const ENEMY_LOD_INTERVAL := 0.1
 const ISLAND_VISIBLE_DIST := 4600.0
 const ISLAND_FADE_FULL_DIST := 3600.0
 const ISLAND_HIDE_DIST := 4650.0
-const DECOR_ON_DIST := 2400.0
-const DECOR_OFF_DIST := 2800.0
+const DECOR_ON_DIST := 1600.0
+const DECOR_OFF_DIST := 1800.0
 const KILL_RESPAWN_DELAY := 25.0
 const CAMERA_OFFSET := Vector2(0.0, -26.0)
 const SPAWN_CLEAR_DIST := 260.0
@@ -119,7 +119,7 @@ func _ready() -> void:
 	_build_island_views()
 	_spawn_world()
 	_place_player_after_load()
-	game_started = player.faction != ""
+	game_started = false
 	_compass_level = player.level
 	_refresh_compass_target(false)
 	aim_preview = AimPreview.new()
@@ -297,16 +297,16 @@ func choose_hero(hero_id: String) -> void:
 		return
 	var norm: String = Player.normalize_hero(hero_id)
 	var was_started: bool = game_started
-	var changed: bool = player.selected_hero != norm or player.faction == ""
+	var changed: bool = player.selected_hero != norm
 	player.set_selected_hero(norm)
-	game_started = true
+	# Фракция не привязана к герою: игра начинается после выбора фракции.
 	if was_started and changed:
 		_respawn_world_enemies()
 	else:
 		_remove_aligned_enemies()
 	if hud != null:
 		hud.close_modal()
-		hud.toast("Герой: %s. Комната выбрана!" % Player.hero_display_name(norm))
+		hud.toast("Герой: %s." % Player.hero_display_name(norm))
 	if fx != null:
 		fx.spawn_ring(player.global_position, player.hero_accent_color(), 150.0, 0.6)
 		fx.spawn_burst(player.global_position, player.hero_trail_color(), 24, 260.0)
@@ -319,10 +319,17 @@ func switch_hero(hero_id: String) -> void:
 
 
 func choose_faction(faction_name: String) -> void:
-	if faction_name == "Дозорный":
-		choose_hero("akari")
-	elif faction_name == "Пират":
-		choose_hero("izumi")
+	if player == null:
+		return
+	if faction_name != "Пират" and faction_name != "Дозорный":
+		return
+	player.faction = faction_name
+	# Накопленные Баунти/Честь не стираются, герой не меняется.
+	_remove_aligned_enemies()
+	save_game()
+	if hud != null:
+		hud.queue_redraw()
+		hud.toast("Фракция: %s" % ("Пираты · растёт Баунти" if faction_name == "Пират" else "Моряки · растёт Честь"))
 
 
 # ---------------------------------------------------------------------------
@@ -353,7 +360,6 @@ func _reset_player_for_account(saved: Dictionary) -> void:
 	else:
 		player.coins = 300
 	_place_player_after_load()
-	game_started = player.faction != ""
 	_compass_level = player.level
 	_refresh_compass_target(false)
 	if net != null:
@@ -364,6 +370,8 @@ func _reset_player_for_account(saved: Dictionary) -> void:
 		net._spawn_rivals()
 	if fx != null and player != null:
 		fx.spawn_ring(player.global_position, player.hero_accent_color(), 150.0, 0.5)
+	# Игра начинается после выбора фракции; finish_loading() поставит game_started = true.
+	game_started = false
 
 
 func on_account_authenticated() -> void:
@@ -388,19 +396,18 @@ func menu_play() -> void:
 func finish_loading() -> void:
 	if hud == null:
 		return
-	if not game_started:
-		hud.open_modal("faction")
-	else:
-		hud.close_modal()
-		if player != null:
-			_compass_level = player.level
-			_refresh_compass_target(false)
-		hud.toast("Вперёд, к приключениям!")
+	game_started = true
+	hud.close_modal()
+	if player != null:
+		_compass_level = player.level
+		_refresh_compass_target(false)
+	hud.toast("Вперёд, к приключениям!")
+	if net != null:
+		net.auto_connect_world()
 
 
 func menu_open_room() -> void:
-	if hud != null:
-		hud.open_modal("faction")
+	// Комнаты удалены — единый общий мир. Ничего не открываем.
 
 
 func menu_open_settings() -> void:
@@ -1052,6 +1059,12 @@ func _dialogue_lines_for(role: String) -> Array:
 				"Побеждай противников и возвращайся за наградой — испытание можно повторить.",
 				"Слава достаётся тому, кто не боится выйти на песок."
 			]
+		"recruiter":
+			return [
+				"На Первом море всегда нужны верные моряки и смелые пираты.",
+				"Выбери фракцию: Пираты растут в Баунти, Моряки — в Чести. Решение можно будет изменить у меня позже.",
+				"Твои накопления не сгорят при смене фракции — только флаг над палубой меняется."
+			]
 		_:
 			return [
 				"Рад видеть тебя на этом острове. Осмотрись, здесь всегда найдётся дело.",
@@ -1085,6 +1098,8 @@ func dialogue_role_name() -> String:
 			return "Точка дома"
 		"arena":
 			return "Распорядитель арены"
+		"recruiter":
+			return "Вербовщик флота"
 		_:
 			return "Квестодатель"
 
@@ -1168,14 +1183,22 @@ func dialogue_options() -> Array[Dictionary]:
 			out.append({"id": "fruits", "label": "Все плоды"})
 		"home_point":
 			out.append({"id": "home", "label": "Сделать точку дома"})
+		"recruiter":
+			if player.faction == "Пират":
+				out.append({"id": "faction:Пират", "label": "Пираты · Баунти (текущая)"})
+				out.append({"id": "faction:Дозорный", "label": "Моряки · Честь"})
+			elif player.faction == "Дозорный":
+				out.append({"id": "faction:Пират", "label": "Пираты · Баунти"})
+				out.append({"id": "faction:Дозорный", "label": "Моряки · Честь (текущая)"})
+			else:
+				out.append({"id": "faction:Пират", "label": "Пираты · растёт Баунти"})
+				out.append({"id": "faction:Дозорный", "label": "Моряки · растёт Честь"})
 		_:
 			var offers: Array[Dictionary] = quest_offers(dialogue_island)
 			if not offers.is_empty():
 				var off0: Dictionary = offers[0]
 				var lvl_txt: String = "Lv.%d" % int(off0.get("level", 1))
 				out.append({"id": "quest", "label": "Квест (%s): %s" % [lvl_txt, String(off0.get("title", "Квест"))]})
-			var next_f: String = "Дозорный" if player.faction == "Пират" else "Пират"
-			out.append({"id": "faction", "label": "Сменить фракцию → %s" % next_f})
 	return out
 
 
@@ -1250,21 +1273,19 @@ func dialogue_action(action: String) -> void:
 		"heal":
 			var err_h: String = buy_heal()
 			_dialogue_reply(err_h if err_h != "" else "Раны затянулись — здоровье полное.")
-		"faction":
-			if player != null:
-				var target_hero: String = "akari" if player.selected_hero != "akari" else "izumi"
-				var old_bounty: int = net.bounty if net != null else 0
-				var old_honor: int = net.honor if net != null else 0
-				switch_hero(target_hero)
-				if net != null:
-					net.bounty = old_bounty
-					net.honor = old_honor
-				_dialogue_reply("Фракция: %s. %s" % [player.faction if player.faction != "" else "выбрана", Player.hero_display_name(target_hero)])
-				save_game()
-				if hud != null:
-					hud.queue_redraw()
 		_:
-			if action.begins_with("boat:"):
+			if action.begins_with("faction:"):
+				var target_fac: String = action.trim_prefix("faction:")
+				if target_fac == "Пират" or target_fac == "Дозорный":
+					# Смена фракции у вербовщика: накопленные Баунти/Честь и герой сохраняются.
+					player.faction = target_fac
+					_remove_aligned_enemies()
+					save_game()
+					var ui_name: String = "Пираты" if target_fac == "Пират" else "Моряки"
+					_dialogue_reply("Фракция выбрана: %s. %s" % [ui_name, "Растёт Баунти." if target_fac == "Пират" else "Растёт Честь."])
+					if hud != null:
+						hud.queue_redraw()
+			elif action.begins_with("boat:"):
 				var bid: String = action.trim_prefix("boat:")
 				var was_owned: bool = player != null and player.owned_boats.has(bid)
 				var err_b: String = request_boat(dialogue_island, bid)
@@ -1276,7 +1297,7 @@ func dialogue_action(action: String) -> void:
 			elif action.begins_with("sword:"):
 				var sid: String = action.trim_prefix("sword:")
 				var err_s: String = buy_sword(sid)
-				_dialogue_reply(err_s if err_s != "" else "%s отправлен в «Вещи» → «Рюкзак»." % SwordData.sword_name(sid))
+				_dialogue_reply(err_s if err_s != "" else "%s отправлен в «Вещи» → «Мечи»." % SwordData.sword_name(sid))
 			elif action.begins_with("equip:"):
 				var sid_eq: String = action.trim_prefix("equip:")
 				var err_e: String = equip_sword(sid_eq)
@@ -1761,9 +1782,9 @@ func buy_sword(sword_id: String) -> String:
 		return "Не хватает монет: нужно %s" % str(price)
 	player.coins -= price
 	player.owned_swords.append(sword_id)
-	# Покупка не экипирует меч насильно: он попадает в «Вещи» -> «Рюкзак».
+	# Покупка не экипирует меч насильно: он попадает в «Вещи» -> «Мечи».
 	if hud != null:
-		hud.toast("Куплен меч: %s (в Вещи → Рюкзак)" % String(sdata.get("name", "Меч")))
+		hud.toast("Куплен меч: %s (в Вещи → Мечи)" % String(sdata.get("name", "Меч")))
 	if fx != null:
 		var scol: Color = sdata.get("color", Color("#E8F4FF")) as Color
 		fx.spawn_ring(player.global_position, scol, 120.0, 0.48)
@@ -1957,7 +1978,7 @@ func on_enemy_killed(enemy: Enemy) -> void:
 		# С Громовержца выпадает Боевой шест: в инвентарь, без насильной экипировки.
 		player.owned_swords.append("bo_staff")
 		if hud != null:
-			hud.toast("Выпал меч: Боевой шест! (в Вещи → Рюкзак)")
+			hud.toast("Выпал меч: Боевой шест! (в Вещи → Мечи)")
 		if fx != null:
 			fx.spawn_ring(enemy.global_position, Color("#FFE680"), 170.0, 0.6)
 			fx.spawn_burst(enemy.global_position, Color("#FFE680"), 24, 300.0)
@@ -2373,7 +2394,7 @@ func _update_enemy_activation() -> void:
 	var decor_off_d2: float = DECOR_OFF_DIST * DECOR_OFF_DIST
 	var isl_vis_d2: float = ISLAND_VISIBLE_DIST * ISLAND_VISIBLE_DIST
 	var isl_hide_d2: float = ISLAND_HIDE_DIST * ISLAND_HIDE_DIST
-	# Враги: гистерезис включения 2400 / выключения 2800 px, упрощённый тик дальше 1100 px.
+	# Враги: гистерезис включения 1600 / выключения 1800 px, упрощённый тик дальше 1100 px.
 	for e in enemies:
 		if not is_instance_valid(e):
 			continue
@@ -2415,7 +2436,7 @@ func _update_enemy_activation() -> void:
 		if boat.is_physics_processing() != boat_near:
 			boat.set_physics_process(boat_near)
 	# Острова и берег/причал: видимость до 4600 px, fade 4600 -> 3600,
-	# мелкий декор/анимация прибоя — гистерезис 2400 / 2800 px.
+	# мелкий декор/анимация прибоя — гистерезис 1600 / 1800 px.
 	_vis_islands.clear()
 	for iv in island_views:
 		if not is_instance_valid(iv) or not iv.prewarmed:
