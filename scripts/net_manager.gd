@@ -43,6 +43,7 @@ var player_speech: String = ""
 var player_speech_until: float = 0.0
 var rival_speech: Dictionary = {}
 var _sync_timer: float = 0.0
+var _redraw_timer: float = 0.0
 var _pvp_hint_cd: float = 0.0
 var _font: Font = null
 
@@ -145,7 +146,7 @@ func _process(delta: float) -> void:
 	if _sync_timer >= 1.0 / SYNC_RATE:
 		_sync_timer = 0.0
 		if online and _has_peers():
-			rpc_state.rpc(p.global_position, p.selected_hero, p.active_slot, p.facing, player_pvp_active, p.combo_index)
+			rpc_state.rpc(p.global_position, p.selected_hero, p.active_mode(), p.facing, player_pvp_active, p.combo_index)
 	# Интерполяция удалённых игроков.
 	for key in remote_players.keys():
 		var rp: Dictionary = remote_players[key] as Dictionary
@@ -154,7 +155,11 @@ func _process(delta: float) -> void:
 		var npos: Vector2 = cur.lerp(tgt, clampf(delta * 11.0, 0.0, 1.0))
 		rp["pos"] = npos
 		remote_players[key] = rp
-	queue_redraw()
+	# Перерисовка слоя соперников не чаще 15 Гц — без лишних кадров _draw().
+	_redraw_timer -= delta
+	if _redraw_timer <= 0.0:
+		_redraw_timer = 1.0 / SYNC_RATE
+		queue_redraw()
 
 
 func _has_peers() -> bool:
@@ -854,7 +859,8 @@ func _draw_rival(r: Dictionary) -> void:
 		var aura: Color = Color("#FF6B5E")
 		aura.a = 0.26 + 0.08 * sin(time * 5.0)
 		draw_arc(pos + Vector2(0.0, -22.0), 42.0, 0.0, TAU, 24, aura, 3.0, true)
-	ChubrikVisuals.draw_chubrik(self, pos + Vector2(0.0, 18.0), 1.05, hid, dir, time + float(r.get("id", 1)), "fight", combo, anim, 0.3, float(r.get("flash", 0.0)))
+	var rival_slot: String = String(r.get("slot", "fight"))
+	ChubrikVisuals.draw_chubrik(self, pos + Vector2(0.0, 18.0), 1.05, hid, dir, time + float(r.get("id", 1)), rival_slot, combo, anim, 0.3, float(r.get("flash", 0.0)))
 	# Звание и имя.
 	var fnt: Font = _font if _font != null else ThemeDB.fallback_font
 	var label_txt: String = String(r.get("name", "Охотник морей"))

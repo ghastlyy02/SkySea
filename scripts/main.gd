@@ -6,13 +6,13 @@ extends Node2D
 const SAVE_PATH := "user://save.json"
 const AUTOSAVE_INTERVAL := 20.0
 const ENEMY_NEAR_DIST := 1100.0
-const ENEMY_ACTIVE_DIST := 1800.0
+const ENEMY_ACTIVE_DIST := 1650.0
 const ENEMY_LOD_INTERVAL := 0.1
 const ISLAND_VISIBLE_DIST := 4600.0
 const ISLAND_FADE_FULL_DIST := 3600.0
 const ISLAND_HIDE_DIST := 4650.0
-const DECOR_ON_DIST := 1600.0
-const DECOR_OFF_DIST := 1800.0
+const DECOR_ON_DIST := 1580.0
+const DECOR_OFF_DIST := 1650.0
 const KILL_RESPAWN_DELAY := 25.0
 const CAMERA_OFFSET := Vector2(0.0, -26.0)
 const SPAWN_CLEAR_DIST := 260.0
@@ -63,6 +63,7 @@ var game_started: bool = false
 var shake_timer: float = 0.0
 var shake_strength: float = 0.0
 var shake_duration: float = 0.08
+var _hitstop_until_ms: int = 0
 var interaction_hint: String = ""
 var world_time: float = 0.0
 var autosave_timer: float = AUTOSAVE_INTERVAL
@@ -226,6 +227,8 @@ func _save_path() -> String:
 
 
 func _load_save() -> Dictionary:
+	if accounts != null and accounts.is_logged_in():
+		return accounts.load_save_dict(accounts.active_username())
 	var path: String = _save_path()
 	if path == "" or not FileAccess.file_exists(path):
 		return {}
@@ -281,6 +284,10 @@ func save_game() -> void:
 	data["saved_at"] = Time.get_unix_time_from_system()
 	if net != null:
 		data["net"] = net.to_save_dict()
+	if accounts != null and accounts.is_logged_in():
+		accounts.write_save_dict(accounts.active_username(), data)
+		kills_since_save = 0
+		return
 	var path: String = _save_path()
 	if path == "":
 		return
@@ -288,6 +295,7 @@ func save_game() -> void:
 	if f == null:
 		return
 	f.store_string(JSON.stringify(data, "\t"))
+	f.flush()
 	f.close()
 	kills_since_save = 0
 
@@ -1634,9 +1642,13 @@ func grant_fruit_item(fruit_id: String, announce: bool = true) -> String:
 		return ""
 	if fruit_id == "" or FruitData.fruit(fruit_id).is_empty():
 		return ""
+	var prev_kind: String = player.active_kind()
+	var prev_id: String = player.active_id()
 	var into_bag: bool = player.held_fruit_id == ""
 	if into_bag:
 		player.held_fruit_id = fruit_id
+		if prev_kind != "":
+			player.revalidate_active_slot(prev_kind, prev_id)
 	else:
 		player.fruit_inventory.append(fruit_id)
 	if announce and hud != null:
@@ -1692,8 +1704,12 @@ func drop_fruit_from_storage(index: int) -> bool:
 func drop_held_fruit() -> bool:
 	if player == null or player.held_fruit_id == "":
 		return false
+	var prev_kind: String = player.active_kind()
+	var prev_id: String = player.active_id()
 	var fid: String = player.held_fruit_id
 	player.held_fruit_id = ""
+	if prev_kind != "":
+		player.revalidate_active_slot(prev_kind, prev_id)
 	_drop_fruit_at_player(fid)
 	save_game()
 	return true
@@ -1702,8 +1718,12 @@ func drop_held_fruit() -> bool:
 func eat_held_fruit() -> bool:
 	if player == null or player.held_fruit_id == "":
 		return false
+	var prev_kind: String = player.active_kind()
+	var prev_id: String = player.active_id()
 	var fid: String = player.held_fruit_id
 	player.held_fruit_id = ""
+	if prev_kind != "":
+		player.revalidate_active_slot(prev_kind, prev_id)
 	_consume_fruit(fid)
 	return true
 
@@ -1711,8 +1731,12 @@ func eat_held_fruit() -> bool:
 func store_held_fruit() -> bool:
 	if player == null or player.held_fruit_id == "":
 		return false
+	var prev_kind: String = player.active_kind()
+	var prev_id: String = player.active_id()
 	var fid: String = player.held_fruit_id
 	player.held_fruit_id = ""
+	if prev_kind != "":
+		player.revalidate_active_slot(prev_kind, prev_id)
 	player.fruit_inventory.append(fid)
 	if hud != null:
 		hud.toast("Плод убран в сундук: %s" % FruitData.fruit_name(fid))
@@ -1803,24 +1827,36 @@ func equip_sword(sword_id: String) -> String:
 	var sdata: Dictionary = SwordData.sword(sword_id)
 	if sdata.is_empty():
 		return "Неизвестный меч"
+	var prev_kind: String = player.active_kind()
+	var prev_id: String = player.active_id()
 	if player.equipped_sword != sword_id:
 		player.equipped_sword = sword_id
 		if hud != null:
 			hud.toast("Экипирован меч: %s" % String(sdata.get("name", "Меч")))
-	if player.has_sword() and player.active_slot != "sword":
-		player.select_slot("sword")
+	# Индекс слота пересчитывается: активный меч остаётся активным, а при снятом выборе
+	# экипировка меча включает его слот; прочие активные слоты сохраняют свой предмет.
+	if prev_kind == "sword":
+		player.revalidate_active_slot("sword", sword_id)
+	elif prev_kind != "":
+		player.revalidate_active_slot(prev_kind, prev_id)
+	elif player.has_sword():
+		player.select_slot(player.find_slot("sword", sword_id))
 	player.queue_redraw()
 	save_game()
 	return ""
 
 
-## Снять экипированный меч (слот [2] возвращается к борьбе).
+## Снять экипированный меч (активный слот меча сбрасывается в -1).
 func unequip_sword() -> void:
 	if player == null:
 		return
+	var prev_kind: String = player.active_kind()
+	var prev_id: String = player.active_id()
 	player.equipped_sword = ""
-	if player.active_slot == "sword":
-		player.select_slot("fight")
+	if prev_kind == "sword":
+		player.select_slot(Player.SLOT_NONE)
+	elif prev_kind != "":
+		player.revalidate_active_slot(prev_kind, prev_id)
 	if hud != null:
 		hud.toast("Меч снят")
 	player.queue_redraw()
@@ -1837,9 +1873,13 @@ func take_fruit_to_bag(index: int) -> bool:
 		if hud != null:
 			hud.toast("Сумка [4] занята — сначала уберите плод в тайник или съешьте")
 		return false
+	var prev_kind: String = player.active_kind()
+	var prev_id: String = player.active_id()
 	var fid: String = player.fruit_inventory[index]
 	player.fruit_inventory.remove_at(index)
 	player.held_fruit_id = fid
+	if prev_kind != "":
+		player.revalidate_active_slot(prev_kind, prev_id)
 	if hud != null:
 		hud.toast("Плод в сумке [4]: %s" % FruitData.fruit_name(fid))
 	save_game()
@@ -2292,7 +2332,29 @@ func shake_camera(duration: float, strength: float) -> void:
 	shake_strength = maxf(shake_strength, strength)
 
 
+## Короткий хитстоп: мир на мгновение почти замирает, затем плавно возвращается.
+func hitstop(duration: float) -> void:
+	if duration <= 0.0:
+		return
+	var now_ms: int = Time.get_ticks_msec()
+	var until: int = now_ms + int(duration * 1000.0)
+	if until > _hitstop_until_ms:
+		_hitstop_until_ms = until
+	if Engine.time_scale > 0.05:
+		Engine.time_scale = 0.05
+
+
+func _exit_tree() -> void:
+	_hitstop_until_ms = 0
+	if Engine.time_scale < 1.0:
+		Engine.time_scale = 1.0
+
+
 func _process(delta: float) -> void:
+	if _hitstop_until_ms > 0 and Time.get_ticks_msec() >= _hitstop_until_ms:
+		_hitstop_until_ms = 0
+		if Engine.time_scale < 1.0:
+			Engine.time_scale = 1.0
 	world_time += delta
 	# Предпрогрев островов: ровно один остров за кадр на старте (пока идёт выбор героини).
 	if _prewarm_index < _prewarm_queue.size():
@@ -2415,11 +2477,13 @@ func _update_enemy_activation() -> void:
 		if not is_instance_valid(npc):
 			continue
 		var nd2: float = npc.global_position.distance_squared_to(cam_pos)
+		var npc_near: bool = npc.visible
 		if npc.visible:
 			if nd2 >= decor_off_d2:
-				npc.visible = false
+				npc_near = false
 		elif nd2 <= decor_on_d2:
-			npc.visible = true
+			npc_near = true
+		npc.set_sleeping(not npc_near)
 	for boat in boats:
 		if not is_instance_valid(boat):
 			continue
@@ -2432,10 +2496,7 @@ func _update_enemy_activation() -> void:
 				boat_near = false
 		elif bd2 <= decor_on_d2:
 			boat_near = true
-		if boat.visible != boat_near:
-			boat.visible = boat_near
-		if boat.is_physics_processing() != boat_near:
-			boat.set_physics_process(boat_near)
+		boat.set_sleeping(not boat_near)
 	# Острова и берег/причал: видимость до 4600 px, fade 4600 -> 3600,
 	# мелкий декор/анимация прибоя — гистерезис 1600 / 1800 px.
 	_vis_islands.clear()
@@ -2792,7 +2853,7 @@ func cast_sword_skill(sword_id: String, slot: int, origin: Vector2, dir: Vector2
 		_:
 			_hit_circle(origin, maxf(radius, 90.0), dmg, "physical", 160.0, 0.0, 0.0, "sword", true, false)
 	if fx != null:
-		fx.spawn_fruit_vfx(sword_id, slot, origin, dir, 130.0 + float(slot) * 18.0, scol)
+		fx.spawn_sword_skill_vfx(sword_id, slot, origin, dir, 130.0 + float(slot) * 18.0, scol)
 
 
 func cast_fruit_skill(fruit_id: String, slot: int, origin: Vector2, dir: Vector2, caster: Player, aim_point: Vector2 = Vector2.INF) -> void:

@@ -3,14 +3,15 @@ extends Control
 
 ## Единый анимированный океан Первого моря в экранных координатах.
 ## Палитра: #1273B8 с пятнами #0D5B99 / #1E96D6, волны и блики — только
-## в видимом прямоугольнике камеры. Фаза обновляется 12 Гц, все массивы
+## в видимом прямоугольнике камеры. Фаза обновляется 10 Гц, все массивы
 ## предвыделены, в _draw() и _rebuild_geometry() нет создания массивов.
+## Лёгких штрихов волн (полосы + дуги + блики) суммарно не больше 14.
 
-const REDRAW_INTERVAL := 1.0 / 12.0
-const WAVE_COUNT := 6
+const REDRAW_INTERVAL := 1.0 / 10.0
+const WAVE_COUNT := 4
 const WAVE_SEGMENTS := 40
-const ARC_COUNT := 12
-const SPARKLE_COUNT := 10
+const ARC_COUNT := 6
+const SPARKLE_COUNT := 4
 const BLOB_COUNT := 5
 
 var time: float = 0.0
@@ -93,7 +94,7 @@ func _process(delta: float) -> void:
 		queue_redraw()
 
 
-## Геометрия обновляется на месте (12 Гц), без новых массивов и словарей.
+## Геометрия обновляется на месте (10 Гц), без новых массивов и словарей.
 func _rebuild_geometry() -> void:
 	var w: float = maxf(size.x, 320.0)
 	var h: float = maxf(size.y, 240.0)
@@ -107,7 +108,7 @@ func _rebuild_geometry() -> void:
 		var by: float = fposmod(float(i) * 0.31 * h + cos(phase * 1.31) * 46.0, h + 220.0) - 110.0
 		_blob_pos[i] = Vector2(bx, by)
 		_blob_radius[i] = minf(w, h) * (0.26 + 0.055 * float(i % 3))
-	# Волновые полосы (6 шт.): только в видимом прямоугольнике.
+	# Волновые полосы (4 шт.): только в видимом прямоугольнике.
 	var x_step: float = w / float(WAVE_SEGMENTS)
 	for i in range(WAVE_COUNT):
 		var base_y: float = h * (0.09 + 0.15 * float(i))
@@ -119,7 +120,7 @@ func _rebuild_geometry() -> void:
 			var x: float = x_step * float(s)
 			var y: float = base_y + sin(x * 0.011 + phase2) * amp + sin(x * 0.026 - phase2 * 0.7) * amp * 0.32
 			pts[s] = Vector2(x, clampf(y, 2.0, h - 2.0))
-	# До 18 лёгких дуг волн (12 шт.) строго внутри видимой области камеры.
+	# Лёгкие дуги волн (6 шт.) строго внутри видимой области камеры.
 	for i in range(ARC_COUNT):
 		var rad: float = 18.0 + float(i % 3) * 7.0
 		_arc_radius[i] = rad
@@ -130,7 +131,7 @@ func _rebuild_geometry() -> void:
 		var ax: float = fposmod(t * (18.0 + float(i) * 5.0) + float(i) * 211.0, maxf(1.0, w + 120.0)) - 60.0
 		var ay: float = h * (0.14 + float(i % 6) * 0.14) + sin(t * 0.9 + float(i) * 2.0) * 14.0
 		_arc_pos[i] = Vector2(clampf(ax, lo_x, hi_x), clampf(ay, lo_y, hi_y))
-	# Лёгкие блики в видимой области (10 шт.).
+	# Лёгкие блики в видимой области (4 шт.).
 	for s in range(SPARKLE_COUNT):
 		var sx: float = fposmod(float(s) * 173.3 + t * (7.0 + float(s % 4) * 3.5), w) 
 		var sy: float = fposmod(float(s) * 97.7 + sin(t * 0.9 + float(s)) * 16.0, h * 0.86) + 8.0

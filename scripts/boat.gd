@@ -40,6 +40,17 @@ func _ready() -> void:
 	_cache_visuals()
 
 
+## Спящий режим для лодок дальше 1650 px (кроме лодки игрока): без видимости и тиков.
+func set_sleeping(sleeping: bool) -> void:
+	var want_vis: bool = not sleeping
+	if visible != want_vis:
+		visible = want_vis
+	if is_physics_processing() == sleeping:
+		set_physics_process(not sleeping)
+	if is_processing() == sleeping:
+		set_process(not sleeping)
+
+
 func _cache_visuals() -> void:
 	var pal: Dictionary = WorldData.palette()
 	_pal_shadow = pal["shadow"] as Color
@@ -247,7 +258,7 @@ func _draw() -> void:
 	if boarded and game != null:
 		var bp: Player = game.player
 		if bp != null:
-			ChubrikVisuals.draw_chubrik(self, Vector2(-2.0, 4.0), 0.58, bp.selected_hero, Vector2.RIGHT, bob_time, bp.active_slot, bp.combo_index, bp.attack_anim, 0.30, bp.hit_flash)
+			ChubrikVisuals.draw_chubrik(self, Vector2(-2.0, 4.0), 0.58, bp.selected_hero, Vector2.RIGHT, bob_time, bp.active_mode(), bp.combo_index, bp.attack_anim, 0.30, bp.hit_flash)
 		draw_line(Vector2(13, -3), Vector2(28, -12), Color("#E8F4FF"), 3.0, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if boarded and game != null:

@@ -4,7 +4,7 @@ import os
 from collections import deque
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "assets")
@@ -139,67 +139,53 @@ def process_icon():
     print("icon.png 512x512")
 
 
+def _rounded_mask(size: int, radius: int, supersample: int = 4) -> Image.Image:
+    """Smooth super-sampled rounded alpha mask (size x size, radius in output px)."""
+    big = size * supersample
+    mask = Image.new("L", (big, big), 0)
+    draw = ImageDraw.Draw(mask)
+    # ImageDraw coordinates inclusive: [0, big - 1] avoids a clipped bottom/right edge.
+    draw.rounded_rectangle((0, 0, big - 1, big - 1), radius=radius * supersample, fill=255)
+    return mask.resize((size, size), Image.LANCZOS)
+
+
 def process_hotbar():
+    """Cut the four drawn black hotbar tiles straight from hotbar_raw.
+
+    Each tile keeps its original artwork (white fist, flame swirl, empty tile,
+    three dots), trims the light frame by using the exact inner bbox of the dark
+    square inset 4 px, resizes to a crisp 128x128 and applies a smooth rounded
+    alpha mask (radius 24 px, 4x supersampled). No light background survives.
+    """
     raw_rgb_img = Image.open(os.path.join(RAW, "hotbar_raw.jpg")).convert("RGB")
-    raw = raw_rgb_img.convert("RGBA")
-    raw.save(os.path.join(ASSETS, "hotbar_raw.png"))
+    raw_rgb_img.convert("RGBA").save(os.path.join(ASSETS, "hotbar_raw.png"))
     rgb = np.asarray(raw_rgb_img).astype(np.float32)
     lum = rgb[:, :, 0] * 0.299 + rgb[:, :, 1] * 0.587 + rgb[:, :, 2] * 0.114
-    dark = lum < 105.0
+    dark = lum < 90.0
     h, w = dark.shape
-    comps = connected_components(dark, max(400, int(h * w * 0.004)))
-    # Keep up to 4 largest blocks, then order left -> right.
+    comps = connected_components(dark, max(400, int(h * w * 0.003)))
     blocks = sorted(comps[:4], key=lambda c: c[0])
     names = ["slot_melee.png", "icon_flame_fruit.png", "slot_empty.png", "slot_more.png"]
-    boxes = []
-    if len(blocks) == 4:
-        for c in blocks:
-            boxes.append((c[0], c[1], c[2] + 1, c[3] + 1))
-    else:
+    if len(blocks) != 4:
+        # Fallback: четыре равных квадрата по ширине исходника.
         print("hotbar fallback equal split, found", len(blocks))
-        w4 = raw.width // 4
-        for i in range(4):
-            boxes.append((i * w4, 0, (i + 1) * w4, raw.height))
-    r_ch = rgb[:, :, 0]
-    g_ch = rgb[:, :, 1]
-    b_ch = rgb[:, :, 2]
-    mx_ch = np.maximum(np.maximum(r_ch, g_ch), b_ch)
-    mn_ch = np.minimum(np.minimum(r_ch, g_ch), b_ch)
-    # Flame fruit: cut out only saturated orange/yellow/red pixels (no black square / gray frame).
-    flame_mask = (r_ch > 105.0) & ((r_ch - b_ch) > 48.0) & (r_ch >= g_ch * 0.92) & (g_ch > b_ch * 0.55)
-    # White/light foreground for the fist and «...» dots: bright, low-saturation pixels.
-    light_mask = (lum > 120.0) & ((mx_ch - mn_ch) < 45.0)
-    for i, (x0, y0, x1, y1) in enumerate(boxes[:4]):
+        w4 = raw_rgb_img.width // 4
+        blocks = [(i * w4, 0, (i + 1) * w4 - 1, raw_rgb_img.height - 1, 0) for i in range(4)]
+    size = 128
+    mask = _rounded_mask(size, 24, 4)
+    for i, c in enumerate(blocks[:4]):
         name = names[i]
-        if i == 2:
-            Image.new("RGBA", (256, 256), (0, 0, 0, 0)).save(os.path.join(ASSETS, name))
-            print("saved", name, (256, 256))
-            continue
-        fx0 = max(0, x0 - 2)
-        fy0 = max(0, y0 - 2)
-        fx1 = min(w, x1 + 2)
-        fy1 = min(h, y1 + 2)
-        mask = flame_mask if i == 1 else light_mask
-        sub_mask = mask[fy0:fy1, fx0:fx1]
-        sub_rgb = rgb[fy0:fy1, fx0:fx1]
-        alpha = np.where(sub_mask, 255.0, 0.0)
-        arr = np.clip(np.dstack([sub_rgb, alpha]), 0, 255).astype(np.uint8)
-        part = Image.fromarray(arr, "RGBA")
-        part = crop_pad(part, 6)
-        if part.width <= 1 or part.height <= 1:
-            Image.new("RGBA", (256, 256), (0, 0, 0, 0)).save(os.path.join(ASSETS, name))
-            print("saved", name, (256, 256))
-            continue
-        # Center onto a 256x256 transparent square with strict 1:1 aspect ratio.
-        side = max(part.width, part.height)
-        scale = 240.0 / float(max(1, side))
-        nw = max(1, int(round(part.width * scale)))
-        nh = max(1, int(round(part.height * scale)))
-        part = part.resize((nw, nh), Image.LANCZOS)
-        canvas = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
-        canvas.paste(part, ((256 - nw) // 2, (256 - nh) // 2), part)
-        canvas.save(os.path.join(ASSETS, name))
-        print("saved", name, canvas.size)
+        x0, y0, x1, y1 = int(c[0]), int(c[1]), int(c[2]), int(c[3])
+        # Точный внутренний bbox чёрного квадрата: отступ внутрь 4 px от светлой кромки.
+        ix0 = min(max(0, x0 + 4), w - 2)
+        iy0 = min(max(0, y0 + 4), h - 2)
+        ix1 = max(ix0 + 1, min(w, x1 + 1 - 4))
+        iy1 = max(iy0 + 1, min(h, y1 + 1 - 4))
+        tile = raw_rgb_img.crop((ix0, iy0, ix1, iy1))
+        tile = tile.resize((size, size), Image.LANCZOS).convert("RGBA")
+        tile.putalpha(mask)
+        tile.save(os.path.join(ASSETS, name))
+        print("saved", name, tile.size, "box", (ix0, iy0, ix1, iy1))
 
 
 def _save_square(img: Image.Image, name: str, pad: int, min_side: int = 16, max_side: int = 512):

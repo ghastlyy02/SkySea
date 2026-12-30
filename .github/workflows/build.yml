@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -32,6 +34,33 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Ensure persistent debug keystore
+        run: |
+          KEYSTORE=".github/android/debug.keystore"
+          mkdir -p .github/android
+          if [ -f "$KEYSTORE" ]; then
+            echo "Using committed persistent keystore: $KEYSTORE"
+          else
+            echo "Generating persistent debug keystore (one time)..."
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            git config user.name "sable-build-bot"
+            git config user.email "actions@users.noreply.github.com"
+            git add "$KEYSTORE"
+            git commit -m "Add persistent debug keystore for Sable Fruits" || true
+            for attempt in 1 2 3 4 5; do
+              git pull --rebase origin main || true
+              if git push origin HEAD:main; then
+                echo "Persistent keystore committed to main"
+                break
+              fi
+              sleep 4
+            done
+          fi
 
       - name: Configure Android SDK
         run: |
@@ -111,14 +140,15 @@ jobs:
             exit 1
           fi
 
-      - name: Create debug keystore
+      - name: Configure APK versions and keystore
         run: |
-          mkdir -p "$HOME/.android"
-          keytool -genkeypair -v \
-            -keystore "$HOME/.android/debug.keystore" \
-            -storepass android -alias androiddebugkey -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          KEYSTORE_ABS="$(pwd)/.github/android/debug.keystore"
+          sed -i "s|^version/code=.*|version/code=$((GITHUB_RUN_NUMBER + 10))|" export_presets.cfg
+          sed -i "s|^version/name=.*|version/name=\"0.2.${GITHUB_RUN_NUMBER}\"|" export_presets.cfg
+          sed -i "s|^keystore/debug=.*|keystore/debug=\"${KEYSTORE_ABS}\"|" export_presets.cfg
+          sed -i "s|^keystore/debug_user=.*|keystore/debug_user=\"androiddebugkey\"|" export_presets.cfg
+          sed -i "s|^keystore/debug_password=.*|keystore/debug_password=\"android\"|" export_presets.cfg
+          grep -E "^(version/|keystore/debug|package/unique_name)" export_presets.cfg
 
       - name: Verify scripts and export debug APK
         run: |

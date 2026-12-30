@@ -7,6 +7,7 @@ extends Control
 
 const MOUSE_POINTER := 1000
 const HUD_STATE_CHECK_INTERVAL := 0.1
+const SKILL_KEYS := ["Z", "X", "C"]
 const FRUIT_PAGE_SIZE := 6
 const CELL_W := 118.0
 const STRIP_W := 1416.0
@@ -52,6 +53,15 @@ var hot_regions: Array[Dictionary] = []
 var _logo_tex: Texture2D = null
 var _logo_checked: bool = false
 var _hero_tex_cache: Dictionary = {}
+# --- Экран загрузки: предвыделенные буферы и кэшированные капсулы прогресса ---
+var _loading_wave_pts: PackedVector2Array = PackedVector2Array()
+var _loading_quad_pts: PackedVector2Array = PackedVector2Array()
+var _loading_cap_sb: StyleBoxFlat = null
+var _loading_fill_sb: StyleBoxFlat = null
+# --- Кэш хотбара: packed-массивы без Array[Dictionary] в _draw() ---
+var _hotbar_kind: PackedStringArray = PackedStringArray()
+var _hotbar_id: PackedStringArray = PackedStringArray()
+var _hotbar_count: int = 0
 # Инвентарь «Вещи»: вкладки, поиск, фильтр и выдвижная панель деталей.
 var inv_tab: String = "backpack"
 var inv_filter: String = "all"
@@ -91,6 +101,8 @@ var online_msg: String = ""
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_loading_wave_pts.resize(41)
+	_loading_quad_pts.resize(4)
 	set_process(true)
 	queue_redraw()
 
@@ -505,21 +517,23 @@ func _online_join() -> String:
 
 func _energy_ratio(p: Player) -> float:
 	if p == null:
-		return 1.0
+		return 0.0
+	var count: int = p.get_active_skill_count()
+	if count <= 0:
+		return 0.0
+	var ak: String = p.active_kind()
 	var total: float = 0.0
-	for i in range(3):
+	for i in range(count):
 		var cd: float = 0.0
 		var mx: float = 1.0
-		if p.active_slot == "sword" and i < p.sword_skill_cd.size():
+		if ak == "sword" and i < p.sword_skill_cd.size():
 			cd = float(p.sword_skill_cd[i])
 			mx = maxf(0.01, float(p.sword_skill_max_cd[i]) if i < p.sword_skill_max_cd.size() else 1.0)
-		elif p.active_slot == "fruit" and i < p.skill_cd.size():
+		elif ak == "fruit_eaten" and i < p.skill_cd.size():
 			cd = float(p.skill_cd[i])
 			mx = maxf(0.01, float(p.skill_max_cd[i]) if i < p.skill_max_cd.size() else 1.0)
-		else:
-			cd = 0.0
 		total += 1.0 - clampf(cd / mx, 0.0, 1.0)
-	return clampf(total / 3.0, 0.0, 1.0)
+	return clampf(total / float(count), 0.0, 1.0)
 
 
 func _skill_slot_center(slot: int) -> Vector2:
@@ -543,24 +557,29 @@ func _active_skill_pointer_slot() -> int:
 	return -1
 
 
-func _hotbar_slots(p: Player) -> Array[Dictionary]:
-	# Слоты только из реально полученных вещей:
-	# 1) Борьба, 2) экипированный меч, 3) съеденный плод, 4) плод в руке, 5) остальные мечи.
-	var slots: Array[Dictionary] = []
+func _refresh_hotbar_cache(p: Player) -> void:
+	# Слоты только из реально полученных вещей (единый источник — Player):
+	# 0) Борьба, далее экипированный меч, съеденный плод, плод в руке, остальные мечи.
 	if p == null:
-		return slots
-	slots.append({"kind": "fight", "id": ""})
-	if p.equipped_sword != "" and p.owned_swords.has(p.equipped_sword):
-		slots.append({"kind": "sword", "id": p.equipped_sword})
-	if p.eaten_fruit_id != "":
-		slots.append({"kind": "fruit_eaten", "id": p.eaten_fruit_id})
-	if p.held_fruit_id != "":
-		slots.append({"kind": "fruit_held", "id": p.held_fruit_id})
-	for sid in p.owned_swords:
-		var s: String = String(sid)
-		if s != "" and s != p.equipped_sword and not SwordData.sword(s).is_empty():
-			slots.append({"kind": "sword", "id": s})
-	return slots
+		_hotbar_count = 0
+		_hotbar_kind.resize(0)
+		_hotbar_id.resize(0)
+		return
+	var n: int = p.slot_count()
+	var dirty: bool = n != _hotbar_count or _hotbar_kind.size() != n
+	if not dirty:
+		for i in range(n):
+			if _hotbar_kind[i] != p.slot_kind_at(i) or _hotbar_id[i] != p.slot_id_at(i):
+				dirty = true
+				break
+	if not dirty:
+		return
+	_hotbar_count = n
+	_hotbar_kind.resize(n)
+	_hotbar_id.resize(n)
+	for i in range(n):
+		_hotbar_kind[i] = p.slot_kind_at(i)
+		_hotbar_id[i] = p.slot_id_at(i)
 
 
 func _hotbar_bounds() -> Rect2:
@@ -570,9 +589,9 @@ func _hotbar_bounds() -> Rect2:
 	var gap: float = 6.0
 	var n: int = 4
 	if game != null and game.player != null:
-		var slots: Array[Dictionary] = _hotbar_slots(game.player)
-		if slots.size() <= 3:
-			n = maxi(1, slots.size())
+		_refresh_hotbar_cache(game.player)
+		if _hotbar_count <= 3:
+			n = maxi(1, _hotbar_count)
 	var total_w: float = float(n) * cell + float(n - 1) * gap
 	var x0: float = (sw - total_w) * 0.5
 	var y: float = sh - 60.0
@@ -897,20 +916,29 @@ func _activate(id: String, meta: Dictionary) -> void:
 		var skind: String = String(meta.get("kind", ""))
 		var sid_slot: String = String(meta.get("id", ""))
 		if p != null:
-			if skind == "fight":
-				p.select_slot("fight")
+			if skind == "slot_more":
+				_set_hotbar_more(not hotbar_more_open)
+			elif skind == "fruit_held":
+				held_menu_open = not held_menu_open
 			elif skind == "sword":
 				if p.equipped_sword != sid_slot:
 					var err_sw: String = game.equip_sword(sid_slot)
 					if err_sw != "":
 						toast(err_sw)
-				p.select_slot("sword")
-			elif skind == "fruit_eaten":
-				p.select_slot("fruit")
-			elif skind == "fruit_held":
-				held_menu_open = not held_menu_open
-			elif skind == "slot_more":
-				_set_hotbar_more(not hotbar_more_open)
+					else:
+						# Тап по другому мечу: экипировать и сразу включить его слот.
+						var new_sw_idx: int = p.find_slot("sword", sid_slot)
+						if new_sw_idx >= 0 and p.active_slot != new_sw_idx:
+							p.select_slot(new_sw_idx)
+				else:
+					var sw_idx: int = p.find_slot("sword", sid_slot)
+					if sw_idx >= 0:
+						p.toggle_slot(sw_idx)
+			elif skind == "fight" or skind == "fruit_eaten":
+				# Toggle: тап по неактивному включает слот, повторный тап снимает его (-1).
+				var target_idx: int = int(meta.get("slot", p.find_slot(skind, sid_slot)))
+				if target_idx >= 0:
+					p.toggle_slot(target_idx)
 		queue_redraw()
 		return
 	if id == "inv_fruit_eat" or id == "inv_fruit_store" or id == "inv_fruit_bag" or id == "inv_fruit_drop":
@@ -1286,6 +1314,9 @@ func _process(delta: float) -> void:
 			_update_spinner(delta)
 	if held_menu_open and (game == null or game.player == null or game.player.held_fruit_id == ""):
 		held_menu_open = false
+		need_redraw = true
+	if hotbar_more_open and (game == null or game.player == null or game.player.slot_count() <= 3):
+		_set_hotbar_more(false)
 		need_redraw = true
 	_state_check_timer -= delta
 	if _state_check_timer <= 0.0:
@@ -1711,9 +1742,11 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 
 	# --- Кнопки действий ---
 	var hint: String = game.interaction_hint if interactive else ""
-	_draw_skill_button(sw - 448.0, sh - 280.0, 0, "Z", pal, interactive)
-	_draw_skill_button(sw - 420.0, sh - 196.0, 1, "X", pal, interactive)
-	_draw_skill_button(sw - 382.0, sh - 118.0, 2, "C", pal, interactive)
+	# Z/X/C только для реальных навыков: 0 — скрыты все, меч — Z/X, съеденный плод — все три.
+	var skill_count: int = p.get_active_skill_count()
+	for si in range(skill_count):
+		var sc_center: Vector2 = _skill_slot_center(si)
+		_draw_skill_button(sc_center.x, sc_center.y, si, String(SKILL_KEYS[si]), pal, interactive)
 	_draw_action_button(sw - 196.0, sh - 224.0, 40.0, "interact", "interact", "Действие", pal, interactive and hint != "", hint != "")
 	_draw_action_button(sw - 302.0, sh - 94.0, 36.0, "dash", "dash", "Рывок", pal, interactive)
 	_draw_action_button(sw - 206.0, sh - 104.0, 40.0, "jump", "jump", "Прыжок", pal, interactive)
@@ -1804,76 +1837,79 @@ func _draw_hotbar(pal: Dictionary, interactive: bool) -> void:
 	var p: Player = game.player
 	if p == null:
 		return
+	_refresh_hotbar_cache(p)
+	var n: int = _hotbar_count
+	if n <= 0:
+		return
 	var sw: float = size.x
 	var sh: float = size.y
 	var cell: float = 52.0
 	var gap: float = 6.0
-	var slots: Array[Dictionary] = _hotbar_slots(p)
-	if slots.is_empty():
-		return
-	var has_more: bool = slots.size() > 3
-	var bottom_n: int = 4 if has_more else slots.size()
+	var has_more: bool = n > 3
+	var bottom_n: int = 4 if has_more else n
 	var total_w: float = float(bottom_n) * cell + float(bottom_n - 1) * gap
 	var x0: float = (sw - total_w) * 0.5
 	var y: float = sh - 60.0
-	# Нижний ряд: слоты 1..3 (или все, если их <= 3) и 4-й квадрат «...».
+	# Нижний ряд: слоты 1..3 (или все, если их <= 3) и 4-й квадрат «...» только при слотах > 3.
 	for i in range(bottom_n):
 		var r: Rect2 = Rect2(x0 + float(i) * (cell + gap), y, cell, cell)
-		if i < 3 and i < slots.size():
-			_draw_hotbar_slot(r, pal, i, slots[i], p, interactive, 1.0)
+		if i < 3 and i < n:
+			_draw_hotbar_slot(r, pal, i, _hotbar_kind[i], _hotbar_id[i], p, interactive, 1.0)
 		elif has_more:
 			_draw_hotbar_more_cell(r, pal, interactive)
-	# Доп. ряд слотов 4..7 прямо над нижним хотбаром (зазор 6 px), плавное раскрытие.
+	# Второй ряд из 4 квадратиков прямо над нижним хотбаром (зазор 6 px), плавное раскрытие.
 	if hotbar_more_t > 0.01 and has_more:
-		var extra_n: int = mini(4, slots.size() - 3)
+		var extra_n: int = mini(4, n - 3)
 		var et: float = clampf(hotbar_more_t, 0.0, 1.0)
 		var ease_t: float = 1.0 - (1.0 - et) * (1.0 - et)
 		var row_y: float = y - cell - gap + (1.0 - ease_t) * 16.0
 		for j in range(extra_n):
 			var r2: Rect2 = Rect2(x0 + float(j) * (cell + gap), row_y, cell, cell)
-			_draw_hotbar_slot(r2, pal, 3 + j, slots[3 + j], p, interactive and et > 0.85, 1.0)
+			_draw_hotbar_slot(r2, pal, 3 + j, _hotbar_kind[3 + j], _hotbar_id[3 + j], p, interactive and et > 0.85, et)
 
 
-func _draw_hotbar_slot(r: Rect2, pal: Dictionary, idx: int, slot: Dictionary, p: Player, interactive: bool, alpha: float = 1.0) -> void:
-	var kind: String = String(slot.get("kind", ""))
-	var sid: String = String(slot.get("id", ""))
-	var is_active: bool = false
-	if kind == "fight":
-		is_active = p.active_slot == "fight"
-	elif kind == "sword":
-		is_active = p.active_slot == "sword" and p.equipped_sword == sid
-	elif kind == "fruit_eaten":
-		is_active = p.active_slot == "fruit"
-	elif kind == "fruit_held":
+func _draw_hotbar_slot(r: Rect2, pal: Dictionary, idx: int, kind: String, sid: String, p: Player, interactive: bool, alpha: float = 1.0) -> void:
+	var is_active: bool = p.active_slot == idx
+	if kind == "fruit_held":
 		is_active = held_menu_open
 	var rid: String = "slot_pick_%d" % idx
 	var ps: float = _press_scale(rid)
 	_begin_scale(r.get_center(), ps)
-	# Ровный чёрный квадрат 52x52 через StyleBoxFlat, без обводок и светлых PNG-обрезков.
-	draw_style_box(_hotbar_style(is_active), r)
+	# Нарисованные чёрные квадратики из hotbar_raw (128x128, rounded-маска r=24) без светлого фона.
+	var full_tex: Texture2D = null
+	if kind == "fight":
+		full_tex = _slot_tex("slot_melee")
+	elif kind == "fruit_eaten" and sid == "flame":
+		full_tex = _slot_tex("icon_flame_fruit")
+	var base_tex: Texture2D = _slot_tex("slot_empty")
+	var tint: Color = Color(1.0, 1.0, 1.0, clampf(alpha, 0.0, 1.0))
+	if is_active:
+		tint = Color(1.18, 1.24, 1.36, clampf(alpha, 0.0, 1.0))
+	if full_tex != null:
+		draw_texture_rect(full_tex, r, false, tint)
+	elif base_tex != null:
+		draw_texture_rect(base_tex, r, false, tint)
+	else:
+		draw_style_box(_hotbar_style(is_active), r)
 	var ic: Vector2 = r.get_center()
 	var icon_size: float = r.size.x * 0.58
-	match kind:
-		"fight":
-			_draw_hotbar_fist(ic, icon_size * 0.52, Color("#F5F7FA"))
-		"sword":
-			SwordVisuals.draw_sword_icon(self, sid, ic, icon_size + 2.0, _now_t())
-		"fruit_eaten":
-			if sid == "flame":
-				var ftex: Texture2D = _slot_tex("icon_flame_fruit")
-				if ftex != null:
-					var ts: Vector2 = ftex.get_size()
-					var k: float = minf((r.size.x - 14.0) / maxf(ts.x, 1.0), (r.size.y - 14.0) / maxf(ts.y, 1.0))
-					var fs: Vector2 = ts * k
-					draw_texture_rect(ftex, Rect2(ic - fs * 0.5, fs), false)
+	if full_tex == null:
+		match kind:
+			"fight":
+				_draw_hotbar_fist(ic, icon_size * 0.52, Color("#F5F7FA"))
+			"sword":
+				SwordVisuals.draw_sword_icon(self, sid, ic, icon_size + 2.0, _now_t())
+			"fruit_eaten":
+				if sid == "flame":
+					FruitVisuals.draw_fruit_icon(self, sid, ic, icon_size, _now_t())
+				elif sid == "ice":
+					_draw_hotbar_ice(ic, icon_size * 0.52)
 				else:
 					FruitVisuals.draw_fruit_icon(self, sid, ic, icon_size, _now_t())
-			elif sid == "ice":
-				_draw_hotbar_ice(ic, icon_size * 0.52)
-			else:
+			"fruit_held":
 				FruitVisuals.draw_fruit_icon(self, sid, ic, icon_size, _now_t())
-		"fruit_held":
-			FruitVisuals.draw_fruit_icon(self, sid, ic, icon_size, _now_t())
+			_:
+				pass
 	# Номер слота в маленьком кружке.
 	var azure: Color = pal["azure"] as Color
 	var text_col: Color = pal["text"] as Color
@@ -1889,12 +1925,19 @@ func _draw_hotbar_more_cell(r: Rect2, pal: Dictionary, interactive: bool) -> voi
 	var id_press: String = "slot_pick_more"
 	var ps: float = _press_scale(id_press)
 	_begin_scale(r.get_center(), ps)
-	draw_style_box(_hotbar_style(hotbar_more_open), r)
-	var c: Vector2 = r.get_center()
-	var col: Color = pal["text"] as Color
-	draw_circle(c + Vector2(-8.0, 0.0), 2.8, col)
-	draw_circle(c, 2.8, col)
-	draw_circle(c + Vector2(8.0, 0.0), 2.8, col)
+	var more_tex: Texture2D = _slot_tex("slot_more")
+	if more_tex != null:
+		var tint: Color = Color(1.0, 1.0, 1.0, 1.0)
+		if hotbar_more_open:
+			tint = Color(1.18, 1.24, 1.36, 1.0)
+		draw_texture_rect(more_tex, r, false, tint)
+	else:
+		draw_style_box(_hotbar_style(hotbar_more_open), r)
+		var c: Vector2 = r.get_center()
+		var col: Color = pal["text"] as Color
+		draw_circle(c + Vector2(-8.0, 0.0), 2.8, col)
+		draw_circle(c, 2.8, col)
+		draw_circle(c + Vector2(8.0, 0.0), 2.8, col)
 	_end_scale()
 	if interactive:
 		_push_region("slot_pick", r, {"kind": "slot_more", "id": ""})
@@ -2205,6 +2248,11 @@ func _draw_skill_button(cx: float, cy: float, slot: int, key_label: String, pal:
 	var id: String = "skill_%d" % slot
 	var center: Vector2 = Vector2(cx, cy)
 	var radius: float = 34.0
+	var p: Player = game.player
+	var info: Dictionary = p.get_active_skill_info(slot) if p != null else {}
+	if info.is_empty():
+		# Нет реального навыка в этом слоте — кнопка не рисуется вовсе (без прочерков и пустых кружков).
+		return
 	var ps: float = _press_scale(id)
 	_begin_scale(center, ps)
 	var shadow: Color = pal["shadow"] as Color
@@ -2212,18 +2260,6 @@ func _draw_skill_button(cx: float, cy: float, slot: int, key_label: String, pal:
 	var active: Color = pal["active"] as Color
 	var muted: Color = pal["muted"] as Color
 	draw_circle(center + Vector2(0.0, 4.0), radius, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.1))
-	var p: Player = game.player
-	var info: Dictionary = p.get_active_skill_info(slot) if p != null else {}
-	if info.is_empty():
-		# Слот не активен (режим «Борьба» или у меча только два навыка Z/X).
-		draw_circle(center, radius, card)
-		draw_arc(center, radius - 1.5, 0.0, TAU, 36, active, 4.0, true)
-		draw_line(center + Vector2(-12.0, 0.0), center + Vector2(12.0, 0.0), muted, 3.0, true)
-		var badge_e: Vector2 = center + Vector2(-radius * 0.72, -radius * 0.72)
-		draw_circle(badge_e, 11.5, active)
-		_label(Vector2(badge_e.x, badge_e.y + 4.0), key_label, 11, pal["on_active"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
-		_end_scale()
-		return
 	var border: Color = info.get("color", active) as Color
 	var fg: Color = pal["text"] as Color
 	var locked: bool = bool(info.get("locked", false))
@@ -3913,55 +3949,105 @@ func _draw_island_outline(cx: float, base_y: float, width: float, height: float,
 		draw_arc(top.lerp(tip, 0.5), height * 0.17, a - 0.9, a + 0.4, 8, col, thick * 0.65, true)
 
 
-func _draw_loading_screen(pal: Dictionary) -> void:
+func _draw_loading_screen(_pal: Dictionary) -> void:
 	var sw: float = size.x
 	var sh: float = size.y
-	var top_c: Color = Color("#4B92D6")
-	var bot_c: Color = Color("#3A7FC4")
-	for i in range(40):
-		var f: float = float(i) / 39.0
-		draw_rect(Rect2(0.0, sh * f, sw, sh / 40.0 + 1.0), top_c.lerp(bot_c, f))
-	# Контуры островов в тон морю.
-	var line_col: Color = Color("#6BA7E2")
-	var line_col2: Color = Color("#5E9AD8")
-	_draw_island_outline(sw * 0.16, sh * 0.86, sw * 0.30, 118.0, line_col, 4.0)
-	_draw_island_outline(sw * 0.50, sh * 0.93, sw * 0.36, 152.0, line_col2, 4.5)
-	_draw_island_outline(sw * 0.82, sh * 0.85, sw * 0.24, 96.0, line_col, 3.5)
-	# Линии волн у нижнего края.
+	if sw <= 1.0 or sh <= 1.0:
+		return
+	var now: float = _now_t()
+	var top_c: Color = Color("#0B4F8A")
+	var mid_c: Color = Color("#1273B8")
+	var bot_c: Color = Color("#1EA3E0")
+	# Многослойный градиент моря: #0B4F8A -> #1273B8 -> #1EA3E0.
+	var bands: int = 48
+	var band_h: float = sh / float(bands)
+	for i in range(bands):
+		var f: float = (float(i) + 0.5) / float(bands)
+		var c: Color = top_c.lerp(mid_c, f * 2.0) if f < 0.5 else mid_c.lerp(bot_c, (f - 0.5) * 2.0)
+		draw_rect(Rect2(0.0, float(i) * band_h, sw, band_h + 1.0), c)
+	# Мягкие диагональные лучи сверху (без новых массивов: один буфер на 4 точки).
+	if _loading_quad_pts.size() != 4:
+		_loading_quad_pts.resize(4)
+	for k in range(5):
+		var fk: float = float(k)
+		var top_x: float = sw * (0.08 + fk * 0.21) + sin(now * 0.22 + fk * 1.3) * 14.0
+		var slant: float = sw * 0.14
+		var w_top: float = 26.0 + fk * 6.0
+		var w_bot: float = 150.0 + fk * 24.0
+		var ray_col: Color = Color(0.76, 0.93, 1.0, 0.052 + 0.012 * sin(now * 0.7 + fk))
+		_loading_quad_pts[0] = Vector2(top_x - w_top * 0.5, -8.0)
+		_loading_quad_pts[1] = Vector2(top_x + w_top * 0.5, -8.0)
+		_loading_quad_pts[2] = Vector2(top_x + slant + w_bot * 0.5, sh * 0.74)
+		_loading_quad_pts[3] = Vector2(top_x + slant - w_bot * 0.5, sh * 0.74)
+		draw_colored_polygon(_loading_quad_pts, ray_col)
+	# Плывущая линия горизонта с мягким свечением.
+	var horizon_y: float = sh * 0.70 + sin(now * 0.55) * 9.0 + sin(now * 0.21 + 1.1) * 4.0
+	var hglow: Color = Color(0.88, 0.97, 1.0, 0.10)
+	draw_line(Vector2(0.0, horizon_y), Vector2(sw, horizon_y), hglow, 10.0, true)
+	draw_line(Vector2(0.0, horizon_y), Vector2(sw, horizon_y), Color(0.94, 0.99, 1.0, 0.26), 2.0, true)
+	draw_line(Vector2(0.0, horizon_y - 3.5), Vector2(sw, horizon_y - 3.5), Color(0.84, 0.96, 1.0, 0.08), 1.5, true)
+	# Волны внизу: четыре лёгких плывущих штриха в предвыделенном буфере.
+	if _loading_wave_pts.size() != 41:
+		_loading_wave_pts.resize(41)
 	for wv in range(4):
-		var wy: float = sh * (0.88 + float(wv) * 0.032)
-		var wcol: Color = Color(0.78, 0.90, 1.0, 0.30 - float(wv) * 0.05)
-		var pts: PackedVector2Array = PackedVector2Array()
+		var wy: float = sh * (0.82 + float(wv) * 0.036) + sin(now * 0.5 + float(wv) * 1.2) * 3.0
 		for i in range(41):
 			var tx: float = sw * float(i) / 40.0
-			pts.append(Vector2(tx, wy + sin(tx * 0.012 + float(wv) * 1.7 + _now_t() * 1.2) * 5.0))
-		draw_polyline(pts, wcol, 2.0, true)
-	# Логотип справа внизу.
-	var now: float = _now_t()
-	var logo_s: float = 230.0
-	var logo_c: Vector2 = Vector2(sw - 168.0, sh - 166.0 + sin(now * 1.6) * 4.0)
-	_draw_logo(logo_c, logo_s)
-	# Заголовок и шаги загрузки.
-	var lx: float = sw * 0.12
-	var text: Color = Color("#F5F7FA")
+			var amp: float = 4.0 + float(wv) * 1.4
+			_loading_wave_pts[i] = Vector2(tx, wy + sin(tx * 0.011 + float(wv) * 1.7 + now * (0.75 + float(wv) * 0.12)) * amp)
+		var wcol: Color = Color(0.92, 0.98, 1.0, 0.30 - float(wv) * 0.05)
+		draw_polyline(_loading_wave_pts, wcol, 2.0, true)
+	# Крупный логотип с мягким появлением (alpha + лёгкий масштаб).
+	if not _logo_checked:
+		_logo_checked = true
+		if ResourceLoader.exists("res://assets/logo.png"):
+			_logo_tex = load("res://assets/logo.png") as Texture2D
+	var appear: float = clampf(loading_t / 0.32, 0.0, 1.0)
+	var appear_e: float = appear * appear * (3.0 - 2.0 * appear)
+	var logo_s: float = clampf(minf(sw * 0.36, sh * 0.46), 220.0, 430.0)
+	var logo_c: Vector2 = Vector2(sw * 0.5, sh * 0.36 + sin(now * 1.1) * 5.0)
+	if _logo_tex != null:
+		var ls: float = logo_s * (0.90 + 0.10 * appear_e)
+		draw_texture_rect(_logo_tex, Rect2(logo_c - Vector2(ls, ls) * 0.5, Vector2(ls, ls)), false, Color(1.0, 1.0, 1.0, appear_e))
+	elif appear_e > 0.01:
+		_draw_logo(logo_c, logo_s)
+	# Чёрная капсула прогресса снизу с бирюзовым заполнением #7CE8FF.
+	if _loading_cap_sb == null:
+		_loading_cap_sb = StyleBoxFlat.new()
+		_loading_cap_sb.bg_color = Color("#0A0B0E")
+		_loading_cap_sb.set_corner_radius_all(16)
+		_loading_cap_sb.set_border_width_all(0)
+		_loading_cap_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.32)
+		_loading_cap_sb.shadow_size = 8
+		_loading_cap_sb.shadow_offset = Vector2(0.0, 4.0)
+		_loading_fill_sb = StyleBoxFlat.new()
+		_loading_fill_sb.bg_color = Color("#7CE8FF")
+		_loading_fill_sb.set_corner_radius_all(12)
+		_loading_fill_sb.set_border_width_all(0)
+	var cap_w: float = minf(sw * 0.62, 620.0)
+	var cap_h: float = 28.0
+	var cap_r: Rect2 = Rect2((sw - cap_w) * 0.5, sh - 86.0, cap_w, cap_h)
+	draw_style_box(_loading_cap_sb, cap_r)
+	var lt: float = clampf(loading_t, 0.0, 1.0)
+	# Плавное заполнение без рывков: smoothstep по прогрессу.
+	var eased: float = lt * lt * (3.0 - 2.0 * lt)
+	var inner_w: float = cap_w - 10.0
+	var fill_w: float = inner_w * eased
+	if fill_w > 1.0:
+		draw_style_box(_loading_fill_sb, Rect2(cap_r.position.x + 5.0, cap_r.position.y + 5.0, maxf(4.0, fill_w), cap_h - 10.0))
+	var text_c: Color = Color("#F5F7FA")
 	var soft: Color = Color(0.96, 0.98, 1.0, 0.82)
-	_label(Vector2(lx, sh * 0.40), "Загрузка мира", 34, text)
-	var step_i: int = clampi(int(floor(loading_t * 3.0)) + 1, 1, 3)
-	var step_names: Array[String] = ["Подготовка островов", "Наполнение морей и ветра", "Почти готово"]
-	_label(Vector2(lx, sh * 0.40 + 38.0), "Шаг %d/3 · %s" % [step_i, step_names[step_i - 1]], 16, soft)
-	# Полоса прогресса с делениями 1/3 и 2/3.
-	var bar_w: float = minf(sw * 0.46, 560.0)
-	var bar_r: Rect2 = Rect2(lx, sh * 0.40 + 62.0, bar_w, 14.0)
-	_card(bar_r, Color(0.10, 0.24, 0.44, 0.55), 7)
-	var fill_w: float = maxf(0.0, bar_w * clampf(loading_t, 0.0, 1.0))
-	if fill_w > 2.0:
-		_card(Rect2(bar_r.position.x, bar_r.position.y, maxf(10.0, fill_w), 14.0), text, 7)
-	for tick in [1, 2]:
-		var tx2: float = bar_r.position.x + bar_w * float(tick) / 3.0
-		draw_line(Vector2(tx2, bar_r.position.y - 4.0), Vector2(tx2, bar_r.end.y + 4.0), Color(0.96, 0.98, 1.0, 0.55), 2.0, true)
-	var pct_txt: String = "%d%%" % int(round(loading_t * 100.0))
-	_label(Vector2(bar_r.end.x, bar_r.position.y + 38.0), pct_txt, 14, soft, HORIZONTAL_ALIGNMENT_RIGHT)
-	_label(Vector2(lx, sh - 34.0), "Sable Fruits · море уже близко", 12, soft)
+	var step_i: int = clampi(int(floor(lt * 3.0)) + 1, 1, 3)
+	var step_txt: String = "Подготовка островов"
+	if step_i == 2:
+		step_txt = "Наполнение морей и ветра"
+	elif step_i >= 3:
+		step_txt = "Почти готово"
+	var info_y: float = cap_r.position.y - 22.0
+	_label(Vector2(cap_r.position.x, info_y), "Шаг %d/3 · %s" % [step_i, step_txt], 15, soft)
+	var pct_txt: String = "%d%%" % int(round(lt * 100.0))
+	_label(Vector2(cap_r.end.x, info_y), pct_txt, 15, Color("#7CE8FF"), HORIZONTAL_ALIGNMENT_RIGHT)
+	_label(Vector2(sw * 0.5, sh - 24.0), "Sable Fruits · море уже близко", 12, soft, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 # ---------------------------------------------------------------------------

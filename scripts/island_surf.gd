@@ -156,6 +156,8 @@ func set_active(value: bool) -> void:
 	if active == value:
 		return
 	active = value
+	set_physics_process(false)
+	set_process(active)
 	if active:
 		_timer = 0.0
 		_rebuild(REDRAW_INTERVAL)
@@ -164,6 +166,7 @@ func set_active(value: bool) -> void:
 
 func _process(delta: float) -> void:
 	if not active:
+		set_process(false)
 		return
 	_timer -= delta
 	if _timer > 0.0:

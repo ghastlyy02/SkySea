@@ -10,6 +10,9 @@ extends RefCounted
 const BODY_PATH := "res://assets/chubrik_body.png"
 const HAND_L_PATH := "res://assets/chubrik_hand_l.png"
 const HAND_R_PATH := "res://assets/chubrik_hand_r.png"
+## Тело всегда рисуется первым (z индекс 0), руки — строго поверх тела (z индекс 2).
+const BODY_Z_INDEX := 0
+const HAND_Z_INDEX := 2
 
 static var _checked: bool = false
 static var _body: Texture2D = null
@@ -135,23 +138,22 @@ static func draw_chubrik(canvas: CanvasItem, base: Vector2, sc: float, hero_id: 
 	var body_rect: Rect2 = Rect2(base.x - body_w * 0.5, top_y, body_w, body_h)
 	var tint: Color = hero_tint(hid, hit_flash)
 	var hand_size: Vector2 = Vector2(24.0 * sc, 22.0 * sc)
-	var l_center: Vector2 = Vector2(base.x - body_w * 0.52 - 4.0 * sc, base.y - body_h * 0.46)
-	var r_center: Vector2 = Vector2(base.x + body_w * 0.52 + 4.0 * sc, base.y - body_h * 0.46)
-	if show_hands:
-		l_center += fdir * (20.0 * sc * lunge_left) + Vector2(-fdir.y, fdir.x) * (6.0 * sc * lunge_left)
-		r_center += fdir * (24.0 * sc * lunge_right) - Vector2(-fdir.y, fdir.x) * (6.0 * sc * lunge_right)
-		var l_col: Color = (cols["accent"] as Color).lightened(0.05)
-		var r_col: Color = cols["accent"] as Color
-		if _hand_l != null:
-			canvas.draw_texture_rect(_hand_l, _hand_rect(_hand_l, hand_size, l_center), false, tint)
-		else:
-			_ellipse(canvas, l_center, hand_size.x * 0.52, hand_size.y * 0.52, l_col)
-			canvas.draw_arc(l_center, hand_size.x * 0.42, 0.0, TAU, 12, (cols["dark"] as Color), 2.0 * sc, true)
-		if _hand_r != null:
-			canvas.draw_texture_rect(_hand_r, _hand_rect(_hand_r, hand_size, r_center), false, tint)
-		else:
-			_ellipse(canvas, r_center, hand_size.x * 0.52, hand_size.y * 0.52, r_col)
-			canvas.draw_arc(r_center, hand_size.x * 0.42, 0.0, TAU, 12, (cols["dark"] as Color), 2.0 * sc, true)
+	var upper_center: Vector2 = Vector2(base.x, base.y - body_h * 0.46)
+	var side_dir: Vector2 = Vector2(-fdir.y, fdir.x)
+	var hand_forward: float = body_w * 0.32
+	var l_lateral: float = -(body_w * 0.34 + 4.0 * sc)
+	var r_lateral: float = body_w * 0.34 + 4.0 * sc
+	var l_center: Vector2 = upper_center + fdir * hand_forward + side_dir * l_lateral
+	var r_center: Vector2 = upper_center + fdir * hand_forward + side_dir * r_lateral
+	if show_hands and attack_anim > 0.0:
+		# Смещение удара ограничено aim_dir: руки остаются впереди корпуса, не за спиной.
+		var l_fwd: float = hand_forward + minf(24.0 * sc * lunge_left, 30.0 * sc)
+		var r_fwd: float = hand_forward + minf(26.0 * sc * lunge_right, 34.0 * sc)
+		l_lateral -= 6.0 * sc * lunge_left
+		r_lateral += 6.0 * sc * lunge_right
+		l_center = _clamp_hand_center(upper_center, fdir, side_dir, l_fwd, l_lateral, body_w, sc)
+		r_center = _clamp_hand_center(upper_center, fdir, side_dir, r_fwd, r_lateral, body_w, sc)
+	# Тело (z = BODY_Z_INDEX = 0) рисуется первым.
 	if _body != null:
 		canvas.draw_texture_rect(_body, body_rect, false, tint)
 	else:
@@ -192,24 +194,34 @@ static func draw_chubrik(canvas: CanvasItem, base: Vector2, sc: float, hero_id: 
 		# Маленькие лапки-подпорки.
 		_ellipse(canvas, Vector2(cx - body_w * 0.18, base.y - body_h * 0.03), body_w * 0.13, body_h * 0.07, dark_col)
 		_ellipse(canvas, Vector2(cx + body_w * 0.18, base.y - body_h * 0.03), body_w * 0.13, body_h * 0.07, dark_col)
-	# Аксессуары героя поверх тела: голубой шарфик Соболя / повязка Персика.
-	var acc: Color = cols["accent"] as Color
-	var light_col: Color = acc.lightened(0.55)
-	light_col.a = 0.6
-	var neck_y: float = base.y - body_h * 0.40
-	if hid == "izumi":
-		canvas.draw_line(Vector2(base.x - body_w * 0.34, neck_y), Vector2(base.x + body_w * 0.34, neck_y), acc, maxf(4.0, 6.0 * sc), true)
-		var tail_x: float = base.x + body_w * 0.24
-		var tail_sw: float = sin(t * 4.0) * 4.0 * sc
-		canvas.draw_line(Vector2(tail_x, neck_y), Vector2(tail_x + 10.0 * sc + tail_sw, neck_y + 18.0 * sc), acc.darkened(0.12), maxf(3.0, 4.5 * sc), true)
-		canvas.draw_line(Vector2(base.x - body_w * 0.34, neck_y), Vector2(base.x + body_w * 0.34, neck_y), light_col, maxf(1.2, 1.8 * sc), true)
+	# Руки строго поверх тела (z = HAND_Z_INDEX = 2), только на слоте «Борьба».
+	if show_hands:
+		_draw_hands(canvas, l_center, r_center, hand_size, sc, cols, tint)
+
+
+static func _clamp_hand_center(origin: Vector2, fdir: Vector2, side: Vector2, want_fwd: float, want_lat: float, body_w: float, sc: float) -> Vector2:
+	# Рука не может уйти за спину: продольное смещение строго вдоль aim_dir в [min_fwd, max_fwd].
+	var min_fwd: float = body_w * 0.22
+	var max_fwd: float = body_w * 0.34 + 34.0 * sc
+	var fwd: float = clampf(want_fwd, min_fwd, max_fwd)
+	var lat_limit: float = body_w * 0.62 + 8.0 * sc
+	var lat: float = clampf(want_lat, -lat_limit, lat_limit)
+	return origin + fdir * fwd + side * lat
+
+
+static func _draw_hands(canvas: CanvasItem, l_center: Vector2, r_center: Vector2, hand_size: Vector2, sc: float, cols: Dictionary, tint: Color) -> void:
+	var l_col: Color = (cols["accent"] as Color).lightened(0.05)
+	var r_col: Color = cols["accent"] as Color
+	if _hand_l != null:
+		canvas.draw_texture_rect(_hand_l, _hand_rect(_hand_l, hand_size, l_center), false, tint)
 	else:
-		var band_y: float = top_y + body_h * 0.30
-		canvas.draw_line(Vector2(base.x - body_w * 0.33, band_y), Vector2(base.x + body_w * 0.33, band_y), acc, maxf(4.0, 5.4 * sc), true)
-		canvas.draw_line(Vector2(base.x - body_w * 0.33, band_y), Vector2(base.x + body_w * 0.33, band_y), light_col, maxf(1.0, 1.5 * sc), true)
-		var knot: Vector2 = Vector2(base.x - body_w * 0.36, band_y)
-		canvas.draw_line(knot, knot + Vector2(-10.0 * sc, 14.0 * sc + sin(t * 4.5) * 4.0 * sc), acc.darkened(0.1), maxf(3.0, 4.0 * sc), true)
-		canvas.draw_circle(knot, maxf(2.5, 3.6 * sc), acc.lightened(0.15))
+		_ellipse(canvas, l_center, hand_size.x * 0.52, hand_size.y * 0.52, l_col)
+		canvas.draw_arc(l_center, hand_size.x * 0.42, 0.0, TAU, 12, (cols["dark"] as Color), 2.0 * sc, true)
+	if _hand_r != null:
+		canvas.draw_texture_rect(_hand_r, _hand_rect(_hand_r, hand_size, r_center), false, tint)
+	else:
+		_ellipse(canvas, r_center, hand_size.x * 0.52, hand_size.y * 0.52, r_col)
+		canvas.draw_arc(r_center, hand_size.x * 0.42, 0.0, TAU, 12, (cols["dark"] as Color), 2.0 * sc, true)
 
 
 ## Комната выбора героя: Соболь — окно и карта на стене, Персик — фонарик и подушки.

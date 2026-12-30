@@ -10,6 +10,18 @@ var role: String = "quest"
 var island_id: String = ""
 var bob_time: float = 0.0
 var base_color: Color = Color("#0B67A3")
+var _label_sb: StyleBoxFlat = null
+
+
+## Спящий режим для NPC дальше 1650 px: без отрисовки и без тиков.
+func set_sleeping(sleeping: bool) -> void:
+	var want_vis: bool = not sleeping
+	if visible != want_vis:
+		visible = want_vis
+	if is_physics_processing() == sleeping:
+		set_physics_process(not sleeping)
+	if is_processing() == sleeping:
+		set_process(not sleeping)
 
 
 func setup(main_ref: SkySeaMain, data: Dictionary, island: Dictionary) -> void:
@@ -133,8 +145,9 @@ func _draw() -> void:
 	var text_w: float = f2.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fsize).x
 	var box_w: float = clampf(text_w + 18.0, 68.0, 190.0)
 	var box_rect: Rect2 = Rect2(-box_w * 0.5, -88.0, box_w, 22.0)
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = pal["card"] as Color
-	sb.set_corner_radius_all(8)
-	draw_style_box(sb, box_rect)
+	if _label_sb == null:
+		_label_sb = StyleBoxFlat.new()
+		_label_sb.set_corner_radius_all(8)
+	_label_sb.bg_color = pal["card"] as Color
+	draw_style_box(_label_sb, box_rect)
 	draw_string(f2, Vector2(box_rect.position.x, box_rect.position.y + 15.0), label, HORIZONTAL_ALIGNMENT_CENTER, box_w, fsize, pal["text"] as Color)
