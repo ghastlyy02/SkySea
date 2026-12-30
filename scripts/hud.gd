@@ -1375,7 +1375,7 @@ func _hud_state_signature() -> String:
 			parts.append(p.current_fruit)
 			parts.append(p.eaten_fruit_id)
 			parts.append(p.held_fruit_id)
-			parts.append(p.active_slot)
+			parts.append(str(p.active_slot))
 			parts.append(p.equipped_sword)
 			parts.append(str(p.owned_swords))
 			parts.append(str(int(round(p.sword_mastery))))
