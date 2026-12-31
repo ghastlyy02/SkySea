@@ -21,6 +21,10 @@ static var _hand_r: Texture2D = null
 static var _ellipse_pts: PackedVector2Array = PackedVector2Array()
 static var _unit_cos: PackedFloat32Array = PackedFloat32Array()
 static var _unit_sin: PackedFloat32Array = PackedFloat32Array()
+static var _puff_base: PackedVector2Array = PackedVector2Array()
+static var _puff_pts: PackedVector2Array = PackedVector2Array()
+const ELLIPSE_SEG := 14
+const PUFF_SEG := 28
 static var _cols_cache: Dictionary = {}
 const C_EYE_WHITE: Color = Color(0.972549, 0.984314, 1.0, 1.0)
 const C_PUPIL: Color = Color(0.094118, 0.133333, 0.180392, 1.0)
@@ -83,21 +87,37 @@ static func hero_colors(hero_id: String) -> Dictionary:
 
 
 static func _init_ellipse_table() -> void:
-	_ellipse_pts.resize(18)
-	_unit_cos.resize(18)
-	_unit_sin.resize(18)
-	for i in range(18):
-		var a: float = TAU * float(i) / 18.0
+	_ellipse_pts.resize(ELLIPSE_SEG)
+	_unit_cos.resize(ELLIPSE_SEG)
+	_unit_sin.resize(ELLIPSE_SEG)
+	for i in range(ELLIPSE_SEG):
+		var a: float = TAU * float(i) / float(ELLIPSE_SEG)
 		_unit_cos[i] = cos(a)
 		_unit_sin[i] = sin(a)
+	_puff_base.resize(PUFF_SEG)
+	_puff_pts.resize(PUFF_SEG)
+	for j in range(PUFF_SEG):
+		var aj: float = TAU * float(j) / float(PUFF_SEG)
+		var rr: float = 1.0 + 0.055 * cos(aj * 9.0)
+		_puff_base[j] = Vector2(cos(aj) * rr, sin(aj) * rr)
 
 
 static func _ellipse(canvas: CanvasItem, center: Vector2, rx: float, ry: float, color: Color) -> void:
-	if _ellipse_pts.size() != 18:
+	if _ellipse_pts.size() != ELLIPSE_SEG:
 		_init_ellipse_table()
-	for i in range(18):
+	for i in range(ELLIPSE_SEG):
 		_ellipse_pts[i] = Vector2(center.x + _unit_cos[i] * rx, center.y + _unit_sin[i] * ry)
 	canvas.draw_colored_polygon(_ellipse_pts, color)
+
+
+## Пухлый силуэт тела одним полигоном вместо десяти перекрывающихся комков.
+static func _puff_ellipse(canvas: CanvasItem, center: Vector2, rx: float, ry: float, color: Color) -> void:
+	if _puff_pts.size() != PUFF_SEG:
+		_init_ellipse_table()
+	for i in range(PUFF_SEG):
+		var bp: Vector2 = _puff_base[i]
+		_puff_pts[i] = Vector2(center.x + bp.x * rx, center.y + bp.y * ry)
+	canvas.draw_colored_polygon(_puff_pts, color)
 
 
 static var _box_cache: Dictionary = {}
@@ -200,11 +220,8 @@ static func draw_chubrik(canvas: CanvasItem, base: Vector2, sc: float, hero_id: 
 			body_col = body_col.lerp(C_HIT, clampf(hit_flash * 4.0, 0.0, 1.0))
 		var cx: float = base.x
 		var cy: float = base.y - body_h * 0.48
-		# Пуховые комочки по контуру.
-		for i in range(10):
-			var a: float = TAU * float(i) / 10.0
-			_ellipse(canvas, Vector2(cx + cos(a) * body_w * 0.34, cy + sin(a) * body_h * 0.30), body_w * 0.20, body_h * 0.20, body_col)
-		_ellipse(canvas, Vector2(cx, cy), body_w * 0.46, body_h * 0.45, body_col)
+		# Пухлый силуэт тела одним полигоном (вместо 10 комков + овала).
+		_puff_ellipse(canvas, Vector2(cx, cy), body_w * 0.56, body_h * 0.50, body_col)
 		# Светлое пузико.
 		_ellipse(canvas, Vector2(cx, cy + body_h * 0.14), body_w * 0.28, body_h * 0.24, cols["belly"] as Color)
 		# Ушки-комочки.

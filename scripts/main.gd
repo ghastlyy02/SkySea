@@ -82,6 +82,8 @@ var shake_duration: float = 0.08
 var _hitstop_until_ms: int = 0
 var interaction_hint: String = ""
 var world_time: float = 0.0
+var _save_pending: bool = false
+var _save_wait: float = 0.0
 var autosave_timer: float = AUTOSAVE_INTERVAL
 var redraw_timer: float = 0.0
 var activation_timer: float = 0.0
@@ -293,7 +295,16 @@ func _restore_extra(data: Dictionary) -> void:
 			player.active_quest = active_quest_island
 
 
+## Отложенное сохранение: серия кастов/атак/посадок не пишет диск на каждом действии.
+## Таймер сбрасывается на каждый запрос — диск пишется один раз после затишья.
+func request_save() -> void:
+	_save_pending = true
+	_save_wait = 0.0
+
+
 func save_game() -> void:
+	_save_pending = false
+	_save_wait = 0.0
 	if player == null:
 		return
 	var data: Dictionary = player.to_save_dict()
@@ -2186,7 +2197,8 @@ func on_enemy_killed(enemy: Enemy) -> void:
 	respawn_seq += 1
 	kills_since_save += 1
 	if enemy.is_boss or kills_since_save >= 5:
-		save_game()
+		kills_since_save = 0
+		request_save()
 
 
 func teleport_to_island(island_id: String) -> void:
@@ -2506,6 +2518,10 @@ func _process(delta: float) -> void:
 		if Engine.time_scale < 1.0:
 			Engine.time_scale = 1.0
 	world_time += delta
+	if _save_pending:
+		_save_wait += delta
+		if _save_wait >= 0.6:
+			save_game()
 	_update_camera(delta)
 	# Предпрогрев островов: ровно один остров за кадр на старте (пока идёт выбор героини).
 	if _prewarm_index < _prewarm_queue.size():

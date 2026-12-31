@@ -466,19 +466,9 @@ func _die() -> void:
 	queue_free()
 
 
-## Овал без создания массивов в _draw(): круг + боковые сглаживающие круги.
+## Овал одним полигоном из общей таблицы (без аллокаций и без 9 кругов).
 func _ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:
-	draw_circle(center, minf(rx, ry), color)
-	if rx > ry * 1.12:
-		var off: float = rx - ry
-		var steps: int = 4
-		for i in range(1, steps + 1):
-			var t: float = float(i) / float(steps + 1)
-			var x: float = off * t
-			var r2: float = ry * sqrt(maxf(0.0, 1.0 - t * t))
-			if r2 > 0.5:
-				draw_circle(center + Vector2(x, 0.0), r2, color)
-				draw_circle(center - Vector2(x, 0.0), r2, color)
+	ChubrikVisuals._ellipse(self, center, rx, ry, color)
 
 
 ## Процедурный милый котик (калико): ушки, усы, лапки, хвост и царапающий удар.

@@ -833,7 +833,7 @@ func attack() -> void:
 			game.fx.spawn_slash(global_position + facing * 24.0, facing.angle(), slash_col, atk_range, 1.25, 0.23)
 		if is_ice:
 			game.fx.spawn_slash(global_position + facing * 18.0, facing.angle() + 0.10, Color("#7CE8FF"), atk_range * 0.82, 1.45, 0.20)
-	game.save_game()
+	game.request_save()
 
 
 func use_skill(slot: int, aim_dir: Vector2 = Vector2.ZERO, aim_point: Vector2 = Vector2.INF) -> void:
@@ -892,7 +892,7 @@ func use_skill(slot: int, aim_dir: Vector2 = Vector2.ZERO, aim_point: Vector2 = 
 		if before_mastery < th and get_fruit_mastery(current_fruit) >= th:
 			var unlocked_name: String = String(((skills[check_slot] as Dictionary).get("name", "Навык")))
 			game.hud.toast("Открыт навык: %s" % unlocked_name)
-	game.save_game()
+	game.request_save()
 
 
 func _use_sword_skill(slot: int, aim_dir: Vector2, aim_point: Vector2) -> void:
@@ -930,7 +930,7 @@ func _use_sword_skill(slot: int, aim_dir: Vector2, aim_point: Vector2) -> void:
 	sword_skill_max_cd[slot] = cd
 	sword_mastery += 1.4
 	game.cast_sword_skill(equipped_sword, slot, global_position, dir, self, point)
-	game.save_game()
+	game.request_save()
 
 
 func start_flight(duration: float) -> void:
@@ -1089,7 +1089,7 @@ func leave_boat(drop_pos: Vector2) -> void:
 	invuln_timer = maxf(invuln_timer, 0.5)
 	if game != null:
 		game.hud.toast("Высадка на берег")
-		game.save_game()
+		game.request_save()
 
 
 func to_save_dict() -> Dictionary:
@@ -1205,19 +1205,9 @@ func apply_save_dict(data: Dictionary) -> void:
 	sword_skill_max_cd = [1.0, 1.0]
 
 
-## Овал без создания массивов в _draw(): круг + боковые сглаживающие круги.
+## Овал одним полигоном из общей таблицы (без аллокаций и без 9 кругов).
 func _ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:
-	draw_circle(center, minf(rx, ry), color)
-	if rx > ry * 1.12:
-		var off: float = rx - ry
-		var steps: int = 4
-		for i in range(1, steps + 1):
-			var t: float = float(i) / float(steps + 1)
-			var x: float = off * t
-			var r2: float = ry * sqrt(maxf(0.0, 1.0 - t * t))
-			if r2 > 0.5:
-				draw_circle(center + Vector2(x, 0.0), r2, color)
-				draw_circle(center - Vector2(x, 0.0), r2, color)
+	ChubrikVisuals._ellipse(self, center, rx, ry, color)
 
 
 func _poly3(a: Vector2, b: Vector2, c: Vector2, color: Color) -> void:

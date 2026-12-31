@@ -58,6 +58,7 @@ var rival_speech: Dictionary = {}
 var _sync_timer: float = 0.0
 var _redraw_timer: float = 0.0
 var _rival_ai_accum: float = 0.0
+var _rival_alpha: float = 1.0
 var _rival_fruit_keys: Array = []
 var _rival_lod_timer: float = 0.0
 var _pvp_hint_cd: float = 0.0
@@ -137,6 +138,7 @@ func _spawn_rivals() -> void:
 			"name": names[i],
 			"level": 2 + i,
 			"pos": spawn_p,
+			"prev_pos": spawn_p,
 			"home": spawn_p,
 			"dir": Vector2.RIGHT,
 			"hero_id": "akari" if i % 2 == 1 else "izumi",
@@ -211,12 +213,16 @@ func _process(delta: float) -> void:
 		_rival_lod_timer = 0.25
 		_update_rival_sleep()
 	if not online:
-		# ИИ «Охотников морей» считается на 15 Гц вместе с перерисовкой слоя.
+		# ИИ «Охотников морей» считается на 15 Гц, а отрисовка интерполируется каждый кадр.
+		var step_ai: float = 1.0 / SYNC_RATE
 		_rival_ai_accum += delta
-		if _rival_ai_accum >= 1.0 / SYNC_RATE:
+		if _rival_ai_accum >= step_ai:
 			var adt: float = minf(_rival_ai_accum, 0.12)
-			_rival_ai_accum = 0.0
 			_update_rivals(adt)
+			_rival_ai_accum = fmod(_rival_ai_accum, step_ai)
+		_rival_alpha = clampf(_rival_ai_accum / step_ai, 0.0, 1.0)
+	else:
+		_rival_alpha = 1.0
 	# --- Сетевая синхронизация 15 Гц ---
 	_sync_timer += delta
 	if _sync_timer >= 1.0 / SYNC_RATE:
@@ -231,9 +237,21 @@ func _process(delta: float) -> void:
 		var npos: Vector2 = cur.lerp(tgt, clampf(delta * 11.0, 0.0, 1.0))
 		rp["pos"] = npos
 		remote_players[key] = rp
-	# Перерисовка слоя соперников не чаще 15 Гц — без лишних кадров _draw().
+	# Плавная перерисовка: если рядом есть бодрствующие соперники — каждый кадр,
+	# чтобы интерполяция prev_pos -> pos шла в темпе экрана; иначе 15 Гц.
+	var smooth_layer: bool = not online and _any_awake_rival_near()
 	_redraw_timer -= delta
-	if _redraw_timer <= 0.0:
+	if smooth_layer:
+		if _redraw_timer <= 0.0:
+			_redraw_timer = 1.0 / SYNC_RATE
+			if not rival_speech.is_empty():
+				for rkey in rival_speech.keys():
+					var spd: Dictionary = rival_speech[rkey] as Dictionary
+					if time >= float(spd.get("until", 0.0)):
+						rival_speech.erase(rkey)
+		if _layer_active():
+			queue_redraw()
+	elif _redraw_timer <= 0.0:
 		_redraw_timer = 1.0 / SYNC_RATE
 		if not rival_speech.is_empty():
 			for rkey in rival_speech.keys():
@@ -270,6 +288,20 @@ func _cam_pos() -> Vector2:
 	return Vector2.ZERO
 
 
+## Есть ли рядом с камерой бодрствующие соперники (для плавной перерисовки каждый кадр).
+func _any_awake_rival_near() -> bool:
+	if rivals.is_empty() or game == null or game.player == null:
+		return false
+	var cam: Vector2 = _cam_pos()
+	var lim_d2: float = (RIVAL_SLEEP_DIST + 140.0) * (RIVAL_SLEEP_DIST + 140.0)
+	for r in rivals:
+		if bool(r.get("dead", false)) or bool(r.get("sleep", false)):
+			continue
+		if _rpos(r).distance_squared_to(cam) <= lim_d2:
+			return true
+	return false
+
+
 ## Спящий режим соперников: дальше 1600 px от камеры (гистерезис 120 px), проверка раз в 0.25 с.
 func _update_rival_sleep() -> void:
 	if game == null or game.player == null:
@@ -284,9 +316,11 @@ func _update_rival_sleep() -> void:
 		if sleeping:
 			if d2 <= on_d2:
 				r["sleep"] = false
+				r["prev_pos"] = _rpos(r)
 				toggled = true
 		elif d2 >= off_d2:
 			r["sleep"] = true
+			r["prev_pos"] = _rpos(r)
 			toggled = true
 	if toggled:
 		queue_redraw()
@@ -651,6 +685,17 @@ func _rpos(r: Dictionary) -> Vector2:
 	return r.get("pos", Vector2.ZERO) as Vector2
 
 
+## Интерполированная позиция для отрисовки: prev_pos -> pos по фазе 15 Гц тика ИИ.
+func _rpos_draw(r: Dictionary) -> Vector2:
+	var cur: Vector2 = r.get("pos", Vector2.ZERO) as Vector2
+	var prev: Vector2 = r.get("prev_pos", cur) as Vector2
+	if prev == cur:
+		return cur
+	if prev.distance_squared_to(cur) > 640000.0:
+		return cur
+	return prev.lerp(cur, _rival_alpha)
+
+
 func _rival_say(r: Dictionary, text: String) -> void:
 	var rid: int = int(r.get("id", 0))
 	rival_speech[rid] = {"text": text, "until": time + SPEECH_TIME}
@@ -858,7 +903,9 @@ func _update_rivals(delta: float) -> void:
 			if float(r.get("respawn", 0.0)) <= 0.0:
 				r["dead"] = false
 				r["hp"] = float(r.get("max_hp", 160.0))
-				r["pos"] = r.get("home", ppos) as Vector2
+				var respawn_p: Vector2 = r.get("home", ppos) as Vector2
+				r["prev_pos"] = respawn_p
+				r["pos"] = respawn_p
 				r["pvp_active"] = false
 				r["pvp_countdown"] = 0.0
 				r["ambush"] = false
@@ -923,6 +970,7 @@ func _update_rivals(delta: float) -> void:
 				p.take_damage(dmg, rpos)
 		else:
 			rpos = _rival_update_peace_ai(r, rpos, ppos, delta)
+		r["prev_pos"] = _rpos(r)
 		r["pos"] = rpos
 		# Автовыключение PvP соперника, если бой затих.
 		if bool(r.get("pvp_active", false)) and (not player_pvp_active or combat_time_left <= 0.0):
@@ -997,6 +1045,7 @@ func _try_hit_rival(r: Dictionary, damage: float, source_slot: String, push_dir:
 	var final_dmg: float = damage * (1.0 + pvp_bonus())
 	r["hp"] = maxf(0.0, float(r.get("hp", 100.0)) - final_dmg)
 	r["flash"] = 1.0
+	r["prev_pos"] = rpos
 	r["pos"] = rpos + (push_dir.normalized() * 8.0 if push_dir.length() > 0.1 else Vector2.ZERO)
 	combat_time_left = PVP_COMBAT_LINGER
 	if game.fx != null:
@@ -1201,7 +1250,7 @@ func _draw_rival(r: Dictionary) -> void:
 	_ensure_styles()
 	if bool(r.get("dead", false)):
 		return
-	var pos: Vector2 = _rpos(r)
+	var pos: Vector2 = _rpos_draw(r)
 	var dir: Vector2 = r.get("dir", Vector2.RIGHT) as Vector2
 	var hid: String = String(r.get("hero_id", "izumi"))
 	var anim: float = float(r.get("attack_anim", 0.0))

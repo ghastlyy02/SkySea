@@ -18,9 +18,13 @@ var bob_time: float = 0.0
 var wake: Array[Dictionary] = []
 var wake_timer: float = 0.0
 var _redraw_accum: float = 0.0
+var _prev_global_pos: Vector2 = Vector2.ZERO
 var _hero_portrait: Texture2D = null
 var _hero_portrait_key: String = ""
 var _ellipse_buf: PackedVector2Array = PackedVector2Array()
+var _ellipse_cos: PackedFloat32Array = PackedFloat32Array()
+var _ellipse_sin: PackedFloat32Array = PackedFloat32Array()
+const ELLIPSE_SEG := 12
 var _font: Font = null
 var _pal_shadow: Color = Color(0.06, 0.18, 0.29, 0.18)
 var _pal_foam: Color = Color("#EBF8FF")
@@ -37,6 +41,7 @@ var _stripe_sloop: PackedVector2Array = PackedVector2Array()
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_prev_global_pos = global_position
 	_cache_visuals()
 
 
@@ -57,7 +62,15 @@ func _cache_visuals() -> void:
 	_pal_foam = pal["foam"] as Color
 	_pal_text = pal["text"] as Color
 	_font = ThemeDB.fallback_font
-	_ellipse_buf.resize(16)
+	_ellipse_buf.resize(ELLIPSE_SEG)
+	_ellipse_cos.resize(ELLIPSE_SEG)
+	_ellipse_sin.resize(ELLIPSE_SEG)
+	var ei: int = 0
+	while ei < ELLIPSE_SEG:
+		var ea: float = TAU * float(ei) / float(ELLIPSE_SEG)
+		_ellipse_cos[ei] = cos(ea)
+		_ellipse_sin[ei] = sin(ea)
+		ei += 1
 	_hull_speed = PackedVector2Array([
 		Vector2(52, 0), Vector2(30, -15), Vector2(-32, -16), Vector2(-47, -8),
 		Vector2(-47, 8), Vector2(-32, 16), Vector2(30, 15)
@@ -137,6 +150,7 @@ func _read_input() -> Vector2:
 
 
 func _physics_process(delta: float) -> void:
+	_prev_global_pos = global_position
 	bob_time += delta
 	_update_wake(delta)
 	if game == null:
@@ -169,23 +183,29 @@ func _physics_process(delta: float) -> void:
 			spd_sq = velocity.length_squared()
 		wake_timer -= delta
 		if spd_sq > 4900.0 and wake_timer <= 0.0:
-			wake_timer = 0.065 if type_id == "speed" else 0.11
+			wake_timer = 0.08 if type_id == "speed" else 0.13
 			var vdir: Vector2 = velocity.normalized()
 			var back: Vector2 = -vdir
 			var side_v: Vector2 = Vector2(-vdir.y, vdir.x)
-			var wlife: float = 0.95 if type_id == "speed" else 0.7
+			var wlife: float = 0.85 if type_id == "speed" else 0.65
 			wake.append({
 				"base": global_position + back * 32.0,
 				"side": side_v,
 				"life": wlife, "life_max": wlife,
 				"radius": 15.0 if type_id == "speed" else 12.0
 			})
-			if wake.size() > 30:
+			if wake.size() > 18:
 				wake.pop_front()
 	else:
 		velocity = velocity.move_toward(Vector2.ZERO, 210.0 * delta)
+	# Игрок в лодке двигается в том же физическом такте, что и лодка:
+	# без отставания на тик камера и чубрик остаются синхронными с корпусом.
+	if game.player != null and game.player.in_boat and game.player.active_boat == self:
+		game.player.global_position = global_position
 	_redraw_accum += delta
-	if _redraw_accum >= 0.1:
+	var active: bool = boarded or not wake.is_empty() or velocity.length_squared() > 1.0
+	var interval: float = 0.015 if active else 0.05
+	if _redraw_accum >= interval:
 		_redraw_accum = 0.0
 		queue_redraw()
 
@@ -197,17 +217,16 @@ func _update_wake(delta: float) -> void:
 		w["life"] = float(w["life"]) - delta
 		if float(w["life"]) <= 0.0:
 			wake.remove_at(i)
-		else:
-			wake[i] = w
 		i -= 1
 
 
 func _ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:
-	if _ellipse_buf.size() != 16:
-		_ellipse_buf.resize(16)
-	for i in range(16):
-		var a: float = TAU * float(i) / 16.0
-		_ellipse_buf[i] = center + Vector2(cos(a) * rx, sin(a) * ry)
+	if _ellipse_buf.size() != ELLIPSE_SEG:
+		_ellipse_buf.resize(ELLIPSE_SEG)
+	var i: int = 0
+	while i < ELLIPSE_SEG:
+		_ellipse_buf[i] = Vector2(center.x + _ellipse_cos[i] * rx, center.y + _ellipse_sin[i] * ry)
+		i += 1
 	draw_colored_polygon(_ellipse_buf, color)
 
 
@@ -224,10 +243,13 @@ func _draw() -> void:
 	var bob: float = sin(bob_time * 2.4) * 2.2
 	_ellipse(Vector2(4.0, 13.0), 37.0 * size_scale, 15.0 * size_scale, Color(_pal_shadow.r, _pal_shadow.g, _pal_shadow.b, _pal_shadow.a * 0.55))
 	# V-образный пенный след: две расходящиеся линии из рассекающих воду овалов.
+	# Мировые точки следа пересчитываются от интерполированной позиции корпуса,
+	# чтобы пена не дрожала между физическими тактами.
+	var render_pos: Vector2 = _prev_global_pos.lerp(global_position, Engine.get_physics_interpolation_fraction())
 	for w in wake:
 		var t: float = clampf(float(w["life"]) / float(w["life_max"]), 0.0, 1.0)
 		var age: float = 1.0 - t
-		var lp: Vector2 = (w["base"] as Vector2) - global_position
+		var lp: Vector2 = (w["base"] as Vector2) - render_pos
 		var side_v: Vector2 = w["side"] as Vector2
 		var rad: float = float(w["radius"])
 		var spread: float = 10.0 + age * 54.0
