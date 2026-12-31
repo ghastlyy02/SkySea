@@ -49,6 +49,7 @@ var _vis_islands: Array[IslandView] = []
 var _prewarm_queue: Array[IslandView] = []
 var _prewarm_index: int = 0
 var _pal_cache: Dictionary = {}
+var _prev_player_pos: Vector2 = Vector2.ZERO
 var compass_island_id: String = ""
 var _compass_level: int = 1
 var pickups: Array[Dictionary] = []
@@ -125,6 +126,7 @@ func _ready() -> void:
 	_build_island_views()
 	_spawn_world()
 	_place_player_after_load()
+	_prev_player_pos = player.global_position
 	game_started = false
 	_compass_level = player.level
 	_refresh_compass_target(false)
@@ -2428,11 +2430,16 @@ func _update_camera(delta: float) -> void:
 	var eased: float = _cam_blend * _cam_blend * (3.0 - 2.0 * _cam_blend)
 	# Камера строго от NPC: фокус между NPC и игроком, zoom 1.65, наклон до 0.035 рад.
 	var dzoom: float = 1.65
-	var ppos: Vector2 = player.get_global_transform_interpolated().origin
+	# Ручная интерполяция между прошлым и текущим физическим тактом игрока:
+	# камера движется в темпе отрисовки (90/120 Гц), без 60 Гц ступенек.
+	var pf: float = Engine.get_physics_interpolation_fraction()
+	var ppos: Vector2 = _prev_player_pos.lerp(player.global_position, pf)
+	if _prev_player_pos.distance_squared_to(player.global_position) > 360000.0:
+		ppos = player.global_position
 	var cam_target_pos: Vector2 = ppos + CAMERA_OFFSET
 	var want_rot: float = 0.0
 	if eased > 0.001 and dialogue_npc != null and is_instance_valid(dialogue_npc):
-		var npos: Vector2 = dialogue_npc.get_global_transform_interpolated().origin
+		var npos: Vector2 = dialogue_npc.global_position
 		var focus_pos: Vector2 = npos.lerp(ppos, 0.24) + Vector2(0.0, 38.0)
 		cam_target_pos = cam_target_pos.lerp(focus_pos, eased)
 		var to_npc: Vector2 = npos - ppos
@@ -2545,6 +2552,9 @@ func _update_enemy_activation() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	# Родитель обрабатывается раньше Player: здесь ещё позиция прошлого такта.
+	if player != null:
+		_prev_player_pos = player.global_position
 	if not game_started or is_modal_open() or player == null:
 		return
 	_update_projectiles(delta)
