@@ -14,6 +14,18 @@ const PVP_COMBAT_LINGER := 8.0
 const SPEECH_TIME := 3.5
 const NET_PORT_DEFAULT := 29100
 const RIVAL_SLEEP_DIST := 1600.0
+const RIVAL_IDLE_LINES := [
+	"Осматриваю берег...",
+	"Говорят, у причала хороший улов.",
+	"Разомнусь-ка немного.",
+	"Море сегодня спокойное.",
+]
+const RIVAL_AMBUSH_LINES := [
+	"А ну, дерись!",
+	"Стой, это мои воды!",
+	"Проверим, чего ты стоишь!",
+	"Вызываю на бой!",
+]
 
 var game: SkySeaMain = null
 var time: float = 0.0
@@ -45,6 +57,8 @@ var player_speech_until: float = 0.0
 var rival_speech: Dictionary = {}
 var _sync_timer: float = 0.0
 var _redraw_timer: float = 0.0
+var _rival_ai_accum: float = 0.0
+var _rival_fruit_keys: Array = []
 var _rival_lod_timer: float = 0.0
 var _pvp_hint_cd: float = 0.0
 var _font: Font = null
@@ -138,7 +152,19 @@ func _spawn_rivals() -> void:
 			"wander_t": float(i) * 1.7,
 			"flash": 0.0,
 			"rank": "Охотник морей",
-			"sleep": false
+			"sleep": false,
+			"slot": "fight",
+			"ai_state": "wander",
+			"state_t": float(i) * 0.4,
+			"target_pos": spawn_p,
+			"fruit_id": "",
+			"fruit_hold": 0.0,
+			"stuck_t": 0.0,
+			"ambush": false,
+			"ambush_t": 0.0,
+			"ambush_cd": 9.0 + float(i) * 6.0,
+			"train_anim_t": 0.0,
+			"enemy": null
 		})
 
 
@@ -185,7 +211,12 @@ func _process(delta: float) -> void:
 		_rival_lod_timer = 0.25
 		_update_rival_sleep()
 	if not online:
-		_update_rivals(delta)
+		# ИИ «Охотников морей» считается на 15 Гц вместе с перерисовкой слоя.
+		_rival_ai_accum += delta
+		if _rival_ai_accum >= 1.0 / SYNC_RATE:
+			var adt: float = minf(_rival_ai_accum, 0.12)
+			_rival_ai_accum = 0.0
+			_update_rivals(adt)
 	# --- Сетевая синхронизация 15 Гц ---
 	_sync_timer += delta
 	if _sync_timer >= 1.0 / SYNC_RATE:
@@ -204,13 +235,18 @@ func _process(delta: float) -> void:
 	_redraw_timer -= delta
 	if _redraw_timer <= 0.0:
 		_redraw_timer = 1.0 / SYNC_RATE
+		if not rival_speech.is_empty():
+			for rkey in rival_speech.keys():
+				var spd: Dictionary = rival_speech[rkey] as Dictionary
+				if time >= float(spd.get("until", 0.0)):
+					rival_speech.erase(rkey)
 		if _layer_active():
 			queue_redraw()
 
 
 ## Есть ли что рисовать в слое соперников рядом с камерой (дальше 1600 px — спят).
 func _layer_active() -> bool:
-	if player_pvp_active or player_pvp_countdown > 0.0 or player_speech != "" or in_combat():
+	if player_pvp_active or player_pvp_countdown > 0.0 or player_speech != "" or in_combat() or not rival_speech.is_empty():
 		return true
 	if not remote_players.is_empty():
 		return true
@@ -615,11 +651,201 @@ func _rpos(r: Dictionary) -> Vector2:
 	return r.get("pos", Vector2.ZERO) as Vector2
 
 
+func _rival_say(r: Dictionary, text: String) -> void:
+	var rid: int = int(r.get("id", 0))
+	rival_speech[rid] = {"text": text, "until": time + SPEECH_TIME}
+
+
+func _rival_fruit_pick() -> String:
+	if _rival_fruit_keys.is_empty():
+		_rival_fruit_keys = FruitData.fruits().keys()
+	if _rival_fruit_keys.is_empty():
+		return "whirlwind"
+	return String(_rival_fruit_keys[randi() % _rival_fruit_keys.size()])
+
+
+## Случайная достижимая точка на суше вокруг дома соперника.
+func _rival_pick_ground(home: Vector2, rpos: Vector2) -> Vector2:
+	for i in range(8):
+		var ang: float = randf_range(-PI, PI)
+		var rad: float = randf_range(140.0, 520.0)
+		var pt: Vector2 = home + Vector2(cos(ang), sin(ang)) * rad
+		if game.is_on_land(pt) and not game.is_peaceful_world(pt) and pt.distance_to(rpos) < 900.0:
+			return pt
+	for i in range(6):
+		var ang2: float = randf_range(-PI, PI)
+		var rad2: float = randf_range(60.0, 260.0)
+		var pt2: Vector2 = home + Vector2(cos(ang2), sin(ang2)) * rad2
+		if game.is_on_land(pt2):
+			return pt2
+	return home
+
+
+## Шаг по суше с объездом воды/препятствий (без создания временных массивов).
+func _rival_step(r: Dictionary, rpos: Vector2, dir: Vector2, spd: float, dt: float) -> Vector2:
+	var step: float = spd * dt
+	var d: Vector2 = dir
+	if d.length() < 0.05:
+		d = Vector2.RIGHT
+	d = d.normalized()
+	var cand: Vector2 = rpos + d * step
+	if game.is_on_land(cand):
+		r["dir"] = d
+		r["stuck_t"] = 0.0
+		return cand
+	for k in range(4):
+		var ang: float = (0.85 + 0.75 * float(k)) * (1.0 if k % 2 == 0 else -1.0)
+		var d2: Vector2 = d.rotated(ang)
+		var c2: Vector2 = rpos + d2 * step
+		if game.is_on_land(c2):
+			r["dir"] = d2
+			r["stuck_t"] = 0.0
+			return c2
+	r["stuck_t"] = float(r.get("stuck_t", 0.0)) + dt
+	return rpos
+
+
+func _rival_find_enemy(rpos: Vector2, max_d: float = 480.0) -> Enemy:
+	if game == null:
+		return null
+	var best: Enemy = null
+	var best_d2: float = max_d * max_d
+	for e in game.enemies:
+		if e == null or not is_instance_valid(e) or e.dead or e.is_boss:
+			continue
+		if e.hp <= e.max_hp * 0.16:
+			continue
+		var ep: Vector2 = e.global_position
+		if game.is_peaceful_world(ep):
+			continue
+		var d2: float = ep.distance_squared_to(rpos)
+		if d2 < best_d2:
+			best_d2 = d2
+			best = e
+	return best
+
+
+func _rival_choose_activity(r: Dictionary, rpos: Vector2, ppos: Vector2) -> void:
+	var home: Vector2 = r.get("home", rpos) as Vector2
+	var safe: bool = game.is_peaceful_world(rpos)
+	var roll: float = randf()
+	r["state_t"] = 0.0
+	r["enemy"] = null
+	if roll < 0.30 or (safe and roll < 0.66):
+		r["ai_state"] = "wander"
+		r["target_pos"] = _rival_pick_ground(home, rpos)
+		if randf() < 0.28:
+			_rival_say(r, RIVAL_IDLE_LINES[randi() % RIVAL_IDLE_LINES.size()])
+	elif roll < 0.64:
+		r["ai_state"] = "gather"
+		r["target_pos"] = _rival_pick_ground(home, rpos)
+		if randf() < 0.35:
+			_rival_say(r, "Пойду поищу плоды…")
+	elif not safe:
+		var e: Enemy = _rival_find_enemy(rpos)
+		if e != null and roll < 0.86:
+			r["ai_state"] = "fight"
+			r["enemy"] = e
+			if randf() < 0.55:
+				_rival_say(r, "Вижу врага — атакую!")
+		else:
+			r["ai_state"] = "train"
+			r["train_anim_t"] = 0.0
+			if randf() < 0.65:
+				_rival_say(r, "Тренировка ударов!")
+	else:
+		r["ai_state"] = "wander"
+		r["target_pos"] = _rival_pick_ground(home, rpos)
+
+
+## Мирные занятия соперника: прогулка, сбор плодов, тренировка, бой с монстром.
+func _rival_update_peace_ai(r: Dictionary, rpos: Vector2, ppos: Vector2, delta: float) -> Vector2:
+	var state: String = String(r.get("ai_state", "wander"))
+	var st: float = float(r.get("state_t", 0.0)) + delta
+	r["state_t"] = st
+	var home: Vector2 = r.get("home", rpos) as Vector2
+	var lvl: int = int(r.get("level", 2))
+	var spd: float = 150.0 + float(lvl) * 8.0
+	if state == "train":
+		if game.is_peaceful_world(rpos) or st >= 2.8:
+			_rival_choose_activity(r, rpos, ppos)
+			return rpos
+		var ta: float = float(r.get("train_anim_t", 0.0)) + delta
+		if ta >= 0.55:
+			ta -= 0.55
+			r["attack_anim"] = 0.28
+			r["combo"] = (int(r.get("combo", 0)) + 1) % 3
+			var fdir: Vector2 = r.get("dir", Vector2.RIGHT) as Vector2
+			if fdir.length() < 0.1:
+				fdir = Vector2.RIGHT
+			fdir = fdir.normalized()
+			if game.fx != null:
+				game.fx.spawn_slash(rpos + fdir * 24.0, fdir.angle(), Color("#7CE8FF"), 74.0, 1.0, 0.2)
+		r["train_anim_t"] = ta
+		return rpos
+	if state == "gather":
+		var tgt: Vector2 = r.get("target_pos", rpos) as Vector2
+		var to_t: Vector2 = tgt - rpos
+		if to_t.length() <= 18.0 or st > 12.0 or float(r.get("stuck_t", 0.0)) > 1.2:
+			var fid: String = _rival_fruit_pick()
+			r["fruit_id"] = fid
+			r["fruit_hold"] = 4.5
+			r["stuck_t"] = 0.0
+			r["slot"] = "fight"
+			_rival_say(r, "Нашёл плод: %s!" % FruitData.fruit_name(fid))
+			if game.fx != null:
+				game.fx.spawn_burst(rpos + Vector2(0.0, -30.0), Color("#FFE680"), 6, 120.0)
+			r["ai_state"] = "wander"
+			r["state_t"] = 0.0
+			r["target_pos"] = _rival_pick_ground(home, rpos)
+			return rpos
+		return _rival_step(r, rpos, to_t.normalized(), spd, delta)
+	if state == "fight":
+		var e: Enemy = r.get("enemy", null) as Enemy
+		if e == null or not is_instance_valid(e) or e.dead or game.is_peaceful_world(rpos) or st > 14.0 or e.hp <= e.max_hp * 0.16 + 1.0:
+			r["enemy"] = null
+			_rival_choose_activity(r, rpos, ppos)
+			return rpos
+		var ep: Vector2 = e.global_position
+		var to_e: Vector2 = ep - rpos
+		var de: float = to_e.length()
+		var edir: Vector2 = to_e / maxf(de, 0.001)
+		if de > 62.0:
+			return _rival_step(r, rpos, edir, spd + 12.0, delta)
+		r["dir"] = edir
+		if float(r.get("attack_cd", 0.0)) <= 0.0:
+			r["attack_cd"] = 1.05
+			r["attack_anim"] = 0.28
+			r["combo"] = (int(r.get("combo", 0)) + 1) % 3
+			if game.fx != null:
+				game.fx.spawn_slash(rpos + edir * 24.0, edir.angle(), Color("#FFE680"), 78.0, 1.0, 0.2)
+			var dmg_e: float = 5.0 + float(lvl) * 1.2
+			var can_hit: float = e.hp - e.max_hp * 0.16
+			if can_hit > 1.0:
+				dmg_e = minf(dmg_e, can_hit)
+				e.take_damage(dmg_e, "physical", edir * 40.0, 0.0, 0.0, "fight", false, false)
+		return rpos
+	# wander
+	var wtgt: Vector2 = r.get("target_pos", rpos) as Vector2
+	var to_w: Vector2 = wtgt - rpos
+	if to_w.length() <= 16.0 or st > 11.0 or float(r.get("stuck_t", 0.0)) > 1.5:
+		r["stuck_t"] = 0.0
+		if randf() < 0.55:
+			_rival_choose_activity(r, rpos, ppos)
+		else:
+			r["target_pos"] = _rival_pick_ground(home, rpos)
+			r["state_t"] = 0.0
+		return rpos
+	return _rival_step(r, rpos, to_w.normalized(), spd, delta)
+
+
 func _update_rivals(delta: float) -> void:
 	if game == null or game.player == null:
 		return
 	var p: Player = game.player
 	var ppos: Vector2 = p.global_position
+	var p_safe: bool = game.is_peaceful_world(ppos)
+	var p_can_fight: bool = not p.dead and not p.in_boat and not p.is_flying()
 	for r in rivals:
 		if bool(r.get("sleep", false)):
 			continue
@@ -635,51 +861,69 @@ func _update_rivals(delta: float) -> void:
 				r["pos"] = r.get("home", ppos) as Vector2
 				r["pvp_active"] = false
 				r["pvp_countdown"] = 0.0
+				r["ambush"] = false
+				r["ambush_cd"] = 8.0
+				r["ai_state"] = "wander"
+				r["state_t"] = 0.0
+				r["fruit_id"] = ""
+				r["enemy"] = null
 			continue
 		if float(r.get("pvp_countdown", 0.0)) > 0.0:
 			r["pvp_countdown"] = maxf(0.0, float(r.get("pvp_countdown", 0.0)) - delta)
 			if float(r.get("pvp_countdown", 0.0)) <= 0.0:
 				r["pvp_active"] = true
+		if float(r.get("fruit_hold", 0.0)) > 0.0:
+			r["fruit_hold"] = maxf(0.0, float(r.get("fruit_hold", 0.0)) - delta)
+			if float(r.get("fruit_hold", 0.0)) <= 0.0:
+				r["fruit_id"] = ""
+		if float(r.get("attack_cd", 0.0)) > 0.0:
+			r["attack_cd"] = maxf(0.0, float(r.get("attack_cd", 0.0)) - delta)
+		if float(r.get("ambush_cd", 0.0)) > 0.0:
+			r["ambush_cd"] = maxf(0.0, float(r.get("ambush_cd", 0.0)) - delta)
 		var rpos: Vector2 = _rpos(r)
 		var rdir: Vector2 = r.get("dir", Vector2.RIGHT) as Vector2
 		var to_p: Vector2 = ppos - rpos
 		var dist: float = to_p.length()
-		var rival_pvp: bool = bool(r.get("pvp_active", false)) and player_pvp_active and not game.is_peaceful_world(rpos) and not game.is_peaceful_world(ppos)
-		if rival_pvp:
-			# Соперник преследует игрока и бьёт в PvP.
+		var r_safe: bool = game.is_peaceful_world(rpos)
+		var hostile_ok: bool = p_can_fight and not p_safe and not r_safe
+		# Редкое нападение/вызов на бой, если игрок и соперник вне мирной зоны.
+		if not p_safe and not r_safe and not bool(r.get("ambush", false)) and not bool(r.get("pvp_active", false)) and float(r.get("ambush_cd", 0.0)) <= 0.0:
+			if hostile_ok and dist < 420.0 and dist > 40.0:
+				r["ambush"] = true
+				r["ambush_t"] = 6.0
+				r["state_t"] = 0.0
+				_rival_say(r, RIVAL_AMBUSH_LINES[randi() % RIVAL_AMBUSH_LINES.size()])
+			else:
+				r["ambush_cd"] = randf_range(0.8, 1.8)
+		if bool(r.get("ambush", false)):
+			r["ambush_t"] = float(r.get("ambush_t", 0.0)) - delta
+			if float(r.get("ambush_t", 0.0)) <= 0.0 or not hostile_ok or dist > 620.0:
+				r["ambush"] = false
+				r["ambush_cd"] = randf_range(18.0, 35.0)
+				r["ai_state"] = "wander"
+				r["state_t"] = 0.0
+		var rival_pvp: bool = bool(r.get("pvp_active", false)) and player_pvp_active and not r_safe and not p_safe
+		var hostile: bool = rival_pvp or bool(r.get("ambush", false))
+		if hostile:
+			# Соперник преследует игрока и бьёт (PvP или внезапный вызов на бой).
 			if dist > 4.0:
 				rdir = to_p / dist
 				if dist > 74.0:
-					rpos += rdir * minf(120.0, dist - 60.0) * delta
-			r["attack_cd"] = float(r.get("attack_cd", 1.0)) - delta
+					rpos = _rival_step(r, rpos, rdir, 136.0, delta)
+				else:
+					r["dir"] = rdir
 			if dist < 92.0 and float(r.get("attack_cd", 0.0)) <= 0.0:
 				r["attack_cd"] = 1.15
 				r["attack_anim"] = 0.28
 				r["combo"] = (int(r.get("combo", 0)) + 1) % 3
-				combat_time_left = PVP_COMBAT_LINGER
+				if rival_pvp:
+					combat_time_left = PVP_COMBAT_LINGER
 				var dmg: float = (11.0 + float(r.get("level", 2)) * 1.7) * (1.0 + pvp_bonus() * 0.5)
 				game.fx.spawn_slash(rpos + rdir * 22.0, rdir.angle(), Color("#FF8A72"), 88.0, 1.15, 0.22)
 				p.take_damage(dmg, rpos)
 		else:
-			# Мирное патрулирование вокруг дома.
-			r["wander_t"] = float(r.get("wander_t", 0.0)) + delta
-			var home: Vector2 = r.get("home", rpos) as Vector2
-			if rpos.distance_to(home) > 260.0:
-				rdir = (home - rpos).normalized()
-			else:
-				var wt: float = float(r.get("wander_t", 0.0))
-				if int(wt) % 3 == 0:
-					rdir = Vector2(cos(wt * 1.1 + float(r.get("id", 1))), sin(wt * 0.9 + float(r.get("id", 1))))
-					if rdir.length() > 0.1:
-						rdir = rdir.normalized()
-			if not game.is_on_land(rpos + rdir * 42.0):
-				rpos += rdir * 34.0 * delta
-				if rpos.distance_to(home) > 290.0:
-					rdir = (home - rpos).normalized()
-				else:
-					r["dir"] = -rdir
+			rpos = _rival_update_peace_ai(r, rpos, ppos, delta)
 		r["pos"] = rpos
-		r["dir"] = rdir
 		# Автовыключение PvP соперника, если бой затих.
 		if bool(r.get("pvp_active", false)) and (not player_pvp_active or combat_time_left <= 0.0):
 			if combat_time_left <= 0.5:
@@ -738,7 +982,7 @@ func _try_hit_rival(r: Dictionary, damage: float, source_slot: String, push_dir:
 	if game == null or game.player == null:
 		return false
 	var rpos: Vector2 = _rpos(r)
-	if not player_pvp_active or not bool(r.get("pvp_active", false)):
+	if not player_pvp_active or not (bool(r.get("pvp_active", false)) or bool(r.get("ambush", false))):
 		if _pvp_hint_cd <= 0.0:
 			_pvp_hint_cd = 2.2
 			if game.hud != null:
@@ -771,6 +1015,10 @@ func _defeat_rival(r: Dictionary) -> void:
 	r["respawn"] = 5.0
 	r["pvp_active"] = false
 	r["pvp_countdown"] = 0.0
+	r["ambush"] = false
+	r["ambush_cd"] = 6.0
+	r["fruit_id"] = ""
+	r["enemy"] = null
 	if game == null or game.player == null:
 		return
 	var gain: int = 55 + int(r.get("level", 2)) * 8
@@ -959,12 +1207,15 @@ func _draw_rival(r: Dictionary) -> void:
 	var anim: float = float(r.get("attack_anim", 0.0))
 	var combo: int = int(r.get("combo", 0))
 	ChubrikVisuals._ellipse(self, pos + Vector2(0.0, 16.0), 22.0, 8.0, Color(0.0, 0.0, 0.0, 0.35))
-	if bool(r.get("pvp_active", false)):
+	if bool(r.get("pvp_active", false)) or bool(r.get("ambush", false)):
 		var aura: Color = Color("#FF6B5E")
 		aura.a = 0.26 + 0.08 * sin(time * 5.0)
 		draw_arc(pos + Vector2(0.0, -22.0), 42.0, 0.0, TAU, 16, aura, 3.0, true)
 	var rival_slot: String = String(r.get("slot", "fight"))
 	ChubrikVisuals.draw_chubrik(self, pos + Vector2(0.0, 18.0), 1.05, hid, dir, time + float(r.get("id", 1)), rival_slot, combo, anim, 0.3, float(r.get("flash", 0.0)))
+	var fruit_id: String = String(r.get("fruit_id", ""))
+	if fruit_id != "":
+		FruitVisuals.draw_fruit_icon(self, fruit_id, pos + Vector2(24.0, -46.0), 30.0, time)
 	# Звание и имя.
 	var fnt: Font = _font if _font != null else ThemeDB.fallback_font
 	var label_txt: String = String(r.get("name", "Охотник морей"))
@@ -984,6 +1235,8 @@ func _draw_rival(r: Dictionary) -> void:
 		_draw_pill(pos + Vector2(0.0, -128.0), "PvP", _c_pvp_bg, _c_text, 11)
 	elif float(r.get("pvp_countdown", 0.0)) > 0.0:
 		_draw_pill(pos + Vector2(0.0, -128.0), "PvP через %d..." % int(ceil(float(r.get("pvp_countdown", 0.0)))), _c_pill_dark, _c_text, 11)
+	elif bool(r.get("ambush", false)):
+		_draw_pill(pos + Vector2(0.0, -128.0), "Вызов на бой", _c_pvp_bg, _c_text, 11)
 	# Облачко.
 	var rid: int = int(r.get("id", 0))
 	if rival_speech.has(rid):

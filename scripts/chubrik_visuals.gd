@@ -19,6 +19,8 @@ static var _body: Texture2D = null
 static var _hand_l: Texture2D = null
 static var _hand_r: Texture2D = null
 static var _ellipse_pts: PackedVector2Array = PackedVector2Array()
+static var _unit_cos: PackedFloat32Array = PackedFloat32Array()
+static var _unit_sin: PackedFloat32Array = PackedFloat32Array()
 static var _cols_cache: Dictionary = {}
 const C_EYE_WHITE: Color = Color(0.972549, 0.984314, 1.0, 1.0)
 const C_PUPIL: Color = Color(0.094118, 0.133333, 0.180392, 1.0)
@@ -80,12 +82,21 @@ static func hero_colors(hero_id: String) -> Dictionary:
 	return cols
 
 
-static func _ellipse(canvas: CanvasItem, center: Vector2, rx: float, ry: float, color: Color) -> void:
-	if _ellipse_pts.size() != 18:
-		_ellipse_pts.resize(18)
+static func _init_ellipse_table() -> void:
+	_ellipse_pts.resize(18)
+	_unit_cos.resize(18)
+	_unit_sin.resize(18)
 	for i in range(18):
 		var a: float = TAU * float(i) / 18.0
-		_ellipse_pts[i] = center + Vector2(cos(a) * rx, sin(a) * ry)
+		_unit_cos[i] = cos(a)
+		_unit_sin[i] = sin(a)
+
+
+static func _ellipse(canvas: CanvasItem, center: Vector2, rx: float, ry: float, color: Color) -> void:
+	if _ellipse_pts.size() != 18:
+		_init_ellipse_table()
+	for i in range(18):
+		_ellipse_pts[i] = Vector2(center.x + _unit_cos[i] * rx, center.y + _unit_sin[i] * ry)
 	canvas.draw_colored_polygon(_ellipse_pts, color)
 
 

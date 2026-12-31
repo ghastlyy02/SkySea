@@ -5,6 +5,8 @@ extends RefCounted
 
 static var _islands_cache: Array[Dictionary] = []
 static var _islands_cache_ready: bool = false
+static var _islands_by_id: Dictionary = {}
+static var _compass_cache: Dictionary = {}
 static var _palette_cache: Dictionary = {}
 
 const WORLD_SCALE := 4.0
@@ -103,6 +105,9 @@ static func target_for_level(level: int, islands_list: Array[Dictionary], origin
 static func compass_target(level: int, islands_list: Array[Dictionary]) -> Dictionary:
 	if islands_list.is_empty():
 		return {}
+	var cache_key: int = level * 31 + islands_list.size()
+	if _compass_cache.has(cache_key):
+		return _compass_cache[cache_key] as Dictionary
 	var sorted_list: Array[Dictionary] = islands_list.duplicate()
 	sorted_list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		var la: int = int(a.get("level_min", 1))
@@ -116,11 +121,14 @@ static func compass_target(level: int, islands_list: Array[Dictionary]) -> Dicti
 		var lo: int = int(island.get("level_min", 1))
 		var hi: int = int(island.get("level_max", 700))
 		if lo <= level and level <= hi:
+			_compass_cache[cache_key] = island
 			return island
 		if lo <= level:
 			last_over = island
 	if not last_over.is_empty():
+		_compass_cache[cache_key] = last_over
 		return last_over
+	_compass_cache[cache_key] = sorted_list[0]
 	return sorted_list[0]
 
 
@@ -206,10 +214,9 @@ static func quest_offers(island: Dictionary) -> Array[Dictionary]:
 
 
 static func island_by_id(island_id: String) -> Dictionary:
-	for island in islands():
-		if String(island.get("id", "")) == island_id:
-			return island
-	return {}
+	if not _islands_cache_ready:
+		islands()
+	return _islands_by_id.get(island_id, {}) as Dictionary
 
 
 static func islands() -> Array[Dictionary]:
@@ -219,6 +226,10 @@ static func islands() -> Array[Dictionary]:
 	for raw in _compact_islands():
 		out.append(_expand_island(raw as Dictionary))
 	_islands_cache = out
+	_islands_by_id.clear()
+	for isl in out:
+		_islands_by_id[String(isl.get("id", ""))] = isl
+	_compass_cache.clear()
 	_islands_cache_ready = true
 	return out
 

@@ -59,6 +59,9 @@ var skill_max_cd: Array[float] = [1.0, 1.0, 1.0]
 var water_tick: float = 0.0
 var water_knockback: float = 0.0
 var ice_trail_timer: float = 0.0
+# Проверка суши для воды: на суше достаточно ~12 раз/с вместо каждого физического такта.
+var _water_in: bool = false
+var _water_probe: float = 0.0
 var bob_time: float = 0.0
 var hit_flash: float = 0.0
 var regen_timer: float = 4.0
@@ -595,10 +598,24 @@ func _try_move(delta: float) -> void:
 
 
 func _handle_water(delta: float) -> void:
-	if game.is_on_land(global_position):
-		water_tick = 0.0
-		return
+	if not _water_in:
+		_water_probe -= delta
+		if _water_probe > 0.0:
+			return
+		_water_probe = 0.08
+		if game.is_on_land(global_position):
+			water_tick = 0.0
+			return
+		_water_in = true
+	else:
+		if game.is_on_land(global_position):
+			_water_in = false
+			_water_probe = 0.08
+			water_tick = 0.0
+			return
 	if flight_timer > 0.0:
+		_water_in = false
+		_water_probe = 0.08
 		return
 	if current_fruit == "ice":
 		ice_trail_timer -= delta

@@ -50,6 +50,17 @@ var _prewarm_queue: Array[IslandView] = []
 var _prewarm_index: int = 0
 var _pal_cache: Dictionary = {}
 var _prev_player_pos: Vector2 = Vector2.ZERO
+# Быстрый кэш геометрии суши/построек/мирных зон (строится один раз на старте).
+var _isl_pos: PackedVector2Array = PackedVector2Array()
+var _isl_rad: PackedFloat32Array = PackedFloat32Array()
+var _isl_seed: PackedFloat32Array = PackedFloat32Array()
+var _isl_solid: Array = []
+var _isl_index_by_id: Dictionary = {}
+var _safe_flat: PackedFloat32Array = PackedFloat32Array()
+var _last_land_idx: int = 0
+var _peace_memo_tick: int = -1
+var _peace_memo_pos: Vector2 = Vector2.ZERO
+var _peace_memo_val: bool = false
 var compass_island_id: String = ""
 var _compass_level: int = 1
 var pickups: Array[Dictionary] = []
@@ -104,6 +115,7 @@ var _ellipse_buf: PackedVector2Array = PackedVector2Array()
 func _ready() -> void:
 	rng.randomize()
 	islands_list = WorldData.islands()
+	_build_fast_world_cache()
 	accounts = AccountManager.new()
 	accounts.name = "Accounts"
 	add_child(accounts)
@@ -659,6 +671,61 @@ func _coast_radius(island: Dictionary, angle: float) -> float:
 	return r * wob
 
 
+## Предрасчёт геометрии всех островов: плоские массивы коллизий и мировых мирных зон.
+## Убирает перебор словарей/построек при каждом шаге игрока, врагов и соперников.
+func _build_fast_world_cache() -> void:
+	var n: int = islands_list.size()
+	_isl_pos.resize(n)
+	_isl_rad.resize(n)
+	_isl_seed.resize(n)
+	_isl_solid.resize(n)
+	_isl_index_by_id.clear()
+	_safe_flat = PackedFloat32Array()
+	for i in range(n):
+		var isl: Dictionary = islands_list[i]
+		_isl_index_by_id[String(isl.get("id", ""))] = i
+		var c: Vector2 = isl.get("pos", Vector2.ZERO) as Vector2
+		_isl_pos[i] = c
+		_isl_rad[i] = float(isl.get("radius", 450.0))
+		_isl_seed[i] = float(isl.get("seed", 1.0))
+		for zd in (isl.get("safe_zones", []) as Array):
+			var z: Dictionary = zd as Dictionary
+			var zp: Vector2 = c + (z.get("pos", Vector2.ZERO) as Vector2)
+			_safe_flat.append(zp.x)
+			_safe_flat.append(zp.y)
+			_safe_flat.append(float(z.get("radius", 0.0)))
+		var boxes: PackedFloat32Array = PackedFloat32Array()
+		var circles: PackedFloat32Array = PackedFloat32Array()
+		for bd in (isl.get("buildings", []) as Array):
+			var b: Dictionary = bd as Dictionary
+			var t: String = String(b.get("type", ""))
+			if t == "gazebo":
+				continue
+			var bp: Vector2 = b.get("pos", Vector2.ZERO) as Vector2
+			var bs: Vector2 = b.get("size", Vector2(120, 90)) as Vector2
+			if t == "fountain":
+				circles.append(bp.x)
+				circles.append(bp.y)
+				circles.append(bs.x * 0.44)
+			else:
+				boxes.append(bp.x)
+				boxes.append(bp.y)
+				boxes.append(bs.x * 0.5 - 6.0)
+				boxes.append(bs.y * 0.5 - 2.0)
+		for pd in (isl.get("props", []) as Array):
+			var pr: Dictionary = pd as Dictionary
+			var rad: float = WorldData.prop_radius(String(pr.get("type", ""))) * float(pr.get("scale", 1.0))
+			if rad <= 0.0:
+				continue
+			var pp: Vector2 = pr.get("pos", Vector2.ZERO) as Vector2
+			circles.append(pp.x)
+			circles.append(pp.y)
+			circles.append(rad)
+		_isl_solid[i] = {"boxes": boxes, "circles": circles}
+	_last_land_idx = 0
+	_peace_memo_tick = -1
+
+
 func _in_coast(pos: Vector2, island: Dictionary) -> bool:
 	var c: Vector2 = island["pos"] as Vector2
 	var r: float = float(island.get("radius", 450.0))
@@ -673,11 +740,57 @@ func _in_coast(pos: Vector2, island: Dictionary) -> bool:
 	return dist <= _coast_radius(island, d.angle())
 
 
+func _in_coast_i(pos: Vector2, i: int) -> bool:
+	var d: Vector2 = pos - _isl_pos[i]
+	var r: float = _isl_rad[i]
+	var lim: float = r * 1.2
+	if absf(d.x) > lim or absf(d.y) > lim:
+		return false
+	var d2: float = d.x * d.x + d.y * d.y
+	if d2 > lim * lim:
+		return false
+	if d2 < 1.0:
+		return true
+	var ang: float = atan2(d.y, d.x)
+	var s: float = _isl_seed[i]
+	var wob: float = 1.0 + 0.055 * sin(ang * 3.0 + s) + 0.04 * sin(ang * 5.0 - s * 1.7) + 0.022 * sin(ang * 9.0 + s * 0.7)
+	var cr: float = r * wob
+	return d2 <= cr * cr
+
+
+func _blocked_idx(local: Vector2, i: int) -> bool:
+	var sc: Dictionary = _isl_solid[i] as Dictionary
+	var boxes: PackedFloat32Array = sc["boxes"] as PackedFloat32Array
+	var lx: float = local.x
+	var ly: float = local.y
+	var k: int = 0
+	var nb: int = boxes.size()
+	while k < nb:
+		if absf(lx - boxes[k]) < boxes[k + 2] and absf(ly - boxes[k + 1]) < boxes[k + 3]:
+			return true
+		k += 4
+	var circles: PackedFloat32Array = sc["circles"] as PackedFloat32Array
+	k = 0
+	var nc: int = circles.size()
+	while k < nc:
+		var dx: float = lx - circles[k]
+		var dy: float = ly - circles[k + 1]
+		var rr: float = circles[k + 2]
+		if dx * dx + dy * dy < rr * rr:
+			return true
+		k += 3
+	return false
+
+
 func _prop_radius(kind: String) -> float:
 	return WorldData.prop_radius(kind)
 
 
 func _blocked_in_island(local: Vector2, island: Dictionary) -> bool:
+	var iid: String = String(island.get("id", ""))
+	var i: int = int(_isl_index_by_id.get(iid, -1))
+	if i >= 0:
+		return _blocked_idx(local, i)
 	return WorldData.blocked_local(local, island)
 
 
@@ -692,22 +805,38 @@ func is_peaceful_local(island: Dictionary, local: Vector2) -> bool:
 
 
 ## Мирная зона любого острова в мировых координатах (для сброса агрессии врагов).
+## Плоский массив кругов + мемо на физический такт (враги спрашивают одну и ту же точку).
 func is_peaceful_world(wp: Vector2) -> bool:
-	for island in islands_list:
-		var c: Vector2 = island["pos"] as Vector2
-		var rad: float = float(island.get("radius", 1800.0))
-		var lim: float = rad * 1.5 + 520.0
-		if wp.distance_squared_to(c) > lim * lim:
-			continue
-		if is_peaceful_local(island, wp - c):
-			return true
-	return false
+	var ptick: int = Engine.get_physics_frames()
+	if ptick == _peace_memo_tick and wp == _peace_memo_pos:
+		return _peace_memo_val
+	var res: bool = false
+	var k: int = 0
+	var n: int = _safe_flat.size()
+	var wx: float = wp.x
+	var wy: float = wp.y
+	while k < n:
+		var dx: float = wx - _safe_flat[k]
+		var dy: float = wy - _safe_flat[k + 1]
+		var rr: float = _safe_flat[k + 2]
+		if dx * dx + dy * dy <= rr * rr:
+			res = true
+			break
+		k += 3
+	_peace_memo_tick = ptick
+	_peace_memo_pos = wp
+	_peace_memo_val = res
+	return res
 
 
 func _is_solid_ground(pos: Vector2) -> bool:
-	for island in islands_list:
-		if _in_coast(pos, island):
-			return not _blocked_in_island(pos - (island["pos"] as Vector2), island)
+	var i: int = 0
+	var n: int = _isl_pos.size()
+	while i < n:
+		if _in_coast_i(pos, i):
+			_last_land_idx = i
+			return not _blocked_idx(pos - _isl_pos[i], i)
+		i += 1
 	return false
 
 
@@ -725,17 +854,30 @@ func _on_dock(pos: Vector2, island: Dictionary) -> bool:
 
 
 func is_on_land(pos: Vector2) -> bool:
-	for island in islands_list:
-		if _in_coast(pos, island):
-			return not _blocked_in_island(pos - (island["pos"] as Vector2), island)
-	var pr2: float = 30.0 * 30.0
-	for island in islands_list:
-		var c: Vector2 = island["pos"] as Vector2
-		var r: float = float(island.get("radius", 450.0)) + 210.0
-		if pos.distance_squared_to(c) > r * r:
-			continue
-		if _on_dock(pos, island):
+	var n: int = _isl_pos.size()
+	var li: int = _last_land_idx
+	if li >= 0 and li < n and _in_coast_i(pos, li):
+		if not _blocked_idx(pos - _isl_pos[li], li):
 			return true
+		return false
+	var i: int = 0
+	while i < n:
+		if i != li and _in_coast_i(pos, i):
+			_last_land_idx = i
+			return not _blocked_idx(pos - _isl_pos[i], i)
+		i += 1
+	var px: float = pos.x
+	var py: float = pos.y
+	i = 0
+	while i < n:
+		var rr: float = _isl_rad[i] + 210.0
+		var c: Vector2 = _isl_pos[i]
+		var ddx: float = px - c.x
+		var ddy: float = py - c.y
+		if ddx * ddx + ddy * ddy <= rr * rr:
+			if _on_dock(pos, islands_list[i]):
+				return true
+		i += 1
 	for patch in frozen_patches:
 		var pp: Vector2 = patch["pos"] as Vector2
 		var rad: float = float(patch["radius"])
@@ -748,16 +890,12 @@ func is_modal_open() -> bool:
 	return hud != null and hud.is_modal_open()
 
 
+## Игрок с плодом или в полёте может входить в любую точку (в т.ч. воду),
+## поэтому проверка суши для него вообще не нужна — экономим вызовы is_on_land.
 func can_player_enter(pos: Vector2) -> bool:
-	if is_on_land(pos):
+	if player != null and (player.is_flying() or (player.has_fruit() and not player.in_boat)):
 		return true
-	if player == null:
-		return false
-	if player.is_flying():
-		return true
-	if player.has_fruit() and not player.in_boat:
-		return true
-	return false
+	return is_on_land(pos)
 
 
 func _landing_point(island: Dictionary, local: Vector2) -> Vector2:
@@ -1427,9 +1565,9 @@ func _refresh_compass_target(announce: bool) -> void:
 
 func compass_target_info() -> Dictionary:
 	if compass_island_id != "":
-		for isl in islands_list:
-			if String(isl.get("id", "")) == compass_island_id:
-				return isl
+		var by_id: Dictionary = WorldData.island_by_id(compass_island_id)
+		if not by_id.is_empty():
+			return by_id
 	if player != null and not islands_list.is_empty():
 		return WorldData.compass_target(player.level, islands_list)
 	return {}
@@ -2570,12 +2708,13 @@ func _physics_process(delta: float) -> void:
 func _update_auto_board() -> void:
 	if player == null or player.in_boat:
 		return
-	if is_on_land(player.global_position):
-		return
 	for boat in boats:
 		if not is_instance_valid(boat) or boat.boarded:
 			continue
 		if boat.global_position.distance_squared_to(player.global_position) < 46.0 * 46.0:
+			# Посадка срабатывает только на воде: проверку суши делаем лишь рядом с лодкой.
+			if is_on_land(player.global_position):
+				return
 			player.board_boat(boat)
 			break
 

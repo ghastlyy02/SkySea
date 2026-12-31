@@ -86,6 +86,7 @@ var _c_active_quest: String = "~"
 var _c_in_boat: bool = false
 var _c_dodge: int = -1
 var _c_skill_cd_q: int = -1
+var _c_near_island: String = "~"
 var _c_px: int = -999999
 var _c_py: int = -999999
 var _c_compass_isl: String = "~"
@@ -182,6 +183,7 @@ var loading_t: float = 0.0
 var loading_done: bool = false
 var _menu_anim: Dictionary = {}
 var _slot_tex_cache: Dictionary = {}
+var _overlay: HudOverlay = null
 
 # --- Чат и онлайн ---
 var chat_open: bool = false
@@ -200,6 +202,11 @@ func _ready() -> void:
 	_loading_wave_pts.resize(41)
 	_loading_quad_pts.resize(4)
 	_hotbar_style(false)
+	_overlay = HudOverlay.new()
+	_overlay.name = "Overlay"
+	_overlay.hud = self
+	_overlay.z_index = -1
+	add_child(_overlay)
 	set_process(true)
 	queue_redraw()
 
@@ -748,6 +755,7 @@ func _pointer_down(index: int, pos: Vector2) -> void:
 			pointers[index] = {"pos": pos, "joy": false, "skill": slot_s, "start": pos, "start_ms": Time.get_ticks_msec(), "aiming": true}
 			press_timers[hid] = 0.16
 			game.aim_preview_slot(slot_s, _skill_slot_center(slot_s), pos, false)
+			_redraw_overlay()
 			queue_redraw()
 			return
 		pointers[index] = {"pos": pos, "joy": false, "skill": -1}
@@ -759,6 +767,8 @@ func _pointer_down(index: int, pos: Vector2) -> void:
 		joy_knob = Vector2.ZERO
 		joy_vector = Vector2.ZERO
 		_update_joy(pos)
+		_redraw_overlay()
+		return
 	queue_redraw()
 
 
@@ -770,6 +780,7 @@ func _pointer_move(index: int, pos: Vector2) -> void:
 	pointers[index] = p
 	if bool(p.get("joy", false)) and index == joy_pointer:
 		_update_joy(pos)
+		return
 	elif int(p.get("skill", -1)) >= 0 and game != null:
 		var sl: int = int(p["skill"])
 		var anchor: Vector2 = _skill_slot_center(sl)
@@ -777,7 +788,7 @@ func _pointer_move(index: int, pos: Vector2) -> void:
 		p["aiming"] = true
 		pointers[index] = p
 		game.aim_preview_slot(sl, anchor, pos, canceled)
-	queue_redraw()
+		_redraw_overlay()
 
 
 func _pointer_up(index: int) -> void:
@@ -803,6 +814,7 @@ func _pointer_up(index: int) -> void:
 		else:
 			game.cast_slot_aimed(sl, anchor, end_pos, false)
 	pointers.erase(index)
+	_redraw_overlay()
 	queue_redraw()
 
 
@@ -813,6 +825,13 @@ func _reset_pointers() -> void:
 	joy_knob = Vector2.ZERO
 	if game != null:
 		game.clear_aim_preview()
+	_redraw_overlay()
+
+
+## Перерисовать только лёгкий слой компаса/джойстика/прицела, не весь HUD.
+func _redraw_overlay() -> void:
+	if _overlay != null:
+		_overlay.queue_redraw()
 
 
 func _update_joy(pos: Vector2) -> void:
@@ -828,7 +847,7 @@ func _update_joy(pos: Vector2) -> void:
 		joy_vector = Vector2.ZERO
 	else:
 		joy_vector = off / max_r
-	queue_redraw()
+	_redraw_overlay()
 
 
 func _joy_base() -> Vector2:
@@ -1389,13 +1408,11 @@ func _process(delta: float) -> void:
 	delta = _tick_accum
 	_tick_accum = 0.0
 	var need_redraw: bool = false
+	# Подпись FPS живёт в лёгком слое Overlay и не вызывает перерисовку всего HUD.
 	_fps_timer -= delta
 	if _fps_timer <= 0.0:
 		_fps_timer = FPS_UPDATE_INTERVAL
-		var fps_val: String = "FPS %d" % int(round(Engine.get_frames_per_second()))
-		if fps_val != _fps_text:
-			_fps_text = fps_val
-			need_redraw = true
+		_fps_text = "FPS %d" % int(round(Engine.get_frames_per_second()))
 	if not press_timers.is_empty():
 		need_redraw = true
 		var keys: Array = press_timers.keys()
@@ -1629,40 +1646,12 @@ func _state_changed() -> bool:
 		if skcdq != _c_skill_cd_q:
 			_c_skill_cd_q = skcdq
 			ch = true
-		# Квантованная позиция и компас: обновляем при движении, без ежекадровой перерисовки.
-		var pp: Vector2 = p.global_position
-		var pxq: int = int(round(pp.x / 8.0))
-		var pyq: int = int(round(pp.y / 8.0))
-		if pxq != _c_px:
-			_c_px = pxq
-			ch = true
-		if pyq != _c_py:
-			_c_py = pyq
-			ch = true
-		var cisl: String = ""
-		var cdist: float = 0.0
-		var cd: Vector2 = Vector2.ZERO
-		var isl_t: Dictionary = game.compass_target_info()
-		if not isl_t.is_empty():
-			cisl = String(isl_t.get("id", ""))
-			var to_t: Vector2 = (isl_t.get("pos", Vector2.ZERO) as Vector2) - pp
-			cdist = to_t.length()
-			if cdist > 1.0:
-				cd = to_t / cdist
-		if cisl != _c_compass_isl:
-			_c_compass_isl = cisl
-			ch = true
-		var cdq: int = int(round(cdist / 16.0))
-		if cdq != _c_compass_dist_q:
-			_c_compass_dist_q = cdq
-			ch = true
-		var cdx: int = int(round(cd.x * 8.0))
-		var cdy: int = int(round(cd.y * 8.0))
-		if cdx != _c_compass_dx:
-			_c_compass_dx = cdx
-			ch = true
-		if cdy != _c_compass_dy:
-			_c_compass_dy = cdy
+		# Стрелка компаса и дистанция рисуются лёгким слоем Overlay,
+		# поэтому позиция игрока больше не вызывает перерисовку всего HUD.
+		# Здесь только редкая смена ближайшего острова для плашки названия.
+		var nid: String = game._nearest_island_id(p.global_position)
+		if nid != _c_near_island:
+			_c_near_island = nid
 			ch = true
 		if p.dead != _c_dead:
 			_c_dead = p.dead
@@ -2031,11 +2020,7 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 	var shadow: Color = pal["shadow"] as Color
 	var started: bool = game.game_started
 
-	# --- Левая компактная колонка: компас по уровню, уровень + монеты, 2 кнопки ---
-	_draw_compass(pal)
-	# Крошечная неброская подпись FPS в левом верхнем углу (обновляется 2 раза/с).
-	if _fps_text != "":
-		_label(Vector2(22.0, 25.0), _fps_text, 9, muted)
+	# --- Левая компактная колонка: компас, FPS и джойстик рисует лёгкий слой Overlay ---
 	var col_x: float = 14.0
 	var info_rect: Rect2 = Rect2(col_x, 132.0, 176.0, 40.0)
 	_card(info_rect, card, 8, Color(0.0, 0.0, 0.0, 0.0), 0, shadow, 4, Vector2(0.0, 2.0))
@@ -2053,9 +2038,6 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 
 	if not started:
 		return
-
-	# --- Джойстик ---
-	_draw_joystick(pal, interactive)
 
 	# --- Кинематографичный диалог: нижний хотбар и боевые кнопки скрыты ---
 	if game.dialogue_open:
@@ -2091,9 +2073,7 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 	# --- Подсказка взаимодействия ---
 	if hint != "":
 		_draw_hint(pal, hint, Vector2(sw - 196.0, sh - 293.0))
-
-	# --- Кольцо прицеливания и «Отмена» ---
-	_draw_aim_overlay(pal)
+	# Кольцо прицеливания и «Отмена» рисует лёгкий слой Overlay.
 
 
 func _draw_vital_bars(pal: Dictionary, p: Player) -> void:
