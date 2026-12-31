@@ -557,18 +557,21 @@ func _physics_process(delta: float) -> void:
 			jump_height = 0.0
 			jump_vel = 0.0
 			air_jumps_left = max_air_jumps()
-	var active_fx: bool = velocity.length() > 0.1 or attack_anim > 0.0 or hit_flash > 0.0 or dash_timer > 0.0 or flight_timer > 0.0 or jump_height > 0.0 or combo_window > 0.0
-	_tick_visual(delta, active_fx)
+	# Форсированная перерисовка только на боевых анимациях; ходьба — 20 Гц, покой — 10 Гц.
+	var force_fx: bool = attack_anim > 0.0 or hit_flash > 0.0 or dash_timer > 0.0 or flight_timer > 0.0
+	var moving: bool = velocity.length() > 0.1 or jump_height > 0.0 or combo_window > 0.0
+	_tick_visual(delta, force_fx, moving)
 
 
-## Перерисовка игрока только при смене состояния/анимации, в покое — 10 Гц.
-func _tick_visual(delta: float, force: bool = false) -> void:
+## Перерисовка игрока только при смене состояния/анимации: в покое 10 Гц, в движении 20 Гц.
+func _tick_visual(delta: float, force: bool = false, moving: bool = false) -> void:
 	if force:
 		_redraw_accum = 0.0
 		queue_redraw()
 		return
 	_redraw_accum += delta
-	if _redraw_accum >= 0.1:
+	var interval: float = 0.05 if moving else 0.1
+	if _redraw_accum >= interval:
 		_redraw_accum = 0.0
 		queue_redraw()
 
@@ -967,6 +970,7 @@ func _die() -> void:
 		else:
 			respawn = Vector2(-10400.0, 5600.0)
 	global_position = respawn
+	reset_physics_interpolation()
 	hp = max_hp
 	invuln_timer = 2.2
 	dead = false
@@ -1044,6 +1048,7 @@ func board_boat(boat: Boat) -> void:
 	active_boat = boat
 	boat.boarded = true
 	global_position = boat.global_position
+	reset_physics_interpolation()
 	velocity = Vector2.ZERO
 	queue_redraw()
 	hp = minf(max_hp, hp + 8.0)
@@ -1061,6 +1066,7 @@ func leave_boat(drop_pos: Vector2) -> void:
 	in_boat = false
 	active_boat = null
 	global_position = drop_pos
+	reset_physics_interpolation()
 	velocity = Vector2.ZERO
 	queue_redraw()
 	invuln_timer = maxf(invuln_timer, 0.5)

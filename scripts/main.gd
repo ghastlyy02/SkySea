@@ -152,6 +152,8 @@ func _ready() -> void:
 		camera.ignore_rotation = false
 		camera.position_smoothing_enabled = false
 		camera.process_callback = Camera2D.CAMERA2D_PROCESS_IDLE
+		# Камера ведётся в _process по интерполированной позиции игрока (без тикового дрожания).
+		camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		camera.rotation = 0.0
 		camera.zoom = Vector2(user_zoom, user_zoom)
 		camera.global_position = player.global_position + CAMERA_OFFSET
@@ -483,6 +485,7 @@ func _place_player_after_load() -> void:
 		if not home_isl.is_empty():
 			spawn_island = home_isl
 	player.global_position = spawn_pos
+	player.reset_physics_interpolation()
 	if not spawn_island.is_empty():
 		var sid: String = String(spawn_island.get("id", "start"))
 		spawn_boat(sid, player.active_boat_type, true)
@@ -2061,6 +2064,7 @@ func teleport_to_island(island_id: String) -> void:
 	var r: float = float(island.get("radius", 450.0))
 	var dest: Vector2 = _landing_point(island, dir * r * 0.74)
 	player.global_position = dest
+	player.reset_physics_interpolation()
 	player.velocity = Vector2.ZERO
 	player.water_knockback = 0.0
 	player.invuln_timer = maxf(player.invuln_timer, 1.0)
@@ -2362,6 +2366,7 @@ func _process(delta: float) -> void:
 		if Engine.time_scale < 1.0:
 			Engine.time_scale = 1.0
 	world_time += delta
+	_update_camera(delta)
 	# Предпрогрев островов: ровно один остров за кадр на старте (пока идёт выбор героини).
 	if _prewarm_index < _prewarm_queue.size():
 		var piv: IslandView = _prewarm_queue[_prewarm_index]
@@ -2406,9 +2411,8 @@ func _process(delta: float) -> void:
 			interaction_hint = ""
 
 
-## Камера обновляется строго в физическом такте (60 Гц) вместе с игроком:
-## без двойного сглаживания (position_smoothing_enabled=false, physics_interpolation=true,
-## камера читает интерполированную позицию в IDLE-фазе).
+## Камера ведётся каждый кадр отрисовки по интерполированной позиции игрока:
+## позиция не квантуется 60 Гц-тиками, поэтому движение плавное на 90/120 Гц экранах.
 func _update_camera(delta: float) -> void:
 	if _cam_blend != _cam_blend_target:
 		var step: float = delta / DIALOGUE_BLEND_TIME
@@ -2424,12 +2428,14 @@ func _update_camera(delta: float) -> void:
 	var eased: float = _cam_blend * _cam_blend * (3.0 - 2.0 * _cam_blend)
 	# Камера строго от NPC: фокус между NPC и игроком, zoom 1.65, наклон до 0.035 рад.
 	var dzoom: float = 1.65
-	var cam_target_pos: Vector2 = player.global_position + CAMERA_OFFSET
+	var ppos: Vector2 = player.get_global_transform_interpolated().origin
+	var cam_target_pos: Vector2 = ppos + CAMERA_OFFSET
 	var want_rot: float = 0.0
 	if eased > 0.001 and dialogue_npc != null and is_instance_valid(dialogue_npc):
-		var focus_pos: Vector2 = dialogue_npc.global_position.lerp(player.global_position, 0.24) + Vector2(0.0, 38.0)
+		var npos: Vector2 = dialogue_npc.get_global_transform_interpolated().origin
+		var focus_pos: Vector2 = npos.lerp(ppos, 0.24) + Vector2(0.0, 38.0)
 		cam_target_pos = cam_target_pos.lerp(focus_pos, eased)
-		var to_npc: Vector2 = dialogue_npc.global_position - player.global_position
+		var to_npc: Vector2 = npos - ppos
 		want_rot = clampf(to_npc.x * 0.00035, -0.035, 0.035)
 	camera.global_position = cam_target_pos
 	var eff_zoom: float = lerpf(user_zoom, dzoom, eased)
@@ -2539,7 +2545,6 @@ func _update_enemy_activation() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	_update_camera(delta)
 	if not game_started or is_modal_open() or player == null:
 		return
 	_update_projectiles(delta)
