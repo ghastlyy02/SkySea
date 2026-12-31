@@ -1161,13 +1161,13 @@ func _draw() -> void:
 			elif k == K_RING:
 				col.a = (1.0 - t) * 0.9
 				var r: float = rad * (0.25 + 0.75 * t)
-				draw_arc(pos, r, 0.0, TAU, 36, col, _aux[i] * (1.0 - t * 0.6), true)
+				draw_arc(pos, r, 0.0, TAU, 18, col, _aux[i] * (1.0 - t * 0.6), true)
 			elif k == K_SHOCKWAVE:
 				col.a = (1.0 - t) * 0.72
 				var sr: float = rad * (0.18 + 0.82 * t)
-				draw_arc(pos, sr, 0.0, TAU, 40, col, _aux[i] * (1.0 - t * 0.75), true)
+				draw_arc(pos, sr, 0.0, TAU, 18, col, _aux[i] * (1.0 - t * 0.75), true)
 				var inner: float = sr * 0.72
-				draw_arc(pos, inner, 0.0, TAU, 30, Color(col.r, col.g, col.b, col.a * 0.6), _aux[i] * 0.5 * (1.0 - t * 0.7), true)
+				draw_arc(pos, inner, 0.0, TAU, 18, Color(col.r, col.g, col.b, col.a * 0.6), _aux[i] * 0.5 * (1.0 - t * 0.7), true)
 				draw_circle(pos, rad * 0.16 * (1.0 - t), Color(1.0, 1.0, 1.0, (1.0 - t) * 0.35))
 			elif k == K_SLASH:
 				_draw_crescent_shape(pos, _ang[i], rad, _arc[i], _aux[i], col, 1.0 - t, t)
@@ -1196,8 +1196,8 @@ func _draw() -> void:
 			elif k == K_INSTINCT:
 				col.a = (1.0 - t) * 0.9
 				var ir: float = rad * (0.55 + 0.55 * t)
-				draw_arc(pos, ir, time * 4.0, time * 4.0 + TAU * 0.82, 28, col, _aux[i] * (1.0 - t * 0.5), true)
-				draw_arc(pos, ir * 0.74, -time * 5.0, -time * 5.0 + TAU * 0.64, 22, Color(1.0, 1.0, 1.0, col.a * 0.8), 2.4, true)
+				draw_arc(pos, ir, time * 4.0, time * 4.0 + TAU * 0.82, 18, col, _aux[i] * (1.0 - t * 0.5), true)
+				draw_arc(pos, ir * 0.74, -time * 5.0, -time * 5.0 + TAU * 0.64, 18, Color(1.0, 1.0, 1.0, col.a * 0.8), 2.4, true)
 			elif k == K_AFTERIMAGE:
 				col.a = clampf(_life[i] / _lmax[i], 0.0, 1.0) * 0.42
 				var fdir: Vector2 = _pos2[i]
@@ -1211,15 +1211,15 @@ func _draw() -> void:
 			elif k == K_FRUIT_RING:
 				col.a = (1.0 - t) * 0.85
 				var fr: float = rad * (0.4 + 0.6 * t)
-				draw_arc(pos, fr, _ang[i] + time * 3.0, _ang[i] + time * 3.0 + PI * 1.4, 24, col, 5.0 * (1.0 - t * 0.5), true)
+				draw_arc(pos, fr, _ang[i] + time * 3.0, _ang[i] + time * 3.0 + PI * 1.4, 18, col, 5.0 * (1.0 - t * 0.5), true)
 				draw_arc(pos, fr * 0.7, -time * 4.0, -time * 4.0 + PI * 1.1, 18, Color(1.0, 1.0, 1.0, col.a * 0.7), 2.5, true)
 			elif k == K_COMBO:
 				col.a = clampf((1.0 - t) * 1.15, 0.0, 1.0)
 				var cr: float = rad * (0.35 + 0.65 * t)
 				var rot: float = _ang[i] + t * 1.4
 				draw_circle(pos, cr * 0.24 * (1.0 - t), Color(1.0, 1.0, 1.0, col.a * 0.55))
-				draw_arc(pos, cr, rot, rot + TAU, 28, col, 4.5 * (1.0 - t * 0.55), true)
-				draw_arc(pos, cr * 0.62, -rot, -rot + TAU, 20, Color(col.r, col.g, col.b, col.a * 0.7), 2.4, true)
+				draw_arc(pos, cr, rot, rot + TAU, 18, col, 4.5 * (1.0 - t * 0.55), true)
+				draw_arc(pos, cr * 0.62, -rot, -rot + TAU, 18, Color(col.r, col.g, col.b, col.a * 0.7), 2.4, true)
 				var dx: Vector2 = Vector2(cos(rot), sin(rot)) * cr * 0.88
 				var dy: Vector2 = Vector2(-dx.y, dx.x)
 				draw_line(pos - dx, pos + dx, Color(1.0, 1.0, 0.92, col.a * 0.9), 3.0, true)
@@ -1389,12 +1389,12 @@ func _draw_melee_ring_shape(pos: Vector2, rad: float, col: Color, alpha: float, 
 	var a: float = clampf(alpha, 0.0, 1.0)
 	var r: float = rad * (0.34 + 0.88 * t)
 	if style_v < 0.5:
-		draw_arc(pos, r, 0.0, TAU, 28, Color(col.r, col.g, col.b, a * 0.90), 5.0 * (1.0 - t * 0.55), true)
-		draw_arc(pos, r * 0.72, 0.0, TAU, 22, Color(col.r, col.g, col.b, a * 0.55), 2.4 * (1.0 - t * 0.5), true)
+		draw_arc(pos, r, 0.0, TAU, 18, Color(col.r, col.g, col.b, a * 0.90), 5.0 * (1.0 - t * 0.55), true)
+		draw_arc(pos, r * 0.72, 0.0, TAU, 18, Color(col.r, col.g, col.b, a * 0.55), 2.4 * (1.0 - t * 0.5), true)
 	elif style_v < 1.5:
-		draw_arc(pos, r * 0.86, 0.0, TAU, 24, Color(col.r, col.g, col.b, a * 0.78), 3.4 * (1.0 - t * 0.5), true)
+		draw_arc(pos, r * 0.86, 0.0, TAU, 18, Color(col.r, col.g, col.b, a * 0.78), 3.4 * (1.0 - t * 0.5), true)
 	else:
-		draw_arc(pos, r * 0.62, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, a * 0.88), 2.8 * (1.0 - t * 0.5), true)
+		draw_arc(pos, r * 0.62, 0.0, TAU, 18, Color(1.0, 1.0, 1.0, a * 0.88), 2.8 * (1.0 - t * 0.5), true)
 
 
 ## Двойной кратер давления (3-й удар борьбы / тяжёлые удары).
@@ -1402,8 +1402,8 @@ func _draw_crater_shape(pos: Vector2, rad: float, col: Color, alpha: float, t: f
 	var a: float = clampf(alpha, 0.0, 1.0)
 	var r: float = rad * (0.38 + 0.92 * t)
 	draw_circle(pos, r * 0.42, Color(0.02, 0.03, 0.05, a * 0.22))
-	draw_arc(pos, r, 0.0, TAU, 30, Color(col.r, col.g, col.b, a * 0.88), 6.0 * (1.0 - t * 0.55), true)
-	draw_arc(pos, r * 0.64, 0.0, TAU, 22, Color(1.0, 1.0, 1.0, a * 0.78), 3.0 * (1.0 - t * 0.5), true)
+	draw_arc(pos, r, 0.0, TAU, 18, Color(col.r, col.g, col.b, a * 0.88), 6.0 * (1.0 - t * 0.55), true)
+	draw_arc(pos, r * 0.64, 0.0, TAU, 18, Color(1.0, 1.0, 1.0, a * 0.78), 3.0 * (1.0 - t * 0.5), true)
 	var k: int = 0
 	while k < 6:
 		var ca: float = ang + float(k) * TAU / 6.0 + variant * 0.5
@@ -1546,7 +1546,7 @@ func _draw_fruit_shape(pos: Vector2, rad: float, col: Color, alpha: float, t: fl
 			k9 += 1
 		draw_polyline(_oval_pts, Color(col.r * 1.1, col.g * 1.1, col.b * 1.1, a * 0.62), 2.6, true)
 	else:
-		draw_arc(pos, rad * (0.4 + 0.5 * t), 0.0, TAU, 24, Color(col.r, col.g, col.b, a * 0.8), 4.0, true)
+		draw_arc(pos, rad * (0.4 + 0.5 * t), 0.0, TAU, 18, Color(col.r, col.g, col.b, a * 0.8), 4.0, true)
 
 
 

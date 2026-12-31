@@ -19,6 +19,15 @@ static var _body: Texture2D = null
 static var _hand_l: Texture2D = null
 static var _hand_r: Texture2D = null
 static var _ellipse_pts: PackedVector2Array = PackedVector2Array()
+static var _cols_cache: Dictionary = {}
+const C_EYE_WHITE: Color = Color(0.972549, 0.984314, 1.0, 1.0)
+const C_PUPIL: Color = Color(0.094118, 0.133333, 0.180392, 1.0)
+const C_GLINT: Color = Color(1.0, 1.0, 1.0, 1.0)
+const C_BLUSH: Color = Color(1.0, 0.55, 0.58, 0.35)
+const C_HIT: Color = Color(1.0, 0.619608, 0.619608, 1.0)
+const C_TINT_IZUMI: Color = Color(0.76, 0.88, 1.0, 1.0)
+const C_TINT_AKARI: Color = Color(1.0, 0.82, 0.74, 1.0)
+const C_TINT_HIT: Color = Color(1.0, 0.65, 0.65, 1.0)
 
 
 static func ensure_textures() -> void:
@@ -39,28 +48,36 @@ static func has_textures() -> bool:
 
 
 static func hero_tint(hero_id: String, hit_flash: float = 0.0) -> Color:
-	var c: Color = Color(0.76, 0.88, 1.0, 1.0) if hero_id == "izumi" else Color(1.0, 0.82, 0.74, 1.0)
+	var c: Color = C_TINT_IZUMI if hero_id == "izumi" else C_TINT_AKARI
 	if hit_flash > 0.0:
-		c = c.lerp(Color(1.0, 0.65, 0.65, 1.0), clampf(hit_flash * 5.0, 0.0, 1.0))
+		c = c.lerp(C_TINT_HIT, clampf(hit_flash * 5.0, 0.0, 1.0))
 	return c
 
 
 static func hero_colors(hero_id: String) -> Dictionary:
-	if hero_id == "izumi":
-		return {
+	var hid: String = "akari" if hero_id == "akari" else "izumi"
+	var cached: Dictionary = _cols_cache.get(hid, {}) as Dictionary
+	if not cached.is_empty():
+		return cached
+	var cols: Dictionary = {}
+	if hid == "izumi":
+		cols = {
 			"body": Color("#384B63"),
 			"light": Color("#7CE8FF"),
 			"belly": Color("#EAF3FF"),
 			"accent": Color("#4FC3F7"),
 			"dark": Color("#203044")
 		}
-	return {
-		"body": Color("#FF9A7A"),
-		"light": Color("#FFD0B8"),
-		"belly": Color("#FFF1E4"),
-		"accent": Color("#FF6B5E"),
-		"dark": Color("#8C4638")
-	}
+	else:
+		cols = {
+			"body": Color("#FF9A7A"),
+			"light": Color("#FFD0B8"),
+			"belly": Color("#FFF1E4"),
+			"accent": Color("#FF6B5E"),
+			"dark": Color("#8C4638")
+		}
+	_cols_cache[hid] = cols
+	return cols
 
 
 static func _ellipse(canvas: CanvasItem, center: Vector2, rx: float, ry: float, color: Color) -> void:
@@ -72,11 +89,18 @@ static func _ellipse(canvas: CanvasItem, center: Vector2, rx: float, ry: float, 
 	canvas.draw_colored_polygon(_ellipse_pts, color)
 
 
+static var _box_cache: Dictionary = {}
+
+
 static func _box(canvas: CanvasItem, rect: Rect2, radius: int, color: Color) -> void:
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = color
-	sb.set_corner_radius_all(radius)
-	sb.set_border_width_all(0)
+	var key: int = color.to_rgba32() * 131 + radius
+	var sb: StyleBoxFlat = _box_cache.get(key, null) as StyleBoxFlat
+	if sb == null:
+		sb = StyleBoxFlat.new()
+		sb.bg_color = color
+		sb.set_corner_radius_all(radius)
+		sb.set_border_width_all(0)
+		_box_cache[key] = sb
 	canvas.draw_style_box(sb, rect)
 
 
@@ -162,7 +186,7 @@ static func draw_chubrik(canvas: CanvasItem, base: Vector2, sc: float, hero_id: 
 		var light_col: Color = cols["light"] as Color
 		var dark_col: Color = cols["dark"] as Color
 		if hit_flash > 0.0:
-			body_col = body_col.lerp(Color("#FF9E9E"), clampf(hit_flash * 4.0, 0.0, 1.0))
+			body_col = body_col.lerp(C_HIT, clampf(hit_flash * 4.0, 0.0, 1.0))
 		var cx: float = base.x
 		var cy: float = base.y - body_h * 0.48
 		# Пуховые комочки по контуру.
@@ -184,13 +208,13 @@ static func draw_chubrik(canvas: CanvasItem, base: Vector2, sc: float, hero_id: 
 		for side_i in range(2):
 			var ex: float = cx + (-eye_dx if side_i == 0 else eye_dx)
 			canvas.draw_circle(Vector2(ex, eye_y), eye_r * 1.12, dark_col)
-			canvas.draw_circle(Vector2(ex, eye_y), eye_r, Color("#F8FBFF"))
-			canvas.draw_circle(Vector2(ex + px, eye_y + py), eye_r * 0.52, Color("#18222E"))
-			canvas.draw_circle(Vector2(ex + px - eye_r * 0.16, eye_y + py - eye_r * 0.18), eye_r * 0.18, Color("#FFFFFF"))
+			canvas.draw_circle(Vector2(ex, eye_y), eye_r, C_EYE_WHITE)
+			canvas.draw_circle(Vector2(ex + px, eye_y + py), eye_r * 0.52, C_PUPIL)
+			canvas.draw_circle(Vector2(ex + px - eye_r * 0.16, eye_y + py - eye_r * 0.18), eye_r * 0.18, C_GLINT)
 		# Беззубая улыбка и румянец.
 		canvas.draw_arc(Vector2(cx, cy + body_h * 0.06), body_w * 0.15, 0.22, PI - 0.22, 12, dark_col, 2.2 * sc, true)
-		canvas.draw_circle(Vector2(cx - body_w * 0.33, cy + body_h * 0.04), body_w * 0.055, Color(1.0, 0.55, 0.58, 0.35))
-		canvas.draw_circle(Vector2(cx + body_w * 0.33, cy + body_h * 0.04), body_w * 0.055, Color(1.0, 0.55, 0.58, 0.35))
+		canvas.draw_circle(Vector2(cx - body_w * 0.33, cy + body_h * 0.04), body_w * 0.055, C_BLUSH)
+		canvas.draw_circle(Vector2(cx + body_w * 0.33, cy + body_h * 0.04), body_w * 0.055, C_BLUSH)
 		# Маленькие лапки-подпорки.
 		_ellipse(canvas, Vector2(cx - body_w * 0.18, base.y - body_h * 0.03), body_w * 0.13, body_h * 0.07, dark_col)
 		_ellipse(canvas, Vector2(cx + body_w * 0.18, base.y - body_h * 0.03), body_w * 0.13, body_h * 0.07, dark_col)

@@ -7,12 +7,16 @@ const SAVE_PATH := "user://save.json"
 const AUTOSAVE_INTERVAL := 20.0
 const ENEMY_NEAR_DIST := 1100.0
 const ENEMY_ACTIVE_DIST := 1650.0
-const ENEMY_LOD_INTERVAL := 0.1
+const ENEMY_LOD_INTERVAL := 0.25
 const ISLAND_VISIBLE_DIST := 4600.0
 const ISLAND_FADE_FULL_DIST := 3600.0
 const ISLAND_HIDE_DIST := 4650.0
-const DECOR_ON_DIST := 1580.0
-const DECOR_OFF_DIST := 1650.0
+const DECOR_ON_DIST := 1560.0
+const DECOR_OFF_DIST := 1600.0
+const SUMMON_SLEEP_DIST := 1600.0
+const ICE_BASE_COL := Color(0.839216, 0.956863, 1.0, 1.0)
+const ICE_CORE_COL := Color(0.956863, 0.988235, 1.0, 1.0)
+const ICE_CRACK_COL := Color(0.498039, 0.796078, 0.913725, 1.0)
 const KILL_RESPAWN_DELAY := 25.0
 const CAMERA_OFFSET := Vector2(0.0, -26.0)
 const SPAWN_CLEAR_DIST := 260.0
@@ -92,6 +96,7 @@ var dialogue_line: String = ""
 # --- Мировой прицел способностей ---
 var aim_preview: AimPreview = null
 var _pickup_sb: StyleBoxFlat = null
+var _pickup_tw_cache: Dictionary = {}
 var _ellipse_buf: PackedVector2Array = PackedVector2Array()
 
 
@@ -145,10 +150,11 @@ func _ready() -> void:
 			hud.open_modal("auth")
 	if camera != null:
 		camera.ignore_rotation = false
+		camera.position_smoothing_enabled = false
+		camera.process_callback = Camera2D.CAMERA2D_PROCESS_IDLE
 		camera.rotation = 0.0
 		camera.zoom = Vector2(user_zoom, user_zoom)
 		camera.global_position = player.global_position + CAMERA_OFFSET
-		camera.reset_smoothing()
 	_update_enemy_activation()
 
 
@@ -2378,57 +2384,9 @@ func _process(delta: float) -> void:
 			var ld2: float = dialogue_npc.global_position.distance_squared_to(player.global_position)
 			if ld2 > DIALOGUE_LEAVE_DIST * DIALOGUE_LEAVE_DIST:
 				end_dialogue()
-	if _cam_blend != _cam_blend_target:
-		var step: float = delta / DIALOGUE_BLEND_TIME
-		if _cam_blend < _cam_blend_target:
-			_cam_blend = minf(_cam_blend_target, _cam_blend + step)
-		else:
-			_cam_blend = maxf(_cam_blend_target, _cam_blend - step)
-	if player != null and camera != null:
-		target_zoom = clampf(target_zoom, ZOOM_MIN, ZOOM_MAX)
-		if not dialogue_open:
-			user_zoom = target_zoom
-		var eased: float = _cam_blend * _cam_blend * (3.0 - 2.0 * _cam_blend)
-		# Камера строго от NPC: фокус между NPC и игроком, zoom 1.65, наклон до 0.035 рад.
-		var dzoom: float = 1.65
-		var cam_target_pos: Vector2 = player.global_position + CAMERA_OFFSET
-		var want_rot: float = 0.0
-		if eased > 0.001 and dialogue_npc != null and is_instance_valid(dialogue_npc):
-			var focus_pos: Vector2 = dialogue_npc.global_position.lerp(player.global_position, 0.24) + Vector2(0.0, 38.0)
-			cam_target_pos = cam_target_pos.lerp(focus_pos, eased)
-			var to_npc: Vector2 = dialogue_npc.global_position - player.global_position
-			want_rot = clampf(to_npc.x * 0.00035, -0.035, 0.035)
-		camera.global_position = cam_target_pos
-		var eff_zoom: float = lerpf(user_zoom, dzoom, eased)
-		var cur_z: float = camera.zoom.x
-		var new_z: float = lerpf(cur_z, eff_zoom, 1.0 - exp(-10.0 * delta))
-		if absf(new_z - eff_zoom) < 0.0005:
-			new_z = eff_zoom
-		camera.zoom = Vector2(new_z, new_z)
-		var new_rot: float = lerp_angle(camera.rotation, want_rot * eased, 1.0 - exp(-8.0 * delta))
-		if absf(new_rot) < 0.0003:
-			new_rot = 0.0
-		camera.rotation = new_rot
-		if shake_timer > 0.0:
-			shake_timer = maxf(0.0, shake_timer - delta)
-			var sk: float = clampf(shake_timer / maxf(shake_duration, 0.01), 0.0, 1.0)
-			camera.offset = Vector2(sin(world_time * 147.0), cos(world_time * 131.0)) * shake_strength * sk
-			if shake_timer <= 0.0:
-				shake_strength = 0.0
-				camera.offset = Vector2.ZERO
-		elif camera.offset != Vector2.ZERO:
-			camera.offset = Vector2.ZERO
 	if player != null and player.level != _compass_level:
 		_compass_level = player.level
 		_refresh_compass_target(true)
-	# Плавный fade-in/out островов по расстоянию до камеры (лог. радиус 4600 px).
-	if not _vis_islands.is_empty():
-		var cam_pos_f: Vector2 = camera.global_position if camera != null else (player.global_position if player != null else Vector2.ZERO)
-		for iv in _vis_islands:
-			if not is_instance_valid(iv) or not iv.visible:
-				continue
-			var idist: float = iv.global_position.distance_to(cam_pos_f)
-			iv.modulate.a = clampf(inverse_lerp(ISLAND_VISIBLE_DIST, ISLAND_FADE_FULL_DIST, idist), 0.0, 1.0)
 	# Слой main рисует только динамику (пятна льда и подбираемые плоды),
 	# поэтому перерисовываем его лишь при наличии активных пятен.
 	redraw_timer -= delta
@@ -2446,6 +2404,53 @@ func _process(delta: float) -> void:
 			interaction_hint = String(_find_interaction().get("hint", ""))
 		else:
 			interaction_hint = ""
+
+
+## Камера обновляется строго в физическом такте (60 Гц) вместе с игроком:
+## без двойного сглаживания (position_smoothing_enabled=false, physics_interpolation=true,
+## камера читает интерполированную позицию в IDLE-фазе).
+func _update_camera(delta: float) -> void:
+	if _cam_blend != _cam_blend_target:
+		var step: float = delta / DIALOGUE_BLEND_TIME
+		if _cam_blend < _cam_blend_target:
+			_cam_blend = minf(_cam_blend_target, _cam_blend + step)
+		else:
+			_cam_blend = maxf(_cam_blend_target, _cam_blend - step)
+	if player == null or camera == null:
+		return
+	target_zoom = clampf(target_zoom, ZOOM_MIN, ZOOM_MAX)
+	if not dialogue_open:
+		user_zoom = target_zoom
+	var eased: float = _cam_blend * _cam_blend * (3.0 - 2.0 * _cam_blend)
+	# Камера строго от NPC: фокус между NPC и игроком, zoom 1.65, наклон до 0.035 рад.
+	var dzoom: float = 1.65
+	var cam_target_pos: Vector2 = player.global_position + CAMERA_OFFSET
+	var want_rot: float = 0.0
+	if eased > 0.001 and dialogue_npc != null and is_instance_valid(dialogue_npc):
+		var focus_pos: Vector2 = dialogue_npc.global_position.lerp(player.global_position, 0.24) + Vector2(0.0, 38.0)
+		cam_target_pos = cam_target_pos.lerp(focus_pos, eased)
+		var to_npc: Vector2 = dialogue_npc.global_position - player.global_position
+		want_rot = clampf(to_npc.x * 0.00035, -0.035, 0.035)
+	camera.global_position = cam_target_pos
+	var eff_zoom: float = lerpf(user_zoom, dzoom, eased)
+	var cur_z: float = camera.zoom.x
+	var new_z: float = lerpf(cur_z, eff_zoom, 1.0 - exp(-10.0 * delta))
+	if absf(new_z - eff_zoom) < 0.0005:
+		new_z = eff_zoom
+	camera.zoom = Vector2(new_z, new_z)
+	var new_rot: float = lerp_angle(camera.rotation, want_rot * eased, 1.0 - exp(-8.0 * delta))
+	if absf(new_rot) < 0.0003:
+		new_rot = 0.0
+	camera.rotation = new_rot
+	if shake_timer > 0.0:
+		shake_timer = maxf(0.0, shake_timer - delta)
+		var sk: float = clampf(shake_timer / maxf(shake_duration, 0.01), 0.0, 1.0)
+		camera.offset = Vector2(sin(world_time * 147.0), cos(world_time * 131.0)) * shake_strength * sk
+		if shake_timer <= 0.0:
+			shake_strength = 0.0
+			camera.offset = Vector2.ZERO
+	elif camera.offset != Vector2.ZERO:
+		camera.offset = Vector2.ZERO
 
 
 func _update_enemy_activation() -> void:
@@ -2525,9 +2530,16 @@ func _update_enemy_activation() -> void:
 		elif not show_isl:
 			iv.modulate.a = 0.0
 			iv.set_near_active(false)
+	# Плавный fade видимых островов по расстоянию (пересчёт 4 раза/с вместо каждого кадра).
+	for iv in _vis_islands:
+		if not is_instance_valid(iv) or not iv.visible:
+			continue
+		var idist: float = sqrt(iv.global_position.distance_squared_to(cam_pos))
+		iv.modulate.a = clampf(inverse_lerp(ISLAND_VISIBLE_DIST, ISLAND_FADE_FULL_DIST, idist), 0.0, 1.0)
 
 
 func _physics_process(delta: float) -> void:
+	_update_camera(delta)
 	if not game_started or is_modal_open() or player == null:
 		return
 	_update_projectiles(delta)
@@ -3081,13 +3093,13 @@ func _draw() -> void:
 			continue
 		var pr: float = float(patch["radius"])
 		var life_ratio: float = clampf(float(patch["life"]) / float(patch["life_max"]), 0.0, 1.0)
-		var ice_col: Color = Color("#D6F4FF")
+		var ice_col: Color = ICE_BASE_COL
 		ice_col.a = 0.5 + 0.38 * minf(1.0, life_ratio * 3.0)
-		_draw_ellipse_poly(pp, pr, pr * 0.72, ice_col, 18)
-		var core: Color = Color("#F4FCFF")
+		_draw_ellipse_poly(pp, pr, pr * 0.72, ice_col, 12)
+		var core: Color = ICE_CORE_COL
 		core.a = 0.85
-		_draw_ellipse_poly(pp + Vector2(-pr * 0.12, -pr * 0.1), pr * 0.56, pr * 0.38, core, 16)
-		var crack: Color = Color("#7FCBE9")
+		_draw_ellipse_poly(pp + Vector2(-pr * 0.12, -pr * 0.1), pr * 0.56, pr * 0.38, core, 12)
+		var crack: Color = ICE_CRACK_COL
 		crack.a = 0.75
 		draw_line(pp + Vector2(-pr * 0.5, 0.0), pp + Vector2(pr * 0.15, pr * 0.1), crack, 2.0, true)
 		draw_line(pp + Vector2(pr * 0.15, pr * 0.1), pp + Vector2(pr * 0.46, -pr * 0.16), crack, 2.0, true)
@@ -3111,7 +3123,10 @@ func _draw_pickup(pk: Dictionary) -> void:
 	FruitVisuals.draw_fruit_icon(self, fid, pos + Vector2(0.0, -10.0 + bob), 56.0, world_time + phase)
 	var label: String = String(fd.get("name", "Плод"))
 	var f: Font = ThemeDB.fallback_font
-	var tw: float = f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x + 22.0
+	var tw: float = float(_pickup_tw_cache.get(fid, 0.0))
+	if tw <= 0.0:
+		tw = f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x + 22.0
+		_pickup_tw_cache[fid] = tw
 	var box_rect: Rect2 = Rect2(pos.x - tw * 0.5, pos.y - 74.0 + bob, tw, 24.0)
 	if _pickup_sb != null:
 		_pickup_sb.bg_color = pal["card"] as Color

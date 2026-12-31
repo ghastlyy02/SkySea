@@ -114,7 +114,7 @@ func _draw() -> void:
 		draw_line(Vector2(-12, 2 + bob), Vector2(-19, 9 + bob), Color("#F2B84B"), 3.0, true)
 		draw_line(Vector2(12, 2 + bob), Vector2(19, 9 + bob), Color("#F2B84B"), 3.0, true)
 	elif role == "home_point":
-		draw_arc(Vector2(0, 2 + bob), 26.0, 0.0, TAU, 24, Color("#8CCBFF"), 4.0, true)
+		draw_arc(Vector2(0, 2 + bob), 26.0, 0.0, TAU, 14, Color("#8CCBFF"), 4.0, true)
 		draw_circle(Vector2(0, 2 + bob), 9.0, Color("#FFFFFF"))
 		draw_circle(Vector2(0, -26 + bob), 5.0, Color("#8CCBFF"))
 	elif role in ["quest", "arena"]:

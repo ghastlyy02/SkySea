@@ -1220,14 +1220,14 @@ func _draw() -> void:
 		var glow: Color = Color("#FFE680")
 		glow.a = 0.30
 		draw_circle(Vector2(0.0, body_y), 42.0, glow)
-		draw_arc(Vector2(0.0, body_y), 36.0, 0.0, TAU, 24, Color("#FFE680"), 3.0, true)
+		draw_arc(Vector2(0.0, body_y), 36.0, 0.0, TAU, 16, Color("#FFE680"), 3.0, true)
 		_poly3(Vector2(-8, body_y - 2), Vector2(-48, body_y - 22), Vector2(-26, body_y + 3), Color("#FFF2B8"))
 		_poly3(Vector2(8, body_y - 2), Vector2(48, body_y - 22), Vector2(26, body_y + 3), Color("#FFF2B8"))
 	if aura_active and bool(techniques.get("aura", false)):
 		var aura_col: Color = Color("#7D51D6")
 		aura_col.a = 0.28 + 0.08 * sin(bob_time * 4.0)
 		draw_circle(Vector2(0.0, body_y), 34.0, aura_col)
-		draw_arc(Vector2(0.0, body_y), 40.0, 0.0, TAU, 26, Color(0.12, 0.08, 0.20, 0.55), 5.0, true)
+		draw_arc(Vector2(0.0, body_y), 40.0, 0.0, TAU, 16, Color(0.12, 0.08, 0.20, 0.55), 5.0, true)
 	# Чубрик: тело рисуется всегда, руки — только в слоте [1] «Борьба».
 	var mode: String = active_kind()
 	var atk_total: float = 0.30 if (mode == "fruit_eaten" and current_fruit == "ice") else (0.32 if mode == "sword" else 0.27)
@@ -1308,7 +1308,7 @@ func _draw() -> void:
 			col = Color("#B08CFF")
 		col.a = clampf(attack_anim * 3.2, 0.0, 0.9)
 		var radius: float = 55.0 + progress * 42.0
-		draw_arc(Vector2(0.0, body_y), radius, facing.angle() - 1.1, facing.angle() + 1.1, 20, col, 7.0, true)
+		draw_arc(Vector2(0.0, body_y), radius, facing.angle() - 1.1, facing.angle() + 1.1, 14, col, 7.0, true)
 func _draw_trident(hand: Vector2, fwd: Vector2, side: Vector2, shaft_len: float, col_a: Color, col_b: Color) -> void:
 	# Древко и трёхзубая кристальная головка.
 	var glow: Color = col_a

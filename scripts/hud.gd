@@ -6,7 +6,8 @@ extends Control
 ## учитель, крутильщик плодов, портал, оружейник, магазин плодов, квесты).
 
 const MOUSE_POINTER := 1000
-const HUD_STATE_CHECK_INTERVAL := 0.1
+const HUD_STATE_CHECK_INTERVAL := 0.125
+const FPS_UPDATE_INTERVAL := 0.5
 const SKILL_KEYS := ["Z", "X", "C"]
 const FRUIT_PAGE_SIZE := 6
 const CELL_W := 118.0
@@ -22,7 +23,102 @@ var modal_npc: String = ""
 var fruit_page: int = 0
 var _state_check_timer: float = 0.0
 var _tick_accum: float = 0.0
-var _last_state_sig: String = ""
+var _force_state_check: bool = true
+var _fps_timer: float = 0.0
+var _fps_text: String = ""
+# Кэш параметров для dirty-проверки HUD без форматирования строк в _process().
+var _c_modal_kind: String = "~"
+var _c_modal_island: String = "~"
+var _c_modal_npc: String = "~"
+var _c_fruit_page: int = -1
+var _c_spin_state: String = "~"
+var _c_spin_id: String = "~"
+var _c_joy_active: bool = false
+var _c_held_menu: bool = false
+var _c_hotbar_more: bool = false
+var _c_active_slot_ptr: int = -1
+var _c_inv_tab: String = "~"
+var _c_inv_filter: String = "~"
+var _c_inv_search: String = "~"
+var _c_inv_search_focus: bool = false
+var _c_inv_sel: String = "~"
+var _c_inv_panel_q: int = -1
+var _c_game_started: bool = false
+var _c_hint: String = "~"
+var _c_compass_id: String = "~"
+var _c_quest_id: String = "~"
+var _c_quest_island: String = "~"
+var _c_quest_prog: int = -1
+var _c_quest_target: int = -1
+var _c_completed: Array = []
+var _c_dialogue_open: bool = false
+var _c_dialogue_role: String = "~"
+var _c_dialogue_name: String = "~"
+var _c_dialogue_line: String = "~"
+var _c_has_player: bool = false
+var _c_level: int = -1
+var _c_hp_q: int = -1
+var _c_max_hp_q: int = -1
+var _c_coins: int = -1
+var _c_xp: int = -1
+var _c_xp_next: int = -1
+var _c_faction: String = "~"
+var _c_hero: String = "~"
+var _c_stat_points: int = -1
+var _c_stats: Dictionary = {}
+var _c_cur_fruit: String = "~"
+var _c_eaten_fruit: String = "~"
+var _c_held_fruit: String = "~"
+var _c_active_slot: int = -1
+var _c_equipped_sword: String = "~"
+var _c_owned_swords: Array = []
+var _c_sword_mastery_q: int = -1
+var _c_sword_cd_q: int = -1
+var _c_fruit_mastery: Dictionary = {}
+var _c_fruit_inv: Array = []
+var _c_owned_boats: Array = []
+var _c_active_boat: String = "~"
+var _c_techniques: Dictionary = {}
+var _c_aura: bool = false
+var _c_instinct: bool = false
+var _c_weapon_level: int = -1
+var _c_active_quest: String = "~"
+var _c_in_boat: bool = false
+var _c_dodge: int = -1
+var _c_skill_cd_q: int = -1
+var _c_px: int = -999999
+var _c_py: int = -999999
+var _c_compass_isl: String = "~"
+var _c_compass_dist_q: int = -999999
+var _c_compass_dx: int = -999999
+var _c_compass_dy: int = -999999
+var _c_dead: bool = false
+var _c_auth_mode: String = "~"
+var _c_auth_focus: String = "~"
+var _c_auth_show_pass: bool = false
+var _c_auth_error: String = "~"
+var _c_loading_q: int = -1
+var _c_chat_open: bool = false
+var _c_chat_tab: String = "~"
+var _c_chat_input: String = "~"
+var _c_chat_focus: bool = false
+var _c_online_focus: String = "~"
+var _c_online_msg: String = "~"
+var _c_online_empty: bool = false
+var _c_net_pvp: bool = false
+var _c_net_pvp_cd: int = -1
+var _c_net_combat: int = -1
+var _c_net_bounty: int = -1
+var _c_net_honor: int = -1
+var _c_duel_wins: int = -1
+var _c_net_online: bool = false
+var _c_net_room: String = "~"
+var _c_net_chat_n: int = -1
+var _c_net_rivals_n: int = -1
+var _c_net_time_q: int = -1
+# Кэш StyleBoxFlat и буфер эллипса: без новых аллокаций в _draw().
+var _sb_cache: Dictionary = {}
+var _ellipse_pts: PackedVector2Array = PackedVector2Array()
 
 # --- Гача-барабан ---
 var spin_state: String = "idle"
@@ -103,6 +199,7 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_loading_wave_pts.resize(41)
 	_loading_quad_pts.resize(4)
+	_hotbar_style(false)
 	set_process(true)
 	queue_redraw()
 
@@ -110,7 +207,7 @@ func _ready() -> void:
 func bind_game(main_ref: SkySeaMain) -> void:
 	game = main_ref
 	fruit_page = 0
-	_last_state_sig = ""
+	_force_state_check = true
 	queue_redraw()
 
 
@@ -549,7 +646,7 @@ func _skill_slot_center(slot: int) -> Vector2:
 
 
 func _active_skill_pointer_slot() -> int:
-	for key in pointers.keys():
+	for key in pointers:
 		var pd: Dictionary = pointers[key] as Dictionary
 		var sl: int = int(pd.get("skill", -1))
 		if sl >= 0:
@@ -1272,22 +1369,33 @@ func _process(delta: float) -> void:
 					_menu_anim.erase(mk)
 				else:
 					_menu_anim[mk] = mv
-	# Экран загрузки: шаги 1/3..3/3 и полоса прогресса.
-	if modal_kind == "loading":
+	# Экран загрузки: шаги 1/3..3/3 и полоса прогресса (перерисовка только пока идёт загрузка).
+	if modal_kind == "loading" and not loading_done:
 		queue_redraw()
-		if not loading_done:
-			loading_t = minf(1.0, loading_t + delta / 2.4)
-			if loading_t >= 1.0:
-				loading_done = true
-				if game != null:
-					game.finish_loading()
-	# HUD и компас обновляются по таймеру 10 Гц, а не каждый кадр.
+		loading_t = minf(1.0, loading_t + delta / 2.4)
+		if loading_t >= 1.0:
+			loading_done = true
+			if game != null:
+				game.finish_loading()
+			queue_redraw()
+	# Гача-барабан: плавное вращение и доводка только в открытом модальном окне.
+	if modal_kind == "spinner" and (spin_state == "spinning" or (spin_state == "result" and land_t < 1.0)):
+		_update_spinner(delta)
+		queue_redraw()
+	# HUD, компас, HP/энергия, монеты: dirty-проверка без строк не чаще 8 раз/с.
 	_tick_accum += delta
 	if _tick_accum < HUD_STATE_CHECK_INTERVAL:
 		return
 	delta = _tick_accum
 	_tick_accum = 0.0
 	var need_redraw: bool = false
+	_fps_timer -= delta
+	if _fps_timer <= 0.0:
+		_fps_timer = FPS_UPDATE_INTERVAL
+		var fps_val: String = "FPS %d" % int(round(Engine.get_frames_per_second()))
+		if fps_val != _fps_text:
+			_fps_text = fps_val
+			need_redraw = true
 	if not press_timers.is_empty():
 		need_redraw = true
 		var keys: Array = press_timers.keys()
@@ -1308,127 +1416,334 @@ func _process(delta: float) -> void:
 			else:
 				toasts[i] = item
 			i -= 1
-	if modal_kind == "spinner":
-		need_redraw = true
-		if spin_state == "spinning" or (spin_state == "result" and land_t < 1.0):
-			_update_spinner(delta)
 	if held_menu_open and (game == null or game.player == null or game.player.held_fruit_id == ""):
 		held_menu_open = false
 		need_redraw = true
 	if hotbar_more_open and (game == null or game.player == null or game.player.slot_count() <= 3):
 		_set_hotbar_more(false)
 		need_redraw = true
-	_state_check_timer -= delta
-	if _state_check_timer <= 0.0:
-		_state_check_timer = HUD_STATE_CHECK_INTERVAL
-		var sig: String = _hud_state_signature()
-		if sig != _last_state_sig:
-			_last_state_sig = sig
-			need_redraw = true
+	if _state_changed() or _force_state_check:
+		_force_state_check = false
+		need_redraw = true
 	if need_redraw:
 		queue_redraw()
 
 
-func _hud_state_signature() -> String:
-	var parts: PackedStringArray = PackedStringArray()
-	parts.append(modal_kind)
-	parts.append(modal_island)
-	parts.append(modal_npc)
-	parts.append(str(fruit_page))
-	parts.append(spin_state)
-	parts.append(str(spin_result.get("id", "")))
-	parts.append(str(joy_pointer != -1))
-	parts.append(str(held_menu_open))
-	parts.append(str(hotbar_more_open))
-	parts.append(str(_active_skill_pointer_slot()))
-	parts.append(inv_tab)
-	parts.append(inv_filter)
-	parts.append(inv_search)
-	parts.append(str(inv_search_focus))
-	parts.append(inv_sel)
-	parts.append(str(int(round(inv_panel_t * 20.0))))
-	if game != null:
-		parts.append(str(game.game_started))
-		parts.append(game.interaction_hint)
-		parts.append(game.compass_island_id)
-		parts.append(game.active_quest_id)
-		parts.append(game.active_quest_island)
-		parts.append(str(game.quest_progress))
-		parts.append(str(game.quest_target))
-		parts.append(str(game.completed_quests))
-		parts.append(str(game.dialogue_open))
-		parts.append(game.dialogue_role)
-		parts.append(game.dialogue_name)
-		parts.append(game.dialogue_line)
-		var p: Player = game.player
-		if p != null:
-			parts.append(str(p.level))
-			parts.append(str(int(ceil(p.hp))))
-			parts.append(str(int(round(p.max_hp))))
-			parts.append(str(p.coins))
-			parts.append(str(int(p.xp)))
-			parts.append(str(p.xp_to_next()))
-			parts.append(p.faction)
-			parts.append(p.selected_hero)
-			parts.append(str(p.stat_points))
-			parts.append(str(p.stats))
-			parts.append(p.current_fruit)
-			parts.append(p.eaten_fruit_id)
-			parts.append(p.held_fruit_id)
-			parts.append(str(p.active_slot))
-			parts.append(p.equipped_sword)
-			parts.append(str(p.owned_swords))
-			parts.append(str(int(round(p.sword_mastery))))
-			parts.append(str(p.sword_skill_cd))
-			parts.append(str(p.fruit_mastery))
-			parts.append(str(p.fruit_inventory))
-			parts.append(str(p.owned_boats))
-			parts.append(str(p.active_boat_type))
-			parts.append(str(p.techniques))
-			parts.append(str(p.aura_active))
-			parts.append(str(p.instinct_active))
-			parts.append(str(p.weapon_level))
-			parts.append(p.active_quest)
-			parts.append(str(p.in_boat))
-			parts.append(str(p.dodge_charges))
-			parts.append(str(p.skill_cd))
-			# Квантованная позиция и компас: обновляем при движении, без ежекадровой перерисовки.
-			var pp: Vector2 = p.global_position
-			parts.append(str(int(round(pp.x / 8.0))))
-			parts.append(str(int(round(pp.y / 8.0))))
-			var ci: Dictionary = _compass_info()
-			parts.append(str(ci.get("island_id", "")))
-			parts.append(str(int(round(float(ci.get("dist", 0.0)) / 16.0))))
-			var cd: Vector2 = ci.get("dir", Vector2.ZERO) as Vector2
-			parts.append(str(int(round(cd.x * 8.0))))
-			parts.append(str(int(round(cd.y * 8.0))))
-			parts.append(str(p.dead))
-		parts.append(auth_mode)
-		parts.append(auth_focus)
-		parts.append(str(auth_show_pass))
-		parts.append(auth_error)
-		parts.append(str(int(loading_t * 30.0)))
-		parts.append(str(chat_open))
-		parts.append(chat_tab)
-		parts.append(chat_input)
-		parts.append(str(chat_focus))
-		parts.append(online_focus)
-		parts.append(online_msg)
-		parts.append(str(online_code.is_empty()))
-		var net: NetManager = game.net
-		if net != null:
-			parts.append(str(net.player_pvp_active))
-			parts.append(str(int(ceil(net.player_pvp_countdown * 2.0))))
-			parts.append(str(int(ceil(net.combat_time_left * 2.0))))
-			parts.append(str(net.bounty))
-			parts.append(str(net.honor))
-			parts.append(str(net.duel_wins))
-			parts.append(str(net.online))
-			parts.append(str(net.room_code))
-			parts.append(str(net.chat_lines.size()))
-			parts.append(str(net.rating_entries("bounty").size()))
-			parts.append(str(int(net.time * 4.0)))
-	return "|".join(parts)
+## Dirty-проверка HUD без создания строк/массивов в _process():
+## сравнивает изменившиеся значения с кэшем и обновляет только при отличии.
+func _state_changed() -> bool:
+	var ch: bool = false
+	if modal_kind != _c_modal_kind:
+		_c_modal_kind = modal_kind
+		ch = true
+	if modal_island != _c_modal_island:
+		_c_modal_island = modal_island
+		ch = true
+	if modal_npc != _c_modal_npc:
+		_c_modal_npc = modal_npc
+		ch = true
+	if fruit_page != _c_fruit_page:
+		_c_fruit_page = fruit_page
+		ch = true
+	if spin_state != _c_spin_state:
+		_c_spin_state = spin_state
+		ch = true
+	var sid: String = String(spin_result.get("id", ""))
+	if sid != _c_spin_id:
+		_c_spin_id = sid
+		ch = true
+	var joy_active: bool = joy_pointer != -1
+	if joy_active != _c_joy_active:
+		_c_joy_active = joy_active
+		ch = true
+	if held_menu_open != _c_held_menu:
+		_c_held_menu = held_menu_open
+		ch = true
+	if hotbar_more_open != _c_hotbar_more:
+		_c_hotbar_more = hotbar_more_open
+		ch = true
+	var aslot: int = _active_skill_pointer_slot()
+	if aslot != _c_active_slot_ptr:
+		_c_active_slot_ptr = aslot
+		ch = true
+	if inv_tab != _c_inv_tab:
+		_c_inv_tab = inv_tab
+		ch = true
+	if inv_filter != _c_inv_filter:
+		_c_inv_filter = inv_filter
+		ch = true
+	if inv_search != _c_inv_search:
+		_c_inv_search = inv_search
+		ch = true
+	if inv_search_focus != _c_inv_search_focus:
+		_c_inv_search_focus = inv_search_focus
+		ch = true
+	if inv_sel != _c_inv_sel:
+		_c_inv_sel = inv_sel
+		ch = true
+	var inv_q: int = int(round(inv_panel_t * 20.0))
+	if inv_q != _c_inv_panel_q:
+		_c_inv_panel_q = inv_q
+		ch = true
+	if game == null:
+		return ch
+	if game.game_started != _c_game_started:
+		_c_game_started = game.game_started
+		ch = true
+	if game.interaction_hint != _c_hint:
+		_c_hint = game.interaction_hint
+		ch = true
+	if game.compass_island_id != _c_compass_id:
+		_c_compass_id = game.compass_island_id
+		ch = true
+	if game.active_quest_id != _c_quest_id:
+		_c_quest_id = game.active_quest_id
+		ch = true
+	if game.active_quest_island != _c_quest_island:
+		_c_quest_island = game.active_quest_island
+		ch = true
+	if game.quest_progress != _c_quest_prog:
+		_c_quest_prog = game.quest_progress
+		ch = true
+	if game.quest_target != _c_quest_target:
+		_c_quest_target = game.quest_target
+		ch = true
+	if game.completed_quests != _c_completed:
+		_c_completed = game.completed_quests.duplicate()
+		ch = true
+	if game.dialogue_open != _c_dialogue_open:
+		_c_dialogue_open = game.dialogue_open
+		ch = true
+	if game.dialogue_role != _c_dialogue_role:
+		_c_dialogue_role = game.dialogue_role
+		ch = true
+	if game.dialogue_name != _c_dialogue_name:
+		_c_dialogue_name = game.dialogue_name
+		ch = true
+	if game.dialogue_line != _c_dialogue_line:
+		_c_dialogue_line = game.dialogue_line
+		ch = true
+	var p: Player = game.player
+	if p != null:
+		if not _c_has_player:
+			_c_has_player = true
+			ch = true
+		if p.level != _c_level:
+			_c_level = p.level
+			ch = true
+		var hpq: int = int(ceil(p.hp))
+		if hpq != _c_hp_q:
+			_c_hp_q = hpq
+			ch = true
+		var mhpq: int = int(round(p.max_hp))
+		if mhpq != _c_max_hp_q:
+			_c_max_hp_q = mhpq
+			ch = true
+		if p.coins != _c_coins:
+			_c_coins = p.coins
+			ch = true
+		var xpv: int = int(p.xp)
+		if xpv != _c_xp:
+			_c_xp = xpv
+			ch = true
+		var xpn: int = p.xp_to_next()
+		if xpn != _c_xp_next:
+			_c_xp_next = xpn
+			ch = true
+		if p.faction != _c_faction:
+			_c_faction = p.faction
+			ch = true
+		if p.selected_hero != _c_hero:
+			_c_hero = p.selected_hero
+			ch = true
+		if p.stat_points != _c_stat_points:
+			_c_stat_points = p.stat_points
+			ch = true
+		if p.stats != _c_stats:
+			_c_stats = p.stats.duplicate(true)
+			ch = true
+		if p.current_fruit != _c_cur_fruit:
+			_c_cur_fruit = p.current_fruit
+			ch = true
+		if p.eaten_fruit_id != _c_eaten_fruit:
+			_c_eaten_fruit = p.eaten_fruit_id
+			ch = true
+		if p.held_fruit_id != _c_held_fruit:
+			_c_held_fruit = p.held_fruit_id
+			ch = true
+		if p.active_slot != _c_active_slot:
+			_c_active_slot = p.active_slot
+			ch = true
+		if p.equipped_sword != _c_equipped_sword:
+			_c_equipped_sword = p.equipped_sword
+			ch = true
+		if p.owned_swords != _c_owned_swords:
+			_c_owned_swords = p.owned_swords.duplicate()
+			ch = true
+		var smq: int = int(round(p.sword_mastery))
+		if smq != _c_sword_mastery_q:
+			_c_sword_mastery_q = smq
+			ch = true
+		var scdq: int = int(round(float(p.sword_skill_cd) * 20.0))
+		if scdq != _c_sword_cd_q:
+			_c_sword_cd_q = scdq
+			ch = true
+		if p.fruit_mastery != _c_fruit_mastery:
+			_c_fruit_mastery = p.fruit_mastery.duplicate(true)
+			ch = true
+		if p.fruit_inventory != _c_fruit_inv:
+			_c_fruit_inv = p.fruit_inventory.duplicate()
+			ch = true
+		if p.owned_boats != _c_owned_boats:
+			_c_owned_boats = p.owned_boats.duplicate()
+			ch = true
+		if p.active_boat_type != _c_active_boat:
+			_c_active_boat = p.active_boat_type
+			ch = true
+		if p.techniques != _c_techniques:
+			_c_techniques = p.techniques.duplicate(true)
+			ch = true
+		if p.aura_active != _c_aura:
+			_c_aura = p.aura_active
+			ch = true
+		if p.instinct_active != _c_instinct:
+			_c_instinct = p.instinct_active
+			ch = true
+		if p.weapon_level != _c_weapon_level:
+			_c_weapon_level = p.weapon_level
+			ch = true
+		if p.active_quest != _c_active_quest:
+			_c_active_quest = p.active_quest
+			ch = true
+		if p.in_boat != _c_in_boat:
+			_c_in_boat = p.in_boat
+			ch = true
+		if p.dodge_charges != _c_dodge:
+			_c_dodge = p.dodge_charges
+			ch = true
+		var skcdq: int = int(round(float(p.skill_cd) * 20.0))
+		if skcdq != _c_skill_cd_q:
+			_c_skill_cd_q = skcdq
+			ch = true
+		# Квантованная позиция и компас: обновляем при движении, без ежекадровой перерисовки.
+		var pp: Vector2 = p.global_position
+		var pxq: int = int(round(pp.x / 8.0))
+		var pyq: int = int(round(pp.y / 8.0))
+		if pxq != _c_px:
+			_c_px = pxq
+			ch = true
+		if pyq != _c_py:
+			_c_py = pyq
+			ch = true
+		var cisl: String = ""
+		var cdist: float = 0.0
+		var cd: Vector2 = Vector2.ZERO
+		var isl_t: Dictionary = game.compass_target_info()
+		if not isl_t.is_empty():
+			cisl = String(isl_t.get("id", ""))
+			var to_t: Vector2 = (isl_t.get("pos", Vector2.ZERO) as Vector2) - pp
+			cdist = to_t.length()
+			if cdist > 1.0:
+				cd = to_t / cdist
+		if cisl != _c_compass_isl:
+			_c_compass_isl = cisl
+			ch = true
+		var cdq: int = int(round(cdist / 16.0))
+		if cdq != _c_compass_dist_q:
+			_c_compass_dist_q = cdq
+			ch = true
+		var cdx: int = int(round(cd.x * 8.0))
+		var cdy: int = int(round(cd.y * 8.0))
+		if cdx != _c_compass_dx:
+			_c_compass_dx = cdx
+			ch = true
+		if cdy != _c_compass_dy:
+			_c_compass_dy = cdy
+			ch = true
+		if p.dead != _c_dead:
+			_c_dead = p.dead
+			ch = true
+	else:
+		_c_has_player = false
+	if auth_mode != _c_auth_mode:
+		_c_auth_mode = auth_mode
+		ch = true
+	if auth_focus != _c_auth_focus:
+		_c_auth_focus = auth_focus
+		ch = true
+	if auth_show_pass != _c_auth_show_pass:
+		_c_auth_show_pass = auth_show_pass
+		ch = true
+	if auth_error != _c_auth_error:
+		_c_auth_error = auth_error
+		ch = true
+	var lq: int = int(loading_t * 30.0)
+	if lq != _c_loading_q:
+		_c_loading_q = lq
+		ch = true
+	if chat_open != _c_chat_open:
+		_c_chat_open = chat_open
+		ch = true
+	if chat_tab != _c_chat_tab:
+		_c_chat_tab = chat_tab
+		ch = true
+	if chat_input != _c_chat_input:
+		_c_chat_input = chat_input
+		ch = true
+	if chat_focus != _c_chat_focus:
+		_c_chat_focus = chat_focus
+		ch = true
+	if online_focus != _c_online_focus:
+		_c_online_focus = online_focus
+		ch = true
+	if online_msg != _c_online_msg:
+		_c_online_msg = online_msg
+		ch = true
+	var on_empty: bool = online_code.is_empty()
+	if on_empty != _c_online_empty:
+		_c_online_empty = on_empty
+		ch = true
+	var net: NetManager = game.net
+	if net != null:
+		if net.player_pvp_active != _c_net_pvp:
+			_c_net_pvp = net.player_pvp_active
+			ch = true
+		var pcq: int = int(ceil(net.player_pvp_countdown * 2.0))
+		if pcq != _c_net_pvp_cd:
+			_c_net_pvp_cd = pcq
+			ch = true
+		var ctq: int = int(ceil(net.combat_time_left * 2.0))
+		if ctq != _c_net_combat:
+			_c_net_combat = ctq
+			ch = true
+		if net.bounty != _c_net_bounty:
+			_c_net_bounty = net.bounty
+			ch = true
+		if net.honor != _c_net_honor:
+			_c_net_honor = net.honor
+			ch = true
+		if net.duel_wins != _c_duel_wins:
+			_c_duel_wins = net.duel_wins
+			ch = true
+		if net.online != _c_net_online:
+			_c_net_online = net.online
+			ch = true
+		if net.room_code != _c_net_room:
+			_c_net_room = net.room_code
+			ch = true
+		var cn: int = net.chat_lines.size()
+		if cn != _c_net_chat_n:
+			_c_net_chat_n = cn
+			ch = true
+		var rn: int = 1 + net.rivals.size() + net.remote_players.size()
+		if rn != _c_net_rivals_n:
+			_c_net_rivals_n = rn
+			ch = true
+		var ntq: int = int(net.time * 4.0)
+		if ntq != _c_net_time_q:
+			_c_net_time_q = ntq
+			ch = true
+	return ch
 
 
 func _update_spinner(delta: float) -> void:
@@ -1513,6 +1828,17 @@ func _now_t() -> float:
 ## Плотные карточки без stroke-рамок: параметры border/border_w оставлены
 ## для совместимости вызовов, но не рисуются.
 func _sb_flat(bg: Color, radius: int, _border: Color = Color(0.0, 0.0, 0.0, 0.0), _border_w: int = 0, shadow: Color = Color(0.0, 0.0, 0.0, 0.0), shadow_size: int = 0, shadow_off: Vector2 = Vector2.ZERO) -> StyleBoxFlat:
+	# Кэш StyleBoxFlat по целочисленному ключу: никаких StyleBoxFlat.new() в _draw().
+	var key: int = bg.to_rgba32()
+	key = key * 131 + radius
+	if shadow_size > 0:
+		key = key * 131 + shadow_size
+		key = key * 131 + shadow.to_rgba32()
+		key = key * 131 + int(shadow_off.x)
+		key = key * 131 + int(shadow_off.y)
+	var found: StyleBoxFlat = _sb_cache.get(key, null) as StyleBoxFlat
+	if found != null:
+		return found
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.set_corner_radius_all(radius)
@@ -1521,6 +1847,7 @@ func _sb_flat(bg: Color, radius: int, _border: Color = Color(0.0, 0.0, 0.0, 0.0)
 		sb.shadow_color = shadow
 		sb.shadow_size = shadow_size
 		sb.shadow_offset = shadow_off
+	_sb_cache[key] = sb
 	return sb
 
 
@@ -1633,12 +1960,14 @@ func _end_scale() -> void:
 	_apply_base_tf()
 
 
-func _ellipse(center: Vector2, rx: float, ry: float, color: Color, steps: int = 20) -> void:
-	var pts: PackedVector2Array = PackedVector2Array()
-	for i in range(steps):
-		var a: float = TAU * float(i) / float(steps)
-		pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
-	draw_colored_polygon(pts, color)
+func _ellipse(center: Vector2, rx: float, ry: float, color: Color, steps: int = 14) -> void:
+	var st: int = clampi(steps, 8, 16)
+	if _ellipse_pts.size() != st:
+		_ellipse_pts.resize(st)
+	for i in range(st):
+		var a: float = TAU * float(i) / float(st)
+		_ellipse_pts[i] = center + Vector2(cos(a) * rx, sin(a) * ry)
+	draw_colored_polygon(_ellipse_pts, color)
 
 
 # ---------------------------------------------------------------------------
@@ -1700,6 +2029,9 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 
 	# --- Левая компактная колонка: компас по уровню, уровень + монеты, 2 кнопки ---
 	_draw_compass(pal)
+	# Крошечная неброская подпись FPS в левом верхнем углу (обновляется 2 раза/с).
+	if _fps_text != "":
+		_label(Vector2(22.0, 25.0), _fps_text, 9, muted)
 	var col_x: float = 14.0
 	var info_rect: Rect2 = Rect2(col_x, 132.0, 176.0, 40.0)
 	_card(info_rect, card, 8, Color(0.0, 0.0, 0.0, 0.0), 0, shadow, 4, Vector2(0.0, 2.0))
@@ -1709,7 +2041,7 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 	_label(Vector2(info_rect.end.x - 10.0, info_rect.position.y + 26.0), coin_txt, 13, Color("#C98A12"), HORIZONTAL_ALIGNMENT_RIGHT)
 	var coin_c: Vector2 = Vector2(info_rect.end.x - 10.0 - ctw - 10.0, info_rect.position.y + 21.0)
 	draw_circle(coin_c, 6.0, Color("#F2C14E"))
-	draw_arc(coin_c, 6.0, 0.0, TAU, 18, Color("#B57A14"), 1.4, true)
+	draw_arc(coin_c, 6.0, 0.0, TAU, 12, Color("#B57A14"), 1.4, true)
 	draw_circle(coin_c, 2.0, Color("#FFF1B8"))
 	var menu_interactive: bool = interactive and started
 	_draw_big_menu_button(Rect2(col_x, 180.0, 176.0, 52.0), "open_stats", "Статы", pal, menu_interactive, p.stat_points > 0, Color("#F2C14E"))
@@ -2055,7 +2387,7 @@ func _draw_aim_overlay(pal: Dictionary) -> void:
 		var dirv: Vector2 = off / dist if dist > 0.5 else Vector2.ZERO
 		# Кольцо-джойстик 52px (радиус 26) у кнопки способности.
 		draw_circle(anchor, 27.0, Color(col.r, col.g, col.b, 0.16))
-		draw_arc(anchor, 26.0, 0.0, TAU, 32, Color(col.r, col.g, col.b, 0.95), 3.0, true)
+		draw_arc(anchor, 26.0, 0.0, TAU, 18, Color(col.r, col.g, col.b, 0.95), 3.0, true)
 		var knob: Vector2 = anchor + dirv * minf(dist, 26.0)
 		draw_circle(knob, 8.5, col.lightened(0.22))
 		draw_arc(knob, 8.5, 0.0, TAU, 18, Color(1.0, 1.0, 1.0, 0.9), 2.0, true)
@@ -2140,7 +2472,7 @@ func _draw_compass(pal: Dictionary) -> void:
 	_card(Rect2(14.0, 12.0, 176.0, 108.0), card, 22, Color(0.0, 0.0, 0.0, 0.0), 0, shadow, 6, Vector2(0.0, 3.0))
 	draw_circle(center + Vector2(0.0, 2.0), r, Color(shadow.r, shadow.g, shadow.b, shadow.a * 0.9))
 	draw_circle(center, r, pal["nested"] as Color)
-	draw_arc(center, r - 1.0, 0.0, TAU, 40, pal["active"] as Color, 3.4, true)
+	draw_arc(center, r - 1.0, 0.0, TAU, 16, pal["active"] as Color, 3.4, true)
 	for i in range(16):
 		var a: float = TAU * float(i) / 16.0
 		var len_i: float = 6.0 if i % 4 == 0 else 3.0
@@ -2181,15 +2513,15 @@ func _draw_joystick(pal: Dictionary, _interactive: bool) -> void:
 	var base_col: Color = (pal["active"] as Color).lerp(card, 0.35 if active else 0.65)
 	draw_circle(base + Vector2(0.0, 4.0), 74.0, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.1))
 	draw_circle(base, 74.0, base_col)
-	draw_arc(base, 70.0, 0.0, TAU, 48, (pal["wave"] as Color).lerp(card, 0.25), 4.0, true)
-	draw_arc(base, 34.0, 0.0, TAU, 32, (pal["wave"] as Color).lerp(card, 0.4), 2.0, true)
+	draw_arc(base, 70.0, 0.0, TAU, 16, (pal["wave"] as Color).lerp(card, 0.25), 4.0, true)
+	draw_arc(base, 34.0, 0.0, TAU, 14, (pal["wave"] as Color).lerp(card, 0.4), 2.0, true)
 	for i in range(4):
 		var a: float = TAU * float(i) / 4.0
 		draw_line(base + Vector2(cos(a), sin(a)) * 46.0, base + Vector2(cos(a), sin(a)) * 58.0, pal["wave"] as Color, 2.6, true)
 	var knob: Vector2 = base + joy_knob
 	draw_circle(knob + Vector2(0.0, 3.0), 31.0, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.3))
 	draw_circle(knob, 31.0, card)
-	draw_arc(knob, 27.0, 0.0, TAU, 36, accent, 4.0, true)
+	draw_arc(knob, 27.0, 0.0, TAU, 14, accent, 4.0, true)
 	draw_circle(knob, 8.0, accent)
 	if joy_vector.length() > 0.05:
 		draw_line(knob, knob + joy_vector * 18.0, accent, 2.5, true)
@@ -2212,7 +2544,7 @@ func _draw_action_button(cx: float, cy: float, radius: float, id: String, kind: 
 		ring_col = accent
 		fg = pal["on_accent"] as Color
 	draw_circle(center, radius, bg)
-	draw_arc(center, radius - 1.5, 0.0, TAU, 44, ring_col, 4.0, true)
+	draw_arc(center, radius - 1.5, 0.0, TAU, 18, ring_col, 4.0, true)
 	match kind:
 		"attack":
 			var blade_a: Vector2 = center + Vector2(-21.0, 21.0)
@@ -2267,7 +2599,7 @@ func _draw_skill_button(cx: float, cy: float, slot: int, key_label: String, pal:
 	var cd: float = float(info.get("cd", 0.0))
 	var cd_max: float = maxf(0.01, float(info.get("cd_max", 1.0)))
 	draw_circle(center, radius, card)
-	draw_arc(center, radius - 1.5, 0.0, TAU, 36, border, 4.0, true)
+	draw_arc(center, radius - 1.5, 0.0, TAU, 18, border, 4.0, true)
 	if locked:
 		# замок
 		var lc: Color = muted
@@ -2492,8 +2824,8 @@ func _island_quests_done(island_id: String) -> bool:
 
 func _draw_tech_icon(ic: Vector2, key: String, col: Color) -> void:
 	if key == "aura":
-		draw_arc(ic, 16.0, 0.0, TAU, 26, col, 3.0, true)
-		draw_arc(ic, 9.0, 0.0, TAU, 20, col, 2.4, true)
+		draw_arc(ic, 16.0, 0.0, TAU, 18, col, 3.0, true)
+		draw_arc(ic, 9.0, 0.0, TAU, 18, col, 2.4, true)
 		draw_circle(ic, 3.5, col)
 		for i in range(4):
 			var a: float = TAU * float(i) / 4.0 + 0.4
@@ -2549,7 +2881,7 @@ func _draw_logo(center: Vector2, s: float) -> void:
 	var rect: Rect2 = Rect2(center - Vector2(s, s) * 0.5, Vector2(s, s))
 	_card(rect, Color("#14161C"), 22, Color(0.0, 0.0, 0.0, 0.0), 0, Color(0.0, 0.0, 0.0, 0.42), 8, Vector2(0.0, 4.0))
 	draw_circle(center + Vector2(0.0, -s * 0.03), s * 0.27, Color("#0A0B0E"))
-	draw_arc(center + Vector2(0.0, -s * 0.03), s * 0.27, 0.0, TAU, 28, Color("#F5F7FA"), maxf(2.0, s * 0.035), true)
+	draw_arc(center + Vector2(0.0, -s * 0.03), s * 0.27, 0.0, TAU, 18, Color("#F5F7FA"), maxf(2.0, s * 0.035), true)
 	draw_circle(center + Vector2(-s * 0.08, -s * 0.10), s * 0.07, Color("#F5F7FA"))
 	draw_line(center + Vector2(s * 0.02, -s * 0.28), center + Vector2(s * 0.16, -s * 0.38), Color("#7CE8FF"), maxf(2.0, s * 0.05), true)
 	_ellipse(center + Vector2(s * 0.20, -s * 0.37), s * 0.11, s * 0.05, Color("#7CE8FF"), 12)
@@ -2728,7 +3060,7 @@ func _draw_style_icon(center: Vector2, style_id: String, size: float, p: Player)
 		draw_line(center + Vector2(-8.0, -8.0) * s, center + Vector2(-8.0, 10.0) * s, col, 5.0 * s, true)
 		draw_line(center + Vector2(2.0, -11.0) * s, center + Vector2(2.0, 10.0) * s, col, 5.0 * s, true)
 		draw_line(center + Vector2(12.0, -6.0) * s, center + Vector2(12.0, 10.0) * s, col, 5.0 * s, true)
-		draw_arc(center + Vector2(0.0, 5.0) * s, 16.0 * s, 0.0, TAU, 24, Color("#7CC4F2"), 3.0 * s, true)
+		draw_arc(center + Vector2(0.0, 5.0) * s, 16.0 * s, 0.0, TAU, 18, Color("#7CC4F2"), 3.0 * s, true)
 
 
 func _inv_item_mastery(p: Player, item: Dictionary) -> float:

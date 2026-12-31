@@ -13,6 +13,7 @@ var surf: IslandSurf = null
 var prewarmed: bool = false
 var near_active: bool = true
 var pending_island: Dictionary = {}
+var _label_sb: StyleBoxFlat = null
 
 
 func setup(island_data: Dictionary) -> void:
@@ -28,6 +29,10 @@ func setup(island_data: Dictionary) -> void:
 	surf = IslandSurf.new()
 	add_child(surf)
 	surf.setup(island)
+	if _label_sb == null:
+		_label_sb = StyleBoxFlat.new()
+		_label_sb.set_corner_radius_all(8)
+		_label_sb.set_border_width_all(0)
 	prewarmed = true
 
 
@@ -56,22 +61,26 @@ func _coast_radius(island: Dictionary, angle: float) -> float:
 	return r * wob
 
 
-func _draw_ellipse_poly(center: Vector2, rx: float, ry: float, color: Color, steps: int = 22) -> void:
+func _draw_ellipse_poly(center: Vector2, rx: float, ry: float, color: Color, steps: int = 14) -> void:
+	var st: int = clampi(steps, 8, 16)
 	var pts: PackedVector2Array = PackedVector2Array()
-	for i in range(steps):
-		var a: float = TAU * float(i) / float(steps)
-		pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
+	pts.resize(st)
+	for i in range(st):
+		var a: float = TAU * float(i) / float(st)
+		pts[i] = center + Vector2(cos(a) * rx, sin(a) * ry)
 	draw_colored_polygon(pts, color)
 
 
 
 func _coast_points(island: Dictionary, scale_f: float, steps: int, offset: Vector2 = Vector2.ZERO) -> PackedVector2Array:
 	var c: Vector2 = (island["pos"] as Vector2) + offset
+	var st: int = clampi(steps, 12, 24)
 	var pts: PackedVector2Array = PackedVector2Array()
-	for i in range(steps):
-		var a: float = TAU * float(i) / float(steps)
+	pts.resize(st)
+	for i in range(st):
+		var a: float = TAU * float(i) / float(st)
 		var rr: float = _coast_radius(island, a) * scale_f
-		pts.append(c + Vector2(cos(a), sin(a)) * rr)
+		pts[i] = c + Vector2(cos(a), sin(a)) * rr
 	return pts
 
 
@@ -123,9 +132,9 @@ func _draw_island(island: Dictionary, _view_rect: Rect2) -> void:
 		"city", "fountain":
 			var ring_col: Color = pal["card"] as Color
 			ring_col.a = 0.22
-			draw_arc(c, r * 0.34, 0.0, TAU, 48, ring_col, 16.0, true)
-			draw_arc(c, r * 0.36, 0.0, TAU, 48, ring_col, 3.0, true)
-			draw_arc(c, r * 0.58, 0.0, TAU, 56, ring_col, 12.0, true)
+			draw_arc(c, r * 0.34, 0.0, TAU, 16, ring_col, 16.0, true)
+			draw_arc(c, r * 0.36, 0.0, TAU, 16, ring_col, 3.0, true)
+			draw_arc(c, r * 0.58, 0.0, TAU, 16, ring_col, 12.0, true)
 		"underwater":
 			for k in range(9):
 				var ba: float = float(k) * 0.7 + world_time * 0.2 + seed_v
@@ -168,7 +177,7 @@ func _draw_island(island: Dictionary, _view_rect: Rect2) -> void:
 		_draw_ellipse_poly(boss_pos, boss_r * 0.86, boss_r * 0.60, sand.darkened(0.18), 34)
 		var arena_ring: Color = pal["accent"] as Color
 		arena_ring.a = 0.55
-		draw_arc(boss_pos, boss_r * 0.62, 0.0, TAU, 36, arena_ring, 6.0, true)
+		draw_arc(boss_pos, boss_r * 0.62, 0.0, TAU, 16, arena_ring, 6.0, true)
 	# Тропинки: хаб -> причал, поляны и арена босса
 	var path_col: Color = ground_light.lightened(0.22)
 	path_col.a = 0.62
@@ -204,11 +213,15 @@ func _draw_island(island: Dictionary, _view_rect: Rect2) -> void:
 	var lvl_text: String = "Lv. %d–%d" % [int(island.get("level_min", 1)), int(island.get("level_max", 700))]
 	var tw: float = maxf(f.get_string_size(name_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 15).x, f.get_string_size(lvl_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x) + 30.0
 	var lr2: Rect2 = Rect2(label_pos.x - tw * 0.5, label_pos.y - 26.0, tw, 46.0)
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	var sb: StyleBoxFlat = _label_sb
+	if sb == null:
+		sb = StyleBoxFlat.new()
+		sb.set_corner_radius_all(8)
+		sb.set_border_width_all(0)
+		_label_sb = sb
 	var lbg: Color = pal["card"] as Color
 	lbg.a = 0.86
 	sb.bg_color = lbg
-	sb.set_corner_radius_all(8)
 	draw_style_box(sb, lr2)
 	draw_string(f, Vector2(label_pos.x - tw * 0.5, label_pos.y - 7.0), name_text, HORIZONTAL_ALIGNMENT_CENTER, tw, 15, pal["text"] as Color)
 	draw_string(f, Vector2(label_pos.x - tw * 0.5, label_pos.y + 11.0), lvl_text, HORIZONTAL_ALIGNMENT_CENTER, tw, 12, pal["accent"] as Color)
@@ -345,7 +358,7 @@ func _draw_building(origin: Vector2, b: Dictionary, island: Dictionary, pal: Dic
 		_draw_ellipse_poly(origin + Vector2(0.0, 2.0), rw * 0.62, rh * 0.52, Color("#8CCBFF"), 26)
 		for k in range(2):
 			var rr: float = rw * (0.30 + 0.2 * float(k)) + 5.0 * sin(world_time * 2.0 + float(k))
-			draw_arc(origin + Vector2(0.0, 2.0), rr, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.55), 2.0, true)
+			draw_arc(origin + Vector2(0.0, 2.0), rr, 0.0, TAU, 14, Color(1.0, 1.0, 1.0, 0.55), 2.0, true)
 		draw_circle(origin + Vector2(0.0, -4.0), rw * 0.20, wall_side)
 		draw_circle(origin + Vector2(0.0, -12.0), rw * 0.12, gold)
 		for k in range(4):

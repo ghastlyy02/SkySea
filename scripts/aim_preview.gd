@@ -93,7 +93,7 @@ func _draw_linear(soft: Color, mid: Color, bright: Color) -> void:
 	draw_line(end_pos, tail - perp * 9.0, bright, 3.0, true)
 	draw_circle(end_pos, 5.5 if snapped else 3.8, bright)
 	if snapped:
-		draw_arc(end_pos, 22.0, 0.0, TAU, 28, bright, 3.0, true)
+		draw_arc(end_pos, 22.0, 0.0, TAU, 16, bright, 3.0, true)
 		draw_arc(end_pos, 30.0, -0.6, 0.6, 10, mid, 2.2, true)
 		draw_arc(end_pos, 30.0, PI - 0.6, PI + 0.6, 10, mid, 2.2, true)
 	if total < 1.0:
@@ -121,7 +121,7 @@ func _draw_cone(soft: Color, mid: Color, bright: Color) -> void:
 	draw_line(origin, end_pos, bright, 2.0, true)
 	# Дуга дальности и засечки на центральной линии.
 	var base_a: float = d.angle()
-	draw_arc(origin, r, base_a - half, base_a + half, 24, mid, 3.0, true)
+	draw_arc(origin, r, base_a - half, base_a + half, 18, mid, 3.0, true)
 	draw_arc(origin, r * 0.55, base_a - half * 0.72, base_a + half * 0.72, 16, Color(mid.r, mid.g, mid.b, 0.35), 2.0, true)
 	for i in range(1, 4):
 		var t: float = float(i) / 4.0
@@ -131,7 +131,7 @@ func _draw_cone(soft: Color, mid: Color, bright: Color) -> void:
 	draw_circle(center_end, 5.0 if snapped else 3.5, bright)
 	if snapped:
 		draw_circle(end_pos, 8.0, bright)
-		draw_arc(end_pos, 22.0, 0.0, TAU, 26, bright, 3.0, true)
+		draw_arc(end_pos, 22.0, 0.0, TAU, 16, bright, 3.0, true)
 
 
 func _draw_aoe(soft: Color, mid: Color, bright: Color) -> void:
@@ -151,8 +151,8 @@ func _draw_aoe(soft: Color, mid: Color, bright: Color) -> void:
 	# Ровный круг радиуса поражения в выбранной точке.
 	var fill: Color = Color(color.r, color.g, color.b, 0.12)
 	draw_circle(end_pos, rad, fill)
-	draw_arc(end_pos, rad, 0.0, TAU, 48, mid, 4.0, true)
-	draw_arc(end_pos, rad * 0.62, 0.0, TAU, 32, Color(mid.r, mid.g, mid.b, 0.45), 2.0, true)
+	draw_arc(end_pos, rad, 0.0, TAU, 18, mid, 4.0, true)
+	draw_arc(end_pos, rad * 0.62, 0.0, TAU, 18, Color(mid.r, mid.g, mid.b, 0.45), 2.0, true)
 	draw_arc(end_pos, rad - 2.0, -PI * 0.5, -PI * 0.5 + TAU * 0.25, 10, bright, 2.6, true)
 	# Крест-центр и маркер точки.
 	draw_line(end_pos - Vector2(9.0, 0.0), end_pos + Vector2(9.0, 0.0), bright, 2.4, true)

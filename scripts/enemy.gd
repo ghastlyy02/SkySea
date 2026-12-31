@@ -620,7 +620,7 @@ func _draw() -> void:
 	if attack_windup > 0.0:
 		var wind_col: Color = Color("#FF8F8F")
 		wind_col.a = 0.8
-		draw_arc(Vector2(0, 0), body_radius * 2.0, 0.0, TAU, 32, wind_col, 4.0, true)
+		draw_arc(Vector2(0, 0), body_radius * 2.0, 0.0, TAU, 18, wind_col, 4.0, true)
 	if stun_timer > 0.0:
 		for k in range(3):
 			var a2: float = bob_time * 5.0 + float(k) * 2.1

@@ -13,6 +13,7 @@ const PVP_COUNTDOWN := 5.0
 const PVP_COMBAT_LINGER := 8.0
 const SPEECH_TIME := 3.5
 const NET_PORT_DEFAULT := 29100
+const RIVAL_SLEEP_DIST := 1600.0
 
 var game: SkySeaMain = null
 var time: float = 0.0
@@ -44,12 +45,50 @@ var player_speech_until: float = 0.0
 var rival_speech: Dictionary = {}
 var _sync_timer: float = 0.0
 var _redraw_timer: float = 0.0
+var _rival_lod_timer: float = 0.0
 var _pvp_hint_cd: float = 0.0
 var _font: Font = null
+var _sb_pill: StyleBoxFlat = null
+var _sb_speech: StyleBoxFlat = null
+var _sb_name: StyleBoxFlat = null
+var _sb_hp_bg: StyleBoxFlat = null
+var _sb_hp_fill: StyleBoxFlat = null
+var _pill_sbs: Dictionary = {}
+
+var _c_text: Color = Color("#F5F7FA")
+var _c_pvp_bg: Color = Color("#B63C3C")
+var _c_pill_dark: Color = Color("#232733")
+var _c_card: Color = Color("#0A0B0E")
+var _c_combat_bg: Color = Color("#3A1D1D")
+
+
+func _ensure_styles() -> void:
+	if _sb_pill != null:
+		return
+	_sb_pill = StyleBoxFlat.new()
+	_sb_pill.set_corner_radius_all(8)
+	_sb_pill.set_border_width_all(0)
+	_sb_speech = StyleBoxFlat.new()
+	_sb_speech.bg_color = Color("#0A0B0E")
+	_sb_speech.set_corner_radius_all(12)
+	_sb_speech.set_border_width_all(0)
+	_sb_name = StyleBoxFlat.new()
+	_sb_name.bg_color = Color("#0A0B0E")
+	_sb_name.set_corner_radius_all(8)
+	_sb_name.set_border_width_all(0)
+	_sb_hp_bg = StyleBoxFlat.new()
+	_sb_hp_bg.bg_color = Color("#232733")
+	_sb_hp_bg.set_corner_radius_all(4)
+	_sb_hp_bg.set_border_width_all(0)
+	_sb_hp_fill = StyleBoxFlat.new()
+	_sb_hp_fill.bg_color = Color("#FF7B7B")
+	_sb_hp_fill.set_corner_radius_all(4)
+	_sb_hp_fill.set_border_width_all(0)
 
 
 func _ready() -> void:
 	_font = ThemeDB.fallback_font
+	_ensure_styles()
 	z_index = 12
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
@@ -98,7 +137,8 @@ func _spawn_rivals() -> void:
 			"respawn": 0.0,
 			"wander_t": float(i) * 1.7,
 			"flash": 0.0,
-			"rank": "Охотник морей"
+			"rank": "Охотник морей",
+			"sleep": false
 		})
 
 
@@ -139,6 +179,11 @@ func _process(delta: float) -> void:
 	# Речевое облачко игрока живёт 3.5 с.
 	if player_speech != "" and time > player_speech_until:
 		player_speech = ""
+	# Спящий режим «Охотников морей» дальше 1600 px от камеры (проверка 4 раза/с).
+	_rival_lod_timer -= delta
+	if _rival_lod_timer <= 0.0:
+		_rival_lod_timer = 0.25
+		_update_rival_sleep()
 	if not online:
 		_update_rivals(delta)
 	# --- Сетевая синхронизация 15 Гц ---
@@ -159,6 +204,55 @@ func _process(delta: float) -> void:
 	_redraw_timer -= delta
 	if _redraw_timer <= 0.0:
 		_redraw_timer = 1.0 / SYNC_RATE
+		if _layer_active():
+			queue_redraw()
+
+
+## Есть ли что рисовать в слое соперников рядом с камерой (дальше 1600 px — спят).
+func _layer_active() -> bool:
+	if player_pvp_active or player_pvp_countdown > 0.0 or player_speech != "" or in_combat():
+		return true
+	if not remote_players.is_empty():
+		return true
+	if game == null or game.player == null:
+		return false
+	var cam: Vector2 = _cam_pos()
+	var lim_d2: float = (RIVAL_SLEEP_DIST + 140.0) * (RIVAL_SLEEP_DIST + 140.0)
+	for r in rivals:
+		if bool(r.get("dead", false)) or bool(r.get("sleep", false)):
+			continue
+		if _rpos(r).distance_squared_to(cam) <= lim_d2:
+			return true
+	return false
+
+
+func _cam_pos() -> Vector2:
+	if game != null and game.camera != null:
+		return game.camera.global_position
+	if game != null and game.player != null:
+		return game.player.global_position
+	return Vector2.ZERO
+
+
+## Спящий режим соперников: дальше 1600 px от камеры (гистерезис 120 px), проверка раз в 0.25 с.
+func _update_rival_sleep() -> void:
+	if game == null or game.player == null:
+		return
+	var cam: Vector2 = _cam_pos()
+	var on_d2: float = RIVAL_SLEEP_DIST * RIVAL_SLEEP_DIST
+	var off_d2: float = (RIVAL_SLEEP_DIST + 120.0) * (RIVAL_SLEEP_DIST + 120.0)
+	var toggled: bool = false
+	for r in rivals:
+		var d2: float = _rpos(r).distance_squared_to(cam)
+		var sleeping: bool = bool(r.get("sleep", false))
+		if sleeping:
+			if d2 <= on_d2:
+				r["sleep"] = false
+				toggled = true
+		elif d2 >= off_d2:
+			r["sleep"] = true
+			toggled = true
+	if toggled:
 		queue_redraw()
 
 
@@ -527,6 +621,8 @@ func _update_rivals(delta: float) -> void:
 	var p: Player = game.player
 	var ppos: Vector2 = p.global_position
 	for r in rivals:
+		if bool(r.get("sleep", false)):
+			continue
 		if float(r.get("flash", 0.0)) > 0.0:
 			r["flash"] = maxf(0.0, float(r.get("flash", 0.0)) - delta * 4.0)
 		if float(r.get("attack_anim", 0.0)) > 0.0:
@@ -815,21 +911,32 @@ func apply_save_dict(data: Dictionary) -> void:
 # Отрисовка мира: соперники, удалённые игроки, пилюли PvP и облачка
 # ---------------------------------------------------------------------------
 
-func _draw_pill(center: Vector2, text: String, bg: Color, fg: Color, fs: int = 12) -> void:
-	var fnt: Font = _font if _font != null else ThemeDB.fallback_font
-	var tw: float = fnt.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
-	var r: Rect2 = Rect2(center.x - tw * 0.5 - 12.0, center.y - 11.0, tw + 24.0, 22.0)
+func _pill_sb(bg: Color) -> StyleBoxFlat:
+	_ensure_styles()
+	var key: int = bg.to_rgba32()
+	var found: StyleBoxFlat = _pill_sbs.get(key, null) as StyleBoxFlat
+	if found != null:
+		return found
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.set_corner_radius_all(8)
 	sb.set_border_width_all(0)
-	draw_style_box(sb, r)
+	_pill_sbs[key] = sb
+	return sb
+
+
+func _draw_pill(center: Vector2, text: String, bg: Color, fg: Color, fs: int = 12) -> void:
+	var fnt: Font = _font if _font != null else ThemeDB.fallback_font
+	var tw: float = fnt.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
+	var r: Rect2 = Rect2(center.x - tw * 0.5 - 12.0, center.y - 11.0, tw + 24.0, 22.0)
+	draw_style_box(_pill_sb(bg), r)
 	draw_string(fnt, Vector2(r.position.x + 12.0, r.position.y + 15.5), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, fg)
 
 
 func _draw_speech(pos: Vector2, text: String) -> void:
 	if text == "":
 		return
+	_ensure_styles()
 	var fnt: Font = _font if _font != null else ThemeDB.fallback_font
 	var fs: int = 12
 	var tw: float = minf(220.0, fnt.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x + 8.0)
@@ -838,15 +945,12 @@ func _draw_speech(pos: Vector2, text: String) -> void:
 		lines = 2
 	var bh: float = 16.0 + float(lines) * 15.0
 	var r: Rect2 = Rect2(pos.x - tw * 0.5 - 10.0, pos.y - 52.0 - bh, tw + 20.0, bh)
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = Color("#0A0B0E")
-	sb.set_corner_radius_all(12)
-	sb.set_border_width_all(0)
-	draw_style_box(sb, r)
-	draw_string(fnt, Vector2(r.position.x + 10.0, r.position.y + 18.0), text, HORIZONTAL_ALIGNMENT_LEFT, tw, fs, Color("#F5F7FA"))
+	draw_style_box(_sb_speech, r)
+	draw_string(fnt, Vector2(r.position.x + 10.0, r.position.y + 18.0), text, HORIZONTAL_ALIGNMENT_LEFT, tw, fs, _c_text)
 
 
 func _draw_rival(r: Dictionary) -> void:
+	_ensure_styles()
 	if bool(r.get("dead", false)):
 		return
 	var pos: Vector2 = _rpos(r)
@@ -858,7 +962,7 @@ func _draw_rival(r: Dictionary) -> void:
 	if bool(r.get("pvp_active", false)):
 		var aura: Color = Color("#FF6B5E")
 		aura.a = 0.26 + 0.08 * sin(time * 5.0)
-		draw_arc(pos + Vector2(0.0, -22.0), 42.0, 0.0, TAU, 24, aura, 3.0, true)
+		draw_arc(pos + Vector2(0.0, -22.0), 42.0, 0.0, TAU, 16, aura, 3.0, true)
 	var rival_slot: String = String(r.get("slot", "fight"))
 	ChubrikVisuals.draw_chubrik(self, pos + Vector2(0.0, 18.0), 1.05, hid, dir, time + float(r.get("id", 1)), rival_slot, combo, anim, 0.3, float(r.get("flash", 0.0)))
 	# Звание и имя.
@@ -866,30 +970,20 @@ func _draw_rival(r: Dictionary) -> void:
 	var label_txt: String = String(r.get("name", "Охотник морей"))
 	var nm_w: float = fnt.get_string_size(label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x
 	var nr: Rect2 = Rect2(pos.x - nm_w * 0.5 - 10.0, pos.y - 108.0, nm_w + 20.0, 20.0)
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = Color("#0A0B0E")
-	sb.set_corner_radius_all(8)
-	sb.set_border_width_all(0)
-	draw_style_box(sb, nr)
-	draw_string(fnt, Vector2(nr.position.x + 10.0, nr.position.y + 14.0), label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color("#F5F7FA"))
+	draw_style_box(_sb_name, nr)
+	draw_string(fnt, Vector2(nr.position.x + 10.0, nr.position.y + 14.0), label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, _c_text)
 	# Полоска здоровья.
 	var hpw: float = 84.0
 	var hpr: Rect2 = Rect2(pos.x - hpw * 0.5, pos.y - 84.0, hpw, 6.0)
-	var hb: StyleBoxFlat = StyleBoxFlat.new()
-	hb.bg_color = Color("#232733")
-	hb.set_corner_radius_all(4)
-	draw_style_box(hb, hpr)
+	draw_style_box(_sb_hp_bg, hpr)
 	var hp_ratio: float = clampf(float(r.get("hp", 1.0)) / maxf(1.0, float(r.get("max_hp", 1.0))), 0.0, 1.0)
 	if hp_ratio > 0.0:
-		var hf: StyleBoxFlat = StyleBoxFlat.new()
-		hf.bg_color = Color("#FF7B7B")
-		hf.set_corner_radius_all(4)
-		draw_style_box(hf, Rect2(hpr.position.x, hpr.position.y, maxf(4.0, hpw * hp_ratio), 6.0))
+		draw_style_box(_sb_hp_fill, Rect2(hpr.position.x, hpr.position.y, maxf(4.0, hpw * hp_ratio), 6.0))
 	# PvP-пилюля / отсчёт.
 	if bool(r.get("pvp_active", false)):
-		_draw_pill(pos + Vector2(0.0, -128.0), "PvP", Color("#B63C3C"), Color("#F5F7FA"), 11)
+		_draw_pill(pos + Vector2(0.0, -128.0), "PvP", _c_pvp_bg, _c_text, 11)
 	elif float(r.get("pvp_countdown", 0.0)) > 0.0:
-		_draw_pill(pos + Vector2(0.0, -128.0), "PvP через %d..." % int(ceil(float(r.get("pvp_countdown", 0.0)))), Color("#232733"), Color("#F5F7FA"), 11)
+		_draw_pill(pos + Vector2(0.0, -128.0), "PvP через %d..." % int(ceil(float(r.get("pvp_countdown", 0.0)))), _c_pill_dark, _c_text, 11)
 	# Облачко.
 	var rid: int = int(r.get("id", 0))
 	if rival_speech.has(rid):
@@ -901,6 +995,7 @@ func _draw_rival(r: Dictionary) -> void:
 
 
 func _draw_remote_player(key: int, rp: Dictionary) -> void:
+	_ensure_styles()
 	var pos: Vector2 = rp.get("pos", Vector2.ZERO) as Vector2
 	var hid: String = String(rp.get("hero_id", "izumi"))
 	var slot: String = String(rp.get("slot", "fight"))
@@ -910,20 +1005,16 @@ func _draw_remote_player(key: int, rp: Dictionary) -> void:
 	if bool(rp.get("pvp", false)):
 		var aura: Color = Color("#FF6B5E")
 		aura.a = 0.26 + 0.08 * sin(time * 5.0)
-		draw_arc(pos + Vector2(0.0, -22.0), 42.0, 0.0, TAU, 24, aura, 3.0, true)
+		draw_arc(pos + Vector2(0.0, -22.0), 42.0, 0.0, TAU, 16, aura, 3.0, true)
 	ChubrikVisuals.draw_chubrik(self, pos + Vector2(0.0, 18.0), 1.05, hid, dir, time + float(key) * 0.7, slot, combo, 0.0, 0.3, 0.0)
 	var fnt: Font = _font if _font != null else ThemeDB.fallback_font
 	var label_txt: String = String(rp.get("name", "Игрок"))
 	var nm_w: float = fnt.get_string_size(label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x
 	var nr: Rect2 = Rect2(pos.x - nm_w * 0.5 - 10.0, pos.y - 108.0, nm_w + 20.0, 20.0)
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = Color("#0A0B0E")
-	sb.set_corner_radius_all(8)
-	sb.set_border_width_all(0)
-	draw_style_box(sb, nr)
-	draw_string(fnt, Vector2(nr.position.x + 10.0, nr.position.y + 14.0), label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color("#F5F7FA"))
+	draw_style_box(_sb_name, nr)
+	draw_string(fnt, Vector2(nr.position.x + 10.0, nr.position.y + 14.0), label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, _c_text)
 	if bool(rp.get("pvp", false)):
-		_draw_pill(pos + Vector2(0.0, -128.0), "PvP", Color("#B63C3C"), Color("#F5F7FA"), 11)
+		_draw_pill(pos + Vector2(0.0, -128.0), "PvP", _c_pvp_bg, _c_text, 11)
 	if time < float(rp.get("speech_until", 0.0)):
 		_draw_speech(pos, String(rp.get("speech", "")))
 
@@ -935,20 +1026,22 @@ func _draw() -> void:
 		return
 	if not online:
 		for r in rivals:
+			if bool(r.get("sleep", false)):
+				continue
 			_draw_rival(r)
-	for key in remote_players.keys():
+	for key in remote_players:
 		_draw_remote_player(int(key), remote_players[key] as Dictionary)
 	var p: Player = game.player
 	if not game.game_started:
 		return
 	var ppos: Vector2 = p.global_position
 	if player_pvp_active:
-		_draw_pill(ppos + Vector2(0.0, -126.0), "PvP", Color("#B63C3C"), Color("#F5F7FA"), 12)
-		_draw_pill(ppos + Vector2(0.0, -150.0), "%s · %d/%d" % [player_rank_title(), duel_wins, duel_total], Color("#0A0B0E"), Color("#9AA3B2"), 10)
+		_draw_pill(ppos + Vector2(0.0, -126.0), "PvP", _c_pvp_bg, _c_text, 12)
+		_draw_pill(ppos + Vector2(0.0, -150.0), "%s · %d/%d" % [player_rank_title(), duel_wins, duel_total], _c_card, Color("#9AA3B2"), 10)
 	elif player_pvp_countdown > 0.0:
-		_draw_pill(ppos + Vector2(0.0, -126.0), "PvP через %d..." % int(ceil(player_pvp_countdown)), Color("#232733"), Color("#F5F7FA"), 12)
+		_draw_pill(ppos + Vector2(0.0, -126.0), "PvP через %d..." % int(ceil(player_pvp_countdown)), _c_pill_dark, _c_text, 12)
 	if player_speech != "" and time <= player_speech_until:
 		_draw_speech(ppos, player_speech)
 	if in_combat():
 		var who: String = "Баунти" if p.faction == "Пират" else "Честь"
-		_draw_pill(ppos + Vector2(0.0, 39.0), "В бою — %s под угрозой · %.1f с" % [who, combat_time_left], Color("#3A1D1D"), Color("#F5F7FA"), 11)
+		_draw_pill(ppos + Vector2(0.0, 39.0), "В бою — %s под угрозой · %.1f с" % [who, combat_time_left], _c_combat_bg, _c_text, 11)

@@ -1,19 +1,17 @@
 class_name IslandSurf
 extends Node2D
 
-## Широкое мелководье и анимированный прибой вокруг острова.
-## Рисуется позади IslandView (show_behind_parent), обновляется 15 Гц.
-## Все полигоны предвыделены; в _draw() нет создания массивов.
+## Статичное мелководье и прибой вокруг острова.
+## Рисуется позади IslandView (show_behind_parent), строится ОДИН раз в setup().
+## В _process()/_physics_process() нет перерисовки и перестроения геометрии.
 
-const REDRAW_INTERVAL := 1.0 / 15.0
-const RING_STEPS := 56
+const RING_STEPS := 20
 const FOAM_COUNT := 10
 
 var island: Dictionary = {}
 var radius: float = 450.0
 var seed_v: float = 1.0
 var time: float = 0.0
-var _timer: float = 0.0
 var active: bool = true
 
 var _ring_outer: PackedVector2Array = PackedVector2Array()
@@ -25,10 +23,11 @@ var _foam_pos: PackedVector2Array = PackedVector2Array()
 var _foam_rx: PackedFloat32Array = PackedFloat32Array()
 var _foam_ry: PackedFloat32Array = PackedFloat32Array()
 var _foam_phase: PackedFloat32Array = PackedFloat32Array()
+var _foam_col: PackedColorArray = PackedColorArray()
 
 var _post_base: PackedVector2Array = PackedVector2Array()
 var _post_side: PackedVector2Array = PackedVector2Array()
-var _post_phase: PackedFloat32Array = PackedFloat32Array()
+var _post_col: PackedColorArray = PackedColorArray()
 
 var _col_outer: Color = Color("#38B6E8")
 var _col_mid: Color = Color("#52C2ED")
@@ -43,10 +42,11 @@ func setup(island_data: Dictionary) -> void:
 	seed_v = float(island.get("seed", 1.0))
 	show_behind_parent = true
 	z_index = -1
+	set_process(false)
+	set_physics_process(false)
 	_alloc_buffers()
 	_build_dock_posts()
-	_rebuild(0.0)
-	set_process(true)
+	_rebuild()
 	queue_redraw()
 
 
@@ -60,6 +60,7 @@ func _alloc_buffers() -> void:
 	_foam_rx.resize(FOAM_COUNT)
 	_foam_ry.resize(FOAM_COUNT)
 	_foam_phase.resize(FOAM_COUNT)
+	_foam_col.resize(FOAM_COUNT)
 	for i in range(FOAM_COUNT):
 		var a: float = TAU * float(i) / float(FOAM_COUNT) + seed_v * 0.7
 		var rr: float = _coast(radius, seed_v, a)
@@ -67,6 +68,9 @@ func _alloc_buffers() -> void:
 		_foam_rx[i] = 30.0 + 10.0 * float(i % 3)
 		_foam_ry[i] = 10.0 + 3.0 * float(i % 2)
 		_foam_phase[i] = float(i) * 1.37 + seed_v
+		var fc: Color = _col_foam
+		fc.a = 0.52 + 0.18 * sin(_foam_phase[i] * 2.1)
+		_foam_col[i] = fc
 
 
 func _coast(r: float, s: float, angle: float) -> float:
@@ -92,23 +96,19 @@ func _fill_ring(which: int, scale_f: float, wobble: float, wobble_phase: float) 
 				_surf_b[i] = pt
 
 
-func _rebuild(delta: float) -> void:
-	time += delta
-	# Широкое мелководье: три мягких тона от #38B6E8 к #6ED6F5.
-	_fill_ring(0, 1.56, 10.0, time * 0.6)
-	_fill_ring(1, 1.42, 12.0, -time * 0.75)
-	_fill_ring(2, 1.28, 14.0, time * 0.9)
-	# Анимированный прибой: две пульсирующие пенные кромки у берега.
-	var pulse_a: float = 1.085 + 0.018 * sin(time * 1.6 + seed_v)
-	var pulse_b: float = 1.135 + 0.022 * sin(time * 1.6 + seed_v + 1.1)
-	_fill_ring(3, pulse_a, 6.0, time * 1.2)
-	_fill_ring(4, pulse_b, 8.0, -time * 1.0)
+func _rebuild() -> void:
+	# Статичная форма мелководья и прибоя (без анимации и перестроений в рантайме).
+	_fill_ring(0, 1.56, 10.0, 0.6)
+	_fill_ring(1, 1.42, 12.0, -0.75)
+	_fill_ring(2, 1.28, 14.0, 0.9)
+	_fill_ring(3, 1.085 + 0.018 * sin(seed_v), 6.0, 1.2)
+	_fill_ring(4, 1.135 + 0.022 * sin(seed_v + 1.1), 8.0, -1.0)
 
 
 func _build_dock_posts() -> void:
 	_post_base.clear()
 	_post_side.clear()
-	_post_phase.clear()
+	_post_col.clear()
 	var dir: Vector2 = WorldData.dock_direction(island)
 	var perp: Vector2 = Vector2(-dir.y, dir.x)
 	var start: Vector2 = WorldData.dock_start(island) - dir * 28.0
@@ -122,7 +122,10 @@ func _build_dock_posts() -> void:
 		for side in [1.0, -1.0]:
 			_post_base.append(base + perp * half_w * float(side))
 			_post_side.append(perp * float(side))
-			_post_phase.append(float(idx) * 1.9 + seed_v)
+			var ph: float = float(idx) * 1.9 + seed_v
+			var pc: Color = _col_foam
+			pc.a = 0.55 + 0.18 * sin(ph * 2.4)
+			_post_col.append(pc)
 			idx += 1
 
 
@@ -150,30 +153,11 @@ func camera_safe_zoom(cam: Camera2D) -> float:
 	return (maxf(z.x, 0.01) + maxf(z.y, 0.01)) * 0.5
 
 
-## Анимация прибоя включается/выключается извне гистерезисом 2400/2800 px.
-## Видимостью узла управляет только родительский IslandView (fade-in 4600->3600).
+## Прибой статичен: переключение активности не запускает _process и не перерисовывает узел.
 func set_active(value: bool) -> void:
-	if active == value:
-		return
 	active = value
+	set_process(false)
 	set_physics_process(false)
-	set_process(active)
-	if active:
-		_timer = 0.0
-		_rebuild(REDRAW_INTERVAL)
-		queue_redraw()
-
-
-func _process(delta: float) -> void:
-	if not active:
-		set_process(false)
-		return
-	_timer -= delta
-	if _timer > 0.0:
-		return
-	_timer = REDRAW_INTERVAL
-	_rebuild(REDRAW_INTERVAL)
-	queue_redraw()
 
 
 func _draw() -> void:
@@ -188,27 +172,19 @@ func _draw() -> void:
 	draw_colored_polygon(_ring_outer, co)
 	draw_colored_polygon(_ring_mid, cm)
 	draw_colored_polygon(_ring_inner, ci)
-	# Пенный прибой.
+	var fb: Color = _col_foam
+	fb.a = 0.30
+	draw_colored_polygon(_surf_b, fb)
 	var fa: Color = _col_foam
-	fa.a = 0.26 + 0.08 * sin(time * 1.6 + seed_v)
-	draw_colored_polygon(_surf_b, fa)
-	fa.a = 0.46 + 0.10 * sin(time * 1.9 + seed_v + 0.7)
+	fa.a = 0.48
 	draw_colored_polygon(_surf_a, fa)
-	# Барашки вдоль берега.
+	# Барашки вдоль берега (статичные).
 	for i in range(FOAM_COUNT):
-		var ph: float = _foam_phase[i]
-		var fc: Color = _col_foam
-		fc.a = 0.50 + 0.24 * sin(time * 2.1 + ph)
-		var rr_s: float = 1.0 + 0.06 * sin(time * 1.5 + ph)
-		_draw_ellipse(_foam_pos[i], _foam_rx[i] * rr_s, _foam_ry[i] * rr_s, fc)
+		_draw_ellipse(_foam_pos[i], _foam_rx[i], _foam_ry[i], _foam_col[i])
 	# Пена вокруг свай причала.
 	for i in range(_post_base.size()):
-		var ph2: float = _post_phase[i]
-		var pcol: Color = _col_foam
-		pcol.a = 0.55 + 0.25 * sin(time * 2.4 + ph2)
-		var center: Vector2 = _post_base[i] + _post_side[i] * (3.0 + 2.0 * sin(time * 1.8 + ph2))
-		var rx: float = 17.0 + 4.0 * sin(time * 1.7 + ph2)
-		_draw_ellipse(center, rx, rx * 0.46, pcol)
+		var center: Vector2 = _post_base[i] + _post_side[i] * 3.0
+		_draw_ellipse(center, 17.0, 8.0, _post_col[i])
 
 
 ## Рисование овала без создания массивов в _draw().
@@ -216,7 +192,7 @@ func _draw_ellipse(center: Vector2, rx: float, ry: float, color: Color) -> void:
 	draw_circle(center, minf(rx, ry), color)
 	if rx > ry * 1.15:
 		var off: float = rx - ry
-		var steps: int = 5
+		var steps: int = 3
 		for i in range(1, steps):
 			var t: float = float(i) / float(steps)
 			var x: float = off * t

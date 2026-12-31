@@ -72,9 +72,9 @@ static func draw_fruit_icon(canvas: CanvasItem, fruit_id: String, center: Vector
 		var ring_r: float = size * (0.50 + 0.045 * pulse)
 		var rc: Color = aura_col
 		rc.a = 0.30 + 0.24 * pulse
-		canvas.draw_arc(c, ring_r, 0.0, TAU, 28, rc, maxf(1.5, size * 0.035), true)
+		canvas.draw_arc(c, ring_r, 0.0, TAU, 18, rc, maxf(1.5, size * 0.035), true)
 		rc.a = 0.16 + 0.12 * (1.0 - pulse)
-		canvas.draw_arc(c, ring_r + size * 0.075, 0.0, TAU, 28, rc, maxf(1.0, size * 0.02), true)
+		canvas.draw_arc(c, ring_r + size * 0.075, 0.0, TAU, 18, rc, maxf(1.0, size * 0.02), true)
 		var particles: int = 4 if tier >= 2 else 3
 		for i in range(particles):
 			var pa: float = time * (1.6 if tier >= 2 else 1.25) + float(i) * TAU / float(particles) + phase

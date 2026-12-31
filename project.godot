@@ -26,6 +26,7 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=0
 window/size/resizable=true
+window/vsync/vsync_mode=1
 
 [input_devices]
 
@@ -36,6 +37,7 @@ pointing/emulate_touch_from_mouse=false
 
 common/physics_ticks_per_second=60
 common/max_physics_steps_per_frame=4
+common/physics_interpolation=true
 
 [rendering]
 
@@ -47,3 +49,4 @@ textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_2d=0
 environment/defaults/default_clear_color=Color(0.070588, 0.450980, 0.721569, 1)
 2d/snap/snap_2d_transforms_to_pixel=false
+2d/snap/snap_2d_vertices_to_pixel=false
