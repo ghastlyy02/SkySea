@@ -11,7 +11,7 @@ static func _p(center: Vector2, x: float, y: float, s: float, cs: float, sn: flo
 
 
 static func _ln(canvas: CanvasItem, center: Vector2, x1: float, y1: float, x2: float, y2: float, s: float, cs: float, sn: float, col: Color, w: float) -> void:
-	canvas.draw_line(_p(center, x1, y1, s, cs, sn), _p(center, x2, y2, s, cs, sn), col, maxf(1.0, w * s), true)
+	canvas.draw_line(_p(center, x1, y1, s, cs, sn), _p(center, x2, y2, s, cs, sn), col, maxf(1.0, w * s), false)
 
 
 static func _dot(canvas: CanvasItem, center: Vector2, x: float, y: float, r: float, s: float, cs: float, sn: float, col: Color) -> void:

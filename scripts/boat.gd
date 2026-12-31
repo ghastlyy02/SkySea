@@ -268,20 +268,20 @@ func _draw() -> void:
 	elif type_id == "sail":
 		draw_colored_polygon(_hull_sail, accent_color.darkened(0.08))
 		draw_colored_polygon(_stripe_sail, accent_color.lightened(0.32))
-		draw_line(Vector2(-4, -4), Vector2(-4, -45), Color("#E8F4FF"), 3.0, true)
+		draw_line(Vector2(-4, -4), Vector2(-4, -45), Color("#E8F4FF"), 3.0, false)
 		draw_colored_polygon(_sail_main, Color("#F4FBFF"))
 		draw_colored_polygon(_sail_left, Color("#CBE6FF"))
 	else:
 		draw_colored_polygon(_hull_sloop, accent_color)
 		draw_colored_polygon(_stripe_sloop, accent_color.lightened(0.38))
-		draw_line(Vector2(1, 0), Vector2(-20, 0), accent_color.darkened(0.25), 3.0, true)
-		draw_line(Vector2(-12, -7), Vector2(8, 0), Color("#F4FBFF"), 2.0, true)
-		draw_line(Vector2(-12, 7), Vector2(8, 0), Color("#F4FBFF"), 2.0, true)
+		draw_line(Vector2(1, 0), Vector2(-20, 0), accent_color.darkened(0.25), 3.0, false)
+		draw_line(Vector2(-12, -7), Vector2(8, 0), Color("#F4FBFF"), 2.0, false)
+		draw_line(Vector2(-12, 7), Vector2(8, 0), Color("#F4FBFF"), 2.0, false)
 	if boarded and game != null:
 		var bp: Player = game.player
 		if bp != null:
 			ChubrikVisuals.draw_chubrik(self, Vector2(-2.0, 4.0), 0.58, bp.selected_hero, Vector2.RIGHT, bob_time, bp.active_mode(), bp.combo_index, bp.attack_anim, 0.30, bp.hit_flash)
-		draw_line(Vector2(13, -3), Vector2(28, -12), Color("#E8F4FF"), 3.0, true)
+		draw_line(Vector2(13, -3), Vector2(28, -12), Color("#E8F4FF"), 3.0, false)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if boarded and game != null:
 		draw_string(_font if _font != null else ThemeDB.fallback_font, Vector2(-80, -48), display_name, HORIZONTAL_ALIGNMENT_CENTER, 160.0, 13, _pal_text)

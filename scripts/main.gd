@@ -4,7 +4,7 @@ extends Node2D
 ## Sable Fruits — единый бесшовный океан Первого моря: мир, бой, лодки, NPC, сохранение.
 
 const SAVE_PATH := "user://save.json"
-const AUTOSAVE_INTERVAL := 20.0
+const AUTOSAVE_INTERVAL := 45.0
 const ENEMY_NEAR_DIST := 1100.0
 const ENEMY_ACTIVE_DIST := 1650.0
 const ENEMY_LOD_INTERVAL := 0.25
@@ -327,7 +327,7 @@ func save_game() -> void:
 	var f: FileAccess = FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		return
-	f.store_string(JSON.stringify(data, "\t"))
+	f.store_string(JSON.stringify(data))
 	f.flush()
 	f.close()
 	kills_since_save = 0
@@ -983,7 +983,7 @@ func add_frozen_patch(pos: Vector2, radius: float = 72.0, life: float = 12.0) ->
 	frozen_patches.append({"pos": pos, "radius": radius, "life": life, "life_max": life})
 	if frozen_patches.size() > 190:
 		frozen_patches.pop_front()
-	queue_redraw()
+	# Перерисовку ведёт _process (10 Гц, пока есть патчи), лишний redraw здесь не нужен.
 
 
 # ---------------------------------------------------------------------------
@@ -2520,7 +2520,7 @@ func _process(delta: float) -> void:
 	world_time += delta
 	if _save_pending:
 		_save_wait += delta
-		if _save_wait >= 0.6:
+		if _save_wait >= 1.6:
 			save_game()
 	_update_camera(delta)
 	# Предпрогрев островов: ровно один остров за кадр на старте (пока идёт выбор героини).
@@ -3271,8 +3271,8 @@ func _draw() -> void:
 		_draw_ellipse_poly(pp + Vector2(-pr * 0.12, -pr * 0.1), pr * 0.56, pr * 0.38, core, 12)
 		var crack: Color = ICE_CRACK_COL
 		crack.a = 0.75
-		draw_line(pp + Vector2(-pr * 0.5, 0.0), pp + Vector2(pr * 0.15, pr * 0.1), crack, 2.0, true)
-		draw_line(pp + Vector2(pr * 0.15, pr * 0.1), pp + Vector2(pr * 0.46, -pr * 0.16), crack, 2.0, true)
+		draw_line(pp + Vector2(-pr * 0.5, 0.0), pp + Vector2(pr * 0.15, pr * 0.1), crack, 2.0, false)
+		draw_line(pp + Vector2(pr * 0.15, pr * 0.1), pp + Vector2(pr * 0.46, -pr * 0.16), crack, 2.0, false)
 	for pk in pickups:
 		var pkp: Vector2 = pk["pos"] as Vector2
 		if not view_rect.has_point(pkp):

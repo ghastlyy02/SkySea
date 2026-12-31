@@ -84,8 +84,8 @@ var _c_instinct: bool = false
 var _c_weapon_level: int = -1
 var _c_active_quest: String = "~"
 var _c_in_boat: bool = false
-var _c_dodge: int = -1
 var _c_skill_cd_q: int = -1
+var _cd_pts: PackedVector2Array = PackedVector2Array()
 var _c_near_island: String = "~"
 var _c_px: int = -999999
 var _c_py: int = -999999
@@ -795,11 +795,13 @@ func _pointer_up(index: int) -> void:
 	if not pointers.has(index):
 		return
 	var p: Dictionary = pointers[index] as Dictionary
-	if bool(p.get("joy", false)) and index == joy_pointer:
+	var was_joy: bool = bool(p.get("joy", false)) and index == joy_pointer
+	var was_skill: bool = int(p.get("skill", -1)) >= 0 and game != null
+	if was_joy:
 		joy_pointer = -1
 		joy_vector = Vector2.ZERO
 		joy_knob = Vector2.ZERO
-	elif int(p.get("skill", -1)) >= 0 and game != null:
+	elif was_skill:
 		var sl: int = int(p["skill"])
 		var anchor: Vector2 = _skill_slot_center(sl)
 		var start_pos: Vector2 = p.get("start", anchor) as Vector2
@@ -814,8 +816,10 @@ func _pointer_up(index: int) -> void:
 		else:
 			game.cast_slot_aimed(sl, anchor, end_pos, false)
 	pointers.erase(index)
-	_redraw_overlay()
-	queue_redraw()
+	# Полный HUD здесь не перерисовываем: снятие пальца с прыжка/рывка/удара
+	# не должно вызывать тяжёлый redraw. Overlay нужен только для джойстика/прицела.
+	if was_joy or was_skill:
+		_redraw_overlay()
 
 
 func _reset_pointers() -> void:
@@ -871,8 +875,11 @@ func _hit_region(pos: Vector2) -> Dictionary:
 func _trigger(reg: Dictionary) -> void:
 	var id: String = String(reg.get("id", ""))
 	var meta: Dictionary = reg.get("meta", {}) as Dictionary
-	press_timers[id] = 0.16
-	queue_redraw()
+	# Боевые кнопки (удар/прыжок/рывок/действие) не анимируют нажатие и не
+	# перерисовывают весь тяжёлый HUD: отклик даёт мир и лёгкий слой Overlay.
+	if id != "attack" and id != "jump" and id != "dash" and id != "interact":
+		press_timers[id] = 0.16
+		queue_redraw()
 	_activate(id, meta)
 
 
@@ -1637,9 +1644,6 @@ func _state_changed() -> bool:
 		if p.in_boat != _c_in_boat:
 			_c_in_boat = p.in_boat
 			ch = true
-		if p.dodge_charges != _c_dodge:
-			_c_dodge = p.dodge_charges
-			ch = true
 		var skcdq: int = 0
 		for i in range(p.skill_cd.size()):
 			skcdq = skcdq * 131 + int(round(float(p.skill_cd[i]) * 20.0))
@@ -2030,7 +2034,7 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 	_label(Vector2(info_rect.end.x - 10.0, info_rect.position.y + 26.0), coin_txt, 13, Color("#C98A12"), HORIZONTAL_ALIGNMENT_RIGHT)
 	var coin_c: Vector2 = Vector2(info_rect.end.x - 10.0 - ctw - 10.0, info_rect.position.y + 21.0)
 	draw_circle(coin_c, 6.0, Color("#F2C14E"))
-	draw_arc(coin_c, 6.0, 0.0, TAU, 12, Color("#B57A14"), 1.4, true)
+	draw_arc(coin_c, 6.0, 0.0, TAU, 12, Color("#B57A14"), 1.4, false)
 	draw_circle(coin_c, 2.0, Color("#FFF1B8"))
 	var menu_interactive: bool = interactive and started
 	_draw_big_menu_button(Rect2(col_x, 180.0, 176.0, 52.0), "open_stats", "Статы", pal, menu_interactive, p.stat_points > 0, Color("#F2C14E"))
@@ -2269,17 +2273,17 @@ func _draw_hotbar_fist(center: Vector2, size: float, col: Color) -> void:
 		var fh: float = 12.0 if k == 1 or k == 2 else 10.0
 		draw_circle(center + Vector2(fx, -5.0) * s, 2.7 * s, col)
 		draw_rect(Rect2(center + Vector2(fx - 2.5, -5.0 - fh * 0.5) * s, Vector2(5.0, fh) * s), col)
-	draw_line(center + Vector2(-11.0, -1.0) * s, center + Vector2(-5.0, 3.0) * s, col, 4.2 * s, true)
+	draw_line(center + Vector2(-11.0, -1.0) * s, center + Vector2(-5.0, 3.0) * s, col, 4.2 * s, false)
 	draw_rect(Rect2(center + Vector2(-8.0, 9.0) * s, Vector2(16.0, 5.0) * s), col)
 
 
 func _draw_hotbar_ice(center: Vector2, size: float) -> void:
 	# Ледяной кристальный трезубец #7CE8FF / #E6FBFF.
 	var s: float = size / 14.0
-	draw_line(center + Vector2(0.0, 12.0) * s, center + Vector2(0.0, -10.0) * s, Color("#7CE8FF"), 3.2 * s, true)
-	draw_line(center + Vector2(-9.0, -2.0) * s, center + Vector2(9.0, -2.0) * s, Color("#7CE8FF"), 2.8 * s, true)
-	draw_line(center + Vector2(-9.0, -2.0) * s, center + Vector2(-9.0, -11.0) * s, Color("#7CE8FF"), 2.8 * s, true)
-	draw_line(center + Vector2(9.0, -2.0) * s, center + Vector2(9.0, -11.0) * s, Color("#7CE8FF"), 2.8 * s, true)
+	draw_line(center + Vector2(0.0, 12.0) * s, center + Vector2(0.0, -10.0) * s, Color("#7CE8FF"), 3.2 * s, false)
+	draw_line(center + Vector2(-9.0, -2.0) * s, center + Vector2(9.0, -2.0) * s, Color("#7CE8FF"), 2.8 * s, false)
+	draw_line(center + Vector2(-9.0, -2.0) * s, center + Vector2(-9.0, -11.0) * s, Color("#7CE8FF"), 2.8 * s, false)
+	draw_line(center + Vector2(9.0, -2.0) * s, center + Vector2(9.0, -11.0) * s, Color("#7CE8FF"), 2.8 * s, false)
 	draw_circle(center + Vector2(0.0, -11.0) * s, 3.0 * s, Color("#E6FBFF"))
 	draw_circle(center + Vector2(-9.0, -12.0) * s, 2.6 * s, Color("#E6FBFF"))
 	draw_circle(center + Vector2(9.0, -12.0) * s, 2.6 * s, Color("#E6FBFF"))
@@ -2371,14 +2375,14 @@ func _draw_aim_overlay(pal: Dictionary) -> void:
 		var dirv: Vector2 = off / dist if dist > 0.5 else Vector2.ZERO
 		# Кольцо-джойстик 52px (радиус 26) у кнопки способности.
 		draw_circle(anchor, 27.0, Color(col.r, col.g, col.b, 0.16))
-		draw_arc(anchor, 26.0, 0.0, TAU, 18, Color(col.r, col.g, col.b, 0.95), 3.0, true)
+		draw_arc(anchor, 26.0, 0.0, TAU, 18, Color(col.r, col.g, col.b, 0.95), 3.0, false)
 		var knob: Vector2 = anchor + dirv * minf(dist, 26.0)
 		draw_circle(knob, 8.5, col.lightened(0.22))
-		draw_arc(knob, 8.5, 0.0, TAU, 18, Color(1.0, 1.0, 1.0, 0.9), 2.0, true)
+		draw_arc(knob, 8.5, 0.0, TAU, 18, Color(1.0, 1.0, 1.0, 0.9), 2.0, false)
 		if canceled:
 			draw_circle(pos, 21.0, Color(0.72, 0.24, 0.24, 0.94))
-			draw_line(pos + Vector2(-8.0, -8.0), pos + Vector2(8.0, 8.0), Color("#FFFFFF"), 3.4, true)
-			draw_line(pos + Vector2(8.0, -8.0), pos + Vector2(-8.0, 8.0), Color("#FFFFFF"), 3.4, true)
+			draw_line(pos + Vector2(-8.0, -8.0), pos + Vector2(8.0, 8.0), Color("#FFFFFF"), 3.4, false)
+			draw_line(pos + Vector2(8.0, -8.0), pos + Vector2(-8.0, 8.0), Color("#FFFFFF"), 3.4, false)
 			_label(Vector2(pos.x, pos.y - 28.0), "Отмена", 12, Color("#B63C3C"), HORIZONTAL_ALIGNMENT_CENTER)
 
 
@@ -2456,11 +2460,11 @@ func _draw_compass(pal: Dictionary) -> void:
 	_card(Rect2(14.0, 12.0, 176.0, 108.0), card, 22, Color(0.0, 0.0, 0.0, 0.0), 0, shadow, 6, Vector2(0.0, 3.0))
 	draw_circle(center + Vector2(0.0, 2.0), r, Color(shadow.r, shadow.g, shadow.b, shadow.a * 0.9))
 	draw_circle(center, r, pal["nested"] as Color)
-	draw_arc(center, r - 1.0, 0.0, TAU, 16, pal["active"] as Color, 3.4, true)
+	draw_arc(center, r - 1.0, 0.0, TAU, 16, pal["active"] as Color, 3.4, false)
 	for i in range(16):
 		var a: float = TAU * float(i) / 16.0
 		var len_i: float = 6.0 if i % 4 == 0 else 3.0
-		draw_line(center + Vector2(cos(a), sin(a)) * (r - 4.0 - len_i), center + Vector2(cos(a), sin(a)) * (r - 4.0), muted, 1.4, true)
+		draw_line(center + Vector2(cos(a), sin(a)) * (r - 4.0 - len_i), center + Vector2(cos(a), sin(a)) * (r - 4.0), muted, 1.4, false)
 	var info: Dictionary = _compass_info()
 	var dir: Vector2 = info.get("dir", Vector2.ZERO) as Vector2
 	var tx: float = 86.0
@@ -2468,12 +2472,12 @@ func _draw_compass(pal: Dictionary) -> void:
 		var tip: Vector2 = center + dir * 19.0
 		var tail: Vector2 = center - dir * 13.0
 		var side: Vector2 = dir.orthogonal() * 6.5
-		draw_line(tip, center + side, accent, 4.2, true)
-		draw_line(tip, center - side, accent, 4.2, true)
-		draw_line(tail, center + side, muted, 3.2, true)
-		draw_line(tail, center - side, muted, 3.2, true)
+		draw_line(tip, center + side, accent, 4.2, false)
+		draw_line(tip, center - side, accent, 4.2, false)
+		draw_line(tail, center + side, muted, 3.2, false)
+		draw_line(tail, center - side, muted, 3.2, false)
 		draw_circle(center, 4.0, card)
-		draw_arc(center, 4.0, 0.0, TAU, 14, accent, 1.8, true)
+		draw_arc(center, 4.0, 0.0, TAU, 14, accent, 1.8, false)
 		var dist_m: int = int(round(float(info.get("dist", 0.0)) * 0.25))
 		var island_name: String = _fit_text(String(info.get("name", "")), 12, 94.0)
 		var lv_min: int = int(info.get("level_min", 1))
@@ -2497,18 +2501,18 @@ func _draw_joystick(pal: Dictionary, _interactive: bool) -> void:
 	var base_col: Color = (pal["active"] as Color).lerp(card, 0.35 if active else 0.65)
 	draw_circle(base + Vector2(0.0, 4.0), 74.0, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.1))
 	draw_circle(base, 74.0, base_col)
-	draw_arc(base, 70.0, 0.0, TAU, 16, (pal["wave"] as Color).lerp(card, 0.25), 4.0, true)
-	draw_arc(base, 34.0, 0.0, TAU, 14, (pal["wave"] as Color).lerp(card, 0.4), 2.0, true)
+	draw_arc(base, 70.0, 0.0, TAU, 16, (pal["wave"] as Color).lerp(card, 0.25), 4.0, false)
+	draw_arc(base, 34.0, 0.0, TAU, 14, (pal["wave"] as Color).lerp(card, 0.4), 2.0, false)
 	for i in range(4):
 		var a: float = TAU * float(i) / 4.0
-		draw_line(base + Vector2(cos(a), sin(a)) * 46.0, base + Vector2(cos(a), sin(a)) * 58.0, pal["wave"] as Color, 2.6, true)
+		draw_line(base + Vector2(cos(a), sin(a)) * 46.0, base + Vector2(cos(a), sin(a)) * 58.0, pal["wave"] as Color, 2.6, false)
 	var knob: Vector2 = base + joy_knob
 	draw_circle(knob + Vector2(0.0, 3.0), 31.0, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.3))
 	draw_circle(knob, 31.0, card)
-	draw_arc(knob, 27.0, 0.0, TAU, 14, accent, 4.0, true)
+	draw_arc(knob, 27.0, 0.0, TAU, 14, accent, 4.0, false)
 	draw_circle(knob, 8.0, accent)
 	if joy_vector.length() > 0.05:
-		draw_line(knob, knob + joy_vector * 18.0, accent, 2.5, true)
+		draw_line(knob, knob + joy_vector * 18.0, accent, 2.5, false)
 
 
 func _draw_action_button(cx: float, cy: float, radius: float, id: String, kind: String, caption: String, pal: Dictionary, interactive: bool, highlight: bool = false) -> void:
@@ -2528,22 +2532,22 @@ func _draw_action_button(cx: float, cy: float, radius: float, id: String, kind: 
 		ring_col = accent
 		fg = pal["on_accent"] as Color
 	draw_circle(center, radius, bg)
-	draw_arc(center, radius - 1.5, 0.0, TAU, 18, ring_col, 4.0, true)
+	draw_arc(center, radius - 1.5, 0.0, TAU, 18, ring_col, 4.0, false)
 	match kind:
 		"attack":
 			var blade_a: Vector2 = center + Vector2(-21.0, 21.0)
 			var blade_b: Vector2 = center + Vector2(20.0, -20.0)
-			draw_line(blade_a, blade_b, fg, 6.0, true)
-			draw_line(blade_a, center + Vector2(-28.0, 28.0), fg, 4.0, true)
-			draw_line(center + Vector2(-12.0, -4.0), center + Vector2(4.0, 12.0), fg, 4.5, true)
-			draw_arc(center, radius - 12.0, -1.25, 0.1, 16, accent if not highlight else fg, 2.6, true)
+			draw_line(blade_a, blade_b, fg, 6.0, false)
+			draw_line(blade_a, center + Vector2(-28.0, 28.0), fg, 4.0, false)
+			draw_line(center + Vector2(-12.0, -4.0), center + Vector2(4.0, 12.0), fg, 4.5, false)
+			draw_arc(center, radius - 12.0, -1.25, 0.1, 16, accent if not highlight else fg, 2.6, false)
 		"jump":
-			draw_line(center + Vector2(0.0, 15.0), center + Vector2(0.0, -17.0), fg, 5.0, true)
-			draw_polyline(PackedVector2Array([center + Vector2(-12.0, -5.0), center + Vector2(0.0, -18.0), center + Vector2(12.0, -5.0)]), fg, 5.0, true)
-			draw_arc(center + Vector2(0.0, 20.0), 12.0, 0.2 * PI, 0.8 * PI, 10, fg, 3.0, true)
+			draw_line(center + Vector2(0.0, 15.0), center + Vector2(0.0, -17.0), fg, 5.0, false)
+			draw_polyline(PackedVector2Array([center + Vector2(-12.0, -5.0), center + Vector2(0.0, -18.0), center + Vector2(12.0, -5.0)]), fg, 5.0, false)
+			draw_arc(center + Vector2(0.0, 20.0), 12.0, 0.2 * PI, 0.8 * PI, 10, fg, 3.0, false)
 		"dash":
-			draw_polyline(PackedVector2Array([center + Vector2(-16.0, -13.0), center + Vector2(-2.0, 0.0), center + Vector2(-16.0, 13.0)]), fg, 5.0, true)
-			draw_polyline(PackedVector2Array([center + Vector2(2.0, -13.0), center + Vector2(16.0, 0.0), center + Vector2(2.0, 13.0)]), fg, 5.0, true)
+			draw_polyline(PackedVector2Array([center + Vector2(-16.0, -13.0), center + Vector2(-2.0, 0.0), center + Vector2(-16.0, 13.0)]), fg, 5.0, false)
+			draw_polyline(PackedVector2Array([center + Vector2(2.0, -13.0), center + Vector2(16.0, 0.0), center + Vector2(2.0, 13.0)]), fg, 5.0, false)
 		"interact":
 			var key_rect: Rect2 = Rect2(center.x - 15.0, center.y - 15.0, 30.0, 30.0)
 			_card(key_rect, Color(0.0, 0.0, 0.0, 0.0), 8, fg, 3)
@@ -2583,11 +2587,11 @@ func _draw_skill_button(cx: float, cy: float, slot: int, key_label: String, pal:
 	var cd: float = float(info.get("cd", 0.0))
 	var cd_max: float = maxf(0.01, float(info.get("cd_max", 1.0)))
 	draw_circle(center, radius, card)
-	draw_arc(center, radius - 1.5, 0.0, TAU, 18, border, 4.0, true)
+	draw_arc(center, radius - 1.5, 0.0, TAU, 18, border, 4.0, false)
 	if locked:
 		# замок
 		var lc: Color = muted
-		draw_arc(center + Vector2(0.0, -3.0), 6.5, PI, TAU, 12, lc, 2.6, true)
+		draw_arc(center + Vector2(0.0, -3.0), 6.5, PI, TAU, 12, lc, 2.6, false)
 		_card(Rect2(center.x - 9.0, center.y - 3.0, 18.0, 14.0), lc, 8)
 		draw_circle(center + Vector2(0.0, 4.0), 2.2, card)
 	else:
@@ -2599,13 +2603,15 @@ func _draw_skill_button(cx: float, cy: float, slot: int, key_label: String, pal:
 			_label(Vector2(center.x, center.y + 11.0), _fit_text(lines[1], 11, radius * 1.62), 11, fg, HORIZONTAL_ALIGNMENT_CENTER)
 		if cd > 0.0:
 			var ratio: float = clampf(cd / cd_max, 0.0, 1.0)
-			var pts: PackedVector2Array = PackedVector2Array([center])
 			var steps: int = 24
+			if _cd_pts.size() != steps + 2:
+				_cd_pts.resize(steps + 2)
+			_cd_pts[0] = center
 			var start_a: float = -PI * 0.5
 			for i in range(steps + 1):
 				var a: float = start_a + TAU * ratio * float(i) / float(steps)
-				pts.append(center + Vector2(cos(a), sin(a)) * (radius - 3.0))
-			draw_colored_polygon(pts, Color(0.0, 0.0, 0.0, 0.48))
+				_cd_pts[i + 1] = center + Vector2(cos(a), sin(a)) * (radius - 3.0)
+			draw_colored_polygon(_cd_pts, Color(0.0, 0.0, 0.0, 0.48))
 			_label(Vector2(center.x, center.y + 5.0), "%.1f" % cd, 13, Color(1.0, 1.0, 1.0, 0.95), HORIZONTAL_ALIGNMENT_CENTER)
 	# Бейдж клавиши
 	var badge: Vector2 = center + Vector2(-radius * 0.72, -radius * 0.72)
@@ -2737,8 +2743,8 @@ func _modal_header(panel: Rect2, title: String, subtitle: String, pal: Dictionar
 		_card(cr, pal["active"] as Color, 22)
 		var c: Vector2 = cr.get_center()
 		var fg: Color = pal["text"] as Color
-		draw_line(c + Vector2(-8.0, -8.0), c + Vector2(8.0, 8.0), fg, 3.0, true)
-		draw_line(c + Vector2(8.0, -8.0), c + Vector2(-8.0, 8.0), fg, 3.0, true)
+		draw_line(c + Vector2(-8.0, -8.0), c + Vector2(8.0, 8.0), fg, 3.0, false)
+		draw_line(c + Vector2(8.0, -8.0), c + Vector2(-8.0, 8.0), fg, 3.0, false)
 		_end_scale()
 		_push_region("close_modal", cr)
 
@@ -2808,36 +2814,36 @@ func _island_quests_done(island_id: String) -> bool:
 
 func _draw_tech_icon(ic: Vector2, key: String, col: Color) -> void:
 	if key == "aura":
-		draw_arc(ic, 16.0, 0.0, TAU, 18, col, 3.0, true)
-		draw_arc(ic, 9.0, 0.0, TAU, 18, col, 2.4, true)
+		draw_arc(ic, 16.0, 0.0, TAU, 18, col, 3.0, false)
+		draw_arc(ic, 9.0, 0.0, TAU, 18, col, 2.4, false)
 		draw_circle(ic, 3.5, col)
 		for i in range(4):
 			var a: float = TAU * float(i) / 4.0 + 0.4
-			draw_line(ic + Vector2(cos(a), sin(a)) * 19.0, ic + Vector2(cos(a), sin(a)) * 24.0, col, 2.4, true)
+			draw_line(ic + Vector2(cos(a), sin(a)) * 19.0, ic + Vector2(cos(a), sin(a)) * 24.0, col, 2.4, false)
 	elif key == "instinct":
 		_ellipse(ic, 17.0, 10.0, col, 20)
 		draw_circle(ic, 6.0, Color(0.0, 0.0, 0.0, 0.4))
 		draw_circle(ic, 2.6, col)
 	else:
-		draw_polyline(PackedVector2Array([ic + Vector2(-10.0, 2.0), ic + Vector2(0.0, -9.0), ic + Vector2(10.0, 2.0)]), col, 3.4, true)
-		draw_polyline(PackedVector2Array([ic + Vector2(-10.0, 12.0), ic + Vector2(0.0, 1.0), ic + Vector2(10.0, 12.0)]), col, 3.4, true)
+		draw_polyline(PackedVector2Array([ic + Vector2(-10.0, 2.0), ic + Vector2(0.0, -9.0), ic + Vector2(10.0, 2.0)]), col, 3.4, false)
+		draw_polyline(PackedVector2Array([ic + Vector2(-10.0, 12.0), ic + Vector2(0.0, 1.0), ic + Vector2(10.0, 12.0)]), col, 3.4, false)
 
 
 func _draw_boat_emblem(center: Vector2, tid: String, col: Color, sc: float) -> void:
 	var white: Color = Color(1.0, 1.0, 1.0, 0.95)
-	draw_arc(center + Vector2(0.0, 22.0) * sc, 34.0 * sc, 0.15 * PI, 0.85 * PI, 16, Color(col.r, col.g, col.b, 0.55), 3.0 * sc, true)
+	draw_arc(center + Vector2(0.0, 22.0) * sc, 34.0 * sc, 0.15 * PI, 0.85 * PI, 16, Color(col.r, col.g, col.b, 0.55), 3.0 * sc, false)
 	var hull: PackedVector2Array = PackedVector2Array([
 		center + Vector2(-36.0, 4.0) * sc, center + Vector2(36.0, 4.0) * sc,
 		center + Vector2(24.0, 22.0) * sc, center + Vector2(-26.0, 22.0) * sc
 	])
 	draw_colored_polygon(hull, col)
-	draw_polyline(PackedVector2Array([hull[0], hull[3], hull[2], hull[1], hull[0]]), col.lightened(0.3), 2.5 * sc, true)
+	draw_polyline(PackedVector2Array([hull[0], hull[3], hull[2], hull[1], hull[0]]), col.lightened(0.3), 2.5 * sc, false)
 	if tid == "speed":
 		draw_rect(Rect2(center + Vector2(-13.0, -9.0) * sc, Vector2(27.0, 13.0) * sc), white)
 		draw_rect(Rect2(center + Vector2(19.0, -3.0) * sc, Vector2(9.0, 7.0) * sc), col.darkened(0.3))
-		draw_arc(center + Vector2(-38.0, 14.0) * sc, 10.0 * sc, 0.55 * PI, 1.45 * PI, 8, Color(col.r, col.g, col.b, 0.7), 3.0 * sc, true)
+		draw_arc(center + Vector2(-38.0, 14.0) * sc, 10.0 * sc, 0.55 * PI, 1.45 * PI, 8, Color(col.r, col.g, col.b, 0.7), 3.0 * sc, false)
 	else:
-		draw_line(center + Vector2(0.0, 4.0) * sc, center + Vector2(0.0, -40.0) * sc, white, 3.0 * sc, true)
+		draw_line(center + Vector2(0.0, 4.0) * sc, center + Vector2(0.0, -40.0) * sc, white, 3.0 * sc, false)
 		var sail: PackedVector2Array = PackedVector2Array([
 			center + Vector2(3.0, -38.0) * sc, center + Vector2(31.0, 0.0) * sc, center + Vector2(3.0, 0.0) * sc
 		])
@@ -2865,12 +2871,12 @@ func _draw_logo(center: Vector2, s: float) -> void:
 	var rect: Rect2 = Rect2(center - Vector2(s, s) * 0.5, Vector2(s, s))
 	_card(rect, Color("#14161C"), 22, Color(0.0, 0.0, 0.0, 0.0), 0, Color(0.0, 0.0, 0.0, 0.42), 8, Vector2(0.0, 4.0))
 	draw_circle(center + Vector2(0.0, -s * 0.03), s * 0.27, Color("#0A0B0E"))
-	draw_arc(center + Vector2(0.0, -s * 0.03), s * 0.27, 0.0, TAU, 18, Color("#F5F7FA"), maxf(2.0, s * 0.035), true)
+	draw_arc(center + Vector2(0.0, -s * 0.03), s * 0.27, 0.0, TAU, 18, Color("#F5F7FA"), maxf(2.0, s * 0.035), false)
 	draw_circle(center + Vector2(-s * 0.08, -s * 0.10), s * 0.07, Color("#F5F7FA"))
-	draw_line(center + Vector2(s * 0.02, -s * 0.28), center + Vector2(s * 0.16, -s * 0.38), Color("#7CE8FF"), maxf(2.0, s * 0.05), true)
+	draw_line(center + Vector2(s * 0.02, -s * 0.28), center + Vector2(s * 0.16, -s * 0.38), Color("#7CE8FF"), maxf(2.0, s * 0.05), false)
 	_ellipse(center + Vector2(s * 0.20, -s * 0.37), s * 0.11, s * 0.05, Color("#7CE8FF"), 12)
-	draw_arc(center + Vector2(0.0, s * 0.16), s * 0.32, 0.25, PI - 0.25, 16, Color("#7CE8FF"), maxf(2.0, s * 0.045), true)
-	draw_arc(center + Vector2(0.0, s * 0.24), s * 0.38, 0.38, PI - 0.38, 16, Color("#F5F7FA"), maxf(1.5, s * 0.03), true)
+	draw_arc(center + Vector2(0.0, s * 0.16), s * 0.32, 0.25, PI - 0.25, 16, Color("#7CE8FF"), maxf(2.0, s * 0.045), false)
+	draw_arc(center + Vector2(0.0, s * 0.24), s * 0.38, 0.38, PI - 0.38, 16, Color("#F5F7FA"), maxf(1.5, s * 0.03), false)
 	if s >= 120.0:
 		_label(Vector2(center.x, rect.end.y - s * 0.12), "Sable Fruits", int(clampf(s * 0.11, 14.0, 38.0)), Color("#F5F7FA"), HORIZONTAL_ALIGNMENT_CENTER)
 
@@ -3036,15 +3042,15 @@ func _draw_style_icon(center: Vector2, style_id: String, size: float, p: Player)
 		else:
 			draw_circle(center, 22.0 * s, Color("#F2A93B"))
 			draw_circle(center + Vector2(-6.0, -7.0) * s, 6.0 * s, Color("#FFE0A8"))
-			draw_line(center + Vector2(3.0, -20.0) * s, center + Vector2(12.0, -29.0) * s, Color("#2E7D4F"), 3.0 * s, true)
+			draw_line(center + Vector2(3.0, -20.0) * s, center + Vector2(12.0, -29.0) * s, Color("#2E7D4F"), 3.0 * s, false)
 	else:
 		var col: Color = Color("#7CE8FF")
 		draw_circle(center + Vector2(0.0, 5.0) * s, 16.0 * s, col)
-		draw_line(center + Vector2(-17.0, 2.0) * s, center + Vector2(-17.0, 20.0) * s, col, 6.0 * s, true)
-		draw_line(center + Vector2(-8.0, -8.0) * s, center + Vector2(-8.0, 10.0) * s, col, 5.0 * s, true)
-		draw_line(center + Vector2(2.0, -11.0) * s, center + Vector2(2.0, 10.0) * s, col, 5.0 * s, true)
-		draw_line(center + Vector2(12.0, -6.0) * s, center + Vector2(12.0, 10.0) * s, col, 5.0 * s, true)
-		draw_arc(center + Vector2(0.0, 5.0) * s, 16.0 * s, 0.0, TAU, 18, Color("#7CC4F2"), 3.0 * s, true)
+		draw_line(center + Vector2(-17.0, 2.0) * s, center + Vector2(-17.0, 20.0) * s, col, 6.0 * s, false)
+		draw_line(center + Vector2(-8.0, -8.0) * s, center + Vector2(-8.0, 10.0) * s, col, 5.0 * s, false)
+		draw_line(center + Vector2(2.0, -11.0) * s, center + Vector2(2.0, 10.0) * s, col, 5.0 * s, false)
+		draw_line(center + Vector2(12.0, -6.0) * s, center + Vector2(12.0, 10.0) * s, col, 5.0 * s, false)
+		draw_arc(center + Vector2(0.0, 5.0) * s, 16.0 * s, 0.0, TAU, 18, Color("#7CC4F2"), 3.0 * s, false)
 
 
 func _inv_item_mastery(p: Player, item: Dictionary) -> float:
@@ -3213,8 +3219,8 @@ func _draw_inventory_detail(dr: Rect2, pal: Dictionary, p: Player, item: Diction
 	var close_r: Rect2 = Rect2(dr.end.x - 44.0, dr.position.y + 12.0, 32.0, 32.0)
 	_card(close_r, pal["active"] as Color, 8)
 	var cc: Vector2 = close_r.get_center()
-	draw_line(cc + Vector2(-6.0, -6.0), cc + Vector2(6.0, 6.0), pal["text"] as Color, 2.6, true)
-	draw_line(cc + Vector2(6.0, -6.0), cc + Vector2(-6.0, 6.0), pal["text"] as Color, 2.6, true)
+	draw_line(cc + Vector2(-6.0, -6.0), cc + Vector2(6.0, 6.0), pal["text"] as Color, 2.6, false)
+	draw_line(cc + Vector2(6.0, -6.0), cc + Vector2(-6.0, 6.0), pal["text"] as Color, 2.6, false)
 	_push_region("inv_close_detail", close_r)
 	# Крупный процедурный рисунок предмета.
 	var tile: Rect2 = Rect2(dr.position.x + (dr.size.x - 124.0) * 0.5, dr.position.y + 18.0, 124.0, 124.0)
@@ -3532,9 +3538,9 @@ func _modal_weapon(panel: Rect2, pal: Dictionary) -> void:
 	var cr1: Rect2 = Rect2(panel.position.x + 28.0, top, cw, ch)
 	_card(cr1, pal["active"] as Color, 22)
 	var c1: Vector2 = Vector2(cr1.get_center().x, cr1.position.y + 62.0)
-	draw_line(c1 + Vector2(-24.0, 24.0), c1 + Vector2(24.0, -24.0), Color("#E8F1FA"), 6.0, true)
-	draw_line(c1 + Vector2(-13.0, -5.0), c1 + Vector2(5.0, 13.0), Color("#F2C14E"), 5.0, true)
-	draw_line(c1 + Vector2(-24.0, 24.0), c1 + Vector2(-33.0, 33.0), Color("#8B6B45"), 5.0, true)
+	draw_line(c1 + Vector2(-24.0, 24.0), c1 + Vector2(24.0, -24.0), Color("#E8F1FA"), 6.0, false)
+	draw_line(c1 + Vector2(-13.0, -5.0), c1 + Vector2(5.0, 13.0), Color("#F2C14E"), 5.0, false)
+	draw_line(c1 + Vector2(-24.0, 24.0), c1 + Vector2(-33.0, 33.0), Color("#8B6B45"), 5.0, false)
 	draw_circle(c1 + Vector2(-34.0, 34.0), 5.0, Color("#F2C14E"))
 	_label(Vector2(cr1.get_center().x, cr1.position.y + 128.0), "Меч +%d / +10" % p.weapon_level, 20, pal["text"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
 	_wrap(Rect2(cr1.position.x + 22.0, cr1.position.y + 142.0, cr1.size.x - 44.0, 44.0), "Заточка усиливает урон и скорость меча. Каждый следующий уровень дороже.", 13, pal["muted"] as Color, 3, HORIZONTAL_ALIGNMENT_CENTER)
@@ -3549,8 +3555,8 @@ func _modal_weapon(panel: Rect2, pal: Dictionary) -> void:
 	_card(cr2, pal["active"] as Color, 22)
 	var c2: Vector2 = Vector2(cr2.get_center().x, cr2.position.y + 62.0)
 	draw_circle(c2, 30.0, Color("#E85D6A"))
-	draw_line(c2 + Vector2(0.0, -16.0), c2 + Vector2(0.0, 16.0), Color(1.0, 1.0, 1.0, 1.0), 7.0, true)
-	draw_line(c2 + Vector2(-16.0, 0.0), c2 + Vector2(16.0, 0.0), Color(1.0, 1.0, 1.0, 1.0), 7.0, true)
+	draw_line(c2 + Vector2(0.0, -16.0), c2 + Vector2(0.0, 16.0), Color(1.0, 1.0, 1.0, 1.0), 7.0, false)
+	draw_line(c2 + Vector2(-16.0, 0.0), c2 + Vector2(16.0, 0.0), Color(1.0, 1.0, 1.0, 1.0), 7.0, false)
 	_label(Vector2(cr2.get_center().x, cr2.position.y + 128.0), "Лечение · 80 монет", 20, pal["text"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
 	_wrap(Rect2(cr2.position.x + 22.0, cr2.position.y + 142.0, cr2.size.x - 44.0, 44.0), "Полностью восстанавливает здоровье героя.", 13, pal["muted"] as Color, 3, HORIZONTAL_ALIGNMENT_CENTER)
 	_label(Vector2(cr2.get_center().x, cr2.position.y + 210.0), "Здоровье: %d / %d" % [int(ceil(p.hp)), int(round(p.max_hp))], 14, pal["good"] as Color, HORIZONTAL_ALIGNMENT_CENTER)
@@ -3880,8 +3886,8 @@ func _modal_sword_dealer(panel: Rect2, pal: Dictionary) -> void:
 		var icon_rect: Rect2 = Rect2(ix, iy, 56.0, 56.0)
 		_card(icon_rect, pal["card"] as Color, 16)
 		var ic: Vector2 = icon_rect.get_center()
-		draw_line(ic + Vector2(-14.0, 16.0), ic + Vector2(14.0, -16.0), scol.darkened(0.25), 4.2, true)
-		draw_line(ic + Vector2(-16.0, 8.0), ic + Vector2(-8.0, 16.0), scol.darkened(0.35), 3.0, true)
+		draw_line(ic + Vector2(-14.0, 16.0), ic + Vector2(14.0, -16.0), scol.darkened(0.25), 4.2, false)
+		draw_line(ic + Vector2(-16.0, 8.0), ic + Vector2(-8.0, 16.0), scol.darkened(0.35), 3.0, false)
 		draw_circle(ic + Vector2(-15.0, 17.0), 3.2, scol.darkened(0.35))
 		var sname: String = String(sdata.get("name", "Меч"))
 		var rarity: String = String(sdata.get("rarity", "common"))
@@ -4095,10 +4101,10 @@ func _draw_auth_field(box: Rect2, field_id: String, value: String, placeholder: 
 		var ec: Vector2 = er.get_center()
 		var ps: float = _press_scale("auth_eye")
 		_begin_scale(ec, ps)
-		draw_arc(ec, 8.5, 0.0, TAU, 18, text if auth_show_pass else muted, 2.0, true)
+		draw_arc(ec, 8.5, 0.0, TAU, 18, text if auth_show_pass else muted, 2.0, false)
 		draw_circle(ec, 3.4, pal["azure"] as Color if auth_show_pass else muted)
 		if not auth_show_pass:
-			draw_line(ec + Vector2(-9.0, 9.0), ec + Vector2(9.0, -9.0), pal["azure"] as Color, 2.2, true)
+			draw_line(ec + Vector2(-9.0, 9.0), ec + Vector2(9.0, -9.0), pal["azure"] as Color, 2.2, false)
 		_end_scale()
 		_push_region("auth_eye", er)
 	_push_region(field_id, box)
@@ -4255,14 +4261,14 @@ func _draw_island_outline(cx: float, base_y: float, width: float, height: float,
 		var x: float = cx + (t - 0.5) * width
 		var y: float = base_y - sin(t * PI) * height * (0.78 + 0.22 * sin(t * PI * 2.0))
 		pts.append(Vector2(x, y))
-	draw_polyline(pts, col, thick, true)
+	draw_polyline(pts, col, thick, false)
 	# Пальма: ствол и листья-дуги.
 	var top: Vector2 = Vector2(cx + width * 0.05, base_y - height * 0.78)
-	draw_line(Vector2(cx + width * 0.02, base_y - height * 0.35), top, col, thick * 0.8, true)
+	draw_line(Vector2(cx + width * 0.02, base_y - height * 0.35), top, col, thick * 0.8, false)
 	for k in range(5):
 		var a: float = -PI * 0.92 + float(k) * PI * 0.21
 		var tip: Vector2 = top + Vector2(cos(a), sin(a)) * height * 0.34
-		draw_arc(top.lerp(tip, 0.5), height * 0.17, a - 0.9, a + 0.4, 8, col, thick * 0.65, true)
+		draw_arc(top.lerp(tip, 0.5), height * 0.17, a - 0.9, a + 0.4, 8, col, thick * 0.65, false)
 
 
 func _draw_loading_screen(_pal: Dictionary) -> void:
@@ -4299,9 +4305,9 @@ func _draw_loading_screen(_pal: Dictionary) -> void:
 	# Плывущая линия горизонта с мягким свечением.
 	var horizon_y: float = sh * 0.70 + sin(now * 0.55) * 9.0 + sin(now * 0.21 + 1.1) * 4.0
 	var hglow: Color = Color(0.88, 0.97, 1.0, 0.10)
-	draw_line(Vector2(0.0, horizon_y), Vector2(sw, horizon_y), hglow, 10.0, true)
-	draw_line(Vector2(0.0, horizon_y), Vector2(sw, horizon_y), Color(0.94, 0.99, 1.0, 0.26), 2.0, true)
-	draw_line(Vector2(0.0, horizon_y - 3.5), Vector2(sw, horizon_y - 3.5), Color(0.84, 0.96, 1.0, 0.08), 1.5, true)
+	draw_line(Vector2(0.0, horizon_y), Vector2(sw, horizon_y), hglow, 10.0, false)
+	draw_line(Vector2(0.0, horizon_y), Vector2(sw, horizon_y), Color(0.94, 0.99, 1.0, 0.26), 2.0, false)
+	draw_line(Vector2(0.0, horizon_y - 3.5), Vector2(sw, horizon_y - 3.5), Color(0.84, 0.96, 1.0, 0.08), 1.5, false)
 	# Волны внизу: четыре лёгких плывущих штриха в предвыделенном буфере.
 	if _loading_wave_pts.size() != 41:
 		_loading_wave_pts.resize(41)
@@ -4312,7 +4318,7 @@ func _draw_loading_screen(_pal: Dictionary) -> void:
 			var amp: float = 4.0 + float(wv) * 1.4
 			_loading_wave_pts[i] = Vector2(tx, wy + sin(tx * 0.011 + float(wv) * 1.7 + now * (0.75 + float(wv) * 0.12)) * amp)
 		var wcol: Color = Color(0.92, 0.98, 1.0, 0.30 - float(wv) * 0.05)
-		draw_polyline(_loading_wave_pts, wcol, 2.0, true)
+		draw_polyline(_loading_wave_pts, wcol, 2.0, false)
 	# Крупный логотип с мягким появлением (alpha + лёгкий масштаб).
 	if not _logo_checked:
 		_logo_checked = true

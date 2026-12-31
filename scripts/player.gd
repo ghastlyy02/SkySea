@@ -568,12 +568,10 @@ func _physics_process(delta: float) -> void:
 
 ## Перерисовка игрока только при смене состояния/анимации: в покое 10 Гц, в движении 20 Гц.
 func _tick_visual(delta: float, force: bool = false, moving: bool = false) -> void:
-	if force:
-		_redraw_accum = 0.0
-		queue_redraw()
-		return
+	# Боевые анимации (рывок/полёт/атака) — 30 Гц, ходьба/прыжок — 20 Гц, покой — 10 Гц.
+	# Раньше force перерисовывал игрока каждый физический кадр (60 Гц) на рывке.
 	_redraw_accum += delta
-	var interval: float = 0.05 if moving else 0.1
+	var interval: float = 0.033 if force else (0.05 if moving else 0.1)
 	if _redraw_accum >= interval:
 		_redraw_accum = 0.0
 		queue_redraw()
@@ -833,7 +831,8 @@ func attack() -> void:
 			game.fx.spawn_slash(global_position + facing * 24.0, facing.angle(), slash_col, atk_range, 1.25, 0.23)
 		if is_ice:
 			game.fx.spawn_slash(global_position + facing * 18.0, facing.angle() + 0.10, Color("#7CE8FF"), atk_range * 0.82, 1.45, 0.20)
-	game.request_save()
+	# Серийные удары не пишут сохранение на каждый взмах: мастерию сохранят
+	# отложенный request_save (с убийств/навыков) или автосейв.
 
 
 func use_skill(slot: int, aim_dir: Vector2 = Vector2.ZERO, aim_point: Vector2 = Vector2.INF) -> void:
@@ -967,8 +966,6 @@ func take_damage(amount: float, source_pos: Vector2 = Vector2.ZERO, ignore_invul
 			global_position += push.normalized() * 12.0
 	if hp <= 0.0:
 		_die()
-	elif game.hud != null:
-		game.hud.queue_redraw()
 
 
 func _die() -> void:
@@ -1233,14 +1230,14 @@ func _draw() -> void:
 		var glow: Color = Color("#FFE680")
 		glow.a = 0.30
 		draw_circle(Vector2(0.0, body_y), 42.0, glow)
-		draw_arc(Vector2(0.0, body_y), 36.0, 0.0, TAU, 16, Color("#FFE680"), 3.0, true)
+		draw_arc(Vector2(0.0, body_y), 36.0, 0.0, TAU, 16, Color("#FFE680"), 3.0, false)
 		_poly3(Vector2(-8, body_y - 2), Vector2(-48, body_y - 22), Vector2(-26, body_y + 3), Color("#FFF2B8"))
 		_poly3(Vector2(8, body_y - 2), Vector2(48, body_y - 22), Vector2(26, body_y + 3), Color("#FFF2B8"))
 	if aura_active and bool(techniques.get("aura", false)):
 		var aura_col: Color = Color("#7D51D6")
 		aura_col.a = 0.28 + 0.08 * sin(bob_time * 4.0)
 		draw_circle(Vector2(0.0, body_y), 34.0, aura_col)
-		draw_arc(Vector2(0.0, body_y), 40.0, 0.0, TAU, 16, Color(0.12, 0.08, 0.20, 0.55), 5.0, true)
+		draw_arc(Vector2(0.0, body_y), 40.0, 0.0, TAU, 16, Color(0.12, 0.08, 0.20, 0.55), 5.0, false)
 	# Чубрик: тело рисуется всегда, руки — только в слоте [1] «Борьба».
 	var mode: String = active_kind()
 	var atk_total: float = 0.30 if (mode == "fruit_eaten" and current_fruit == "ice") else (0.32 if mode == "sword" else 0.27)
@@ -1257,50 +1254,50 @@ func _draw() -> void:
 		match equipped_sword:
 			"iron_mace":
 				var m_len: float = 52.0 + float(weapon_level) * 1.5
-				draw_line(hand_r, hand_r + fwd * m_len, Color("#8C7A66"), 5.0, true)
+				draw_line(hand_r, hand_r + fwd * m_len, Color("#8C7A66"), 5.0, false)
 				draw_circle(hand_r + fwd * m_len + side * 2.0, 10.5, scol)
 				draw_circle(hand_r + fwd * m_len - fwd * 2.0, 6.0, scol.lightened(0.25))
 			"pipe":
 				var p_len: float = 66.0 + float(weapon_level) * 1.5
-				draw_line(hand_r, hand_r + fwd * p_len, scol, 8.0, true)
-				draw_line(hand_r - side * 5.0, hand_r + side * 5.0, scol.darkened(0.25), 6.0, true)
+				draw_line(hand_r, hand_r + fwd * p_len, scol, 8.0, false)
+				draw_line(hand_r - side * 5.0, hand_r + side * 5.0, scol.darkened(0.25), 6.0, false)
 				draw_circle(hand_r + fwd * p_len, 6.5, scol.lightened(0.35))
 			"bo_staff":
 				var b_len: float = 74.0 + float(weapon_level) * 1.5
-				draw_line(hand_r - fwd * 24.0, hand_r + fwd * b_len, Color("#C9A86A"), 4.3, true)
-				draw_line(hand_r + fwd * b_len, hand_r + fwd * (b_len + 10.0), scol, 3.0, true)
+				draw_line(hand_r - fwd * 24.0, hand_r + fwd * b_len, Color("#C9A86A"), 4.3, false)
+				draw_line(hand_r + fwd * b_len, hand_r + fwd * (b_len + 10.0), scol, 3.0, false)
 				draw_circle(hand_r + fwd * (b_len + 12.0), 4.5, scol.lightened(0.3))
 				draw_circle(hand_r - fwd * 24.0, 3.8, Color("#FFE680"))
 			"trident":
 				_draw_trident(hand_r, fwd, side, 58.0 + float(weapon_level) * 1.5, Color("#7CE8FF"), Color("#E6FBFF"))
 			"twin_blades":
 				var t_len: float = 36.0 + float(weapon_level) * 1.2
-				draw_line(hand_r, hand_r + fwd * t_len + side * 5.0, scol, 3.6, true)
-				draw_line(hand_l, hand_l + fwd * t_len - side * 5.0, scol.lightened(0.15), 3.6, true)
+				draw_line(hand_r, hand_r + fwd * t_len + side * 5.0, scol, 3.6, false)
+				draw_line(hand_l, hand_l + fwd * t_len - side * 5.0, scol.lightened(0.15), 3.6, false)
 			"triple_katana":
 				var k_len: float = 48.0 + float(weapon_level) * 1.4
-				draw_line(hand_r, hand_r + fwd * k_len + side * 7.0, scol, 3.2, true)
-				draw_line(hand_r, hand_r + fwd * (k_len + 4.0), scol.lightened(0.2), 3.4, true)
-				draw_line(hand_r, hand_r + fwd * k_len - side * 7.0, scol.darkened(0.12), 3.2, true)
+				draw_line(hand_r, hand_r + fwd * k_len + side * 7.0, scol, 3.2, false)
+				draw_line(hand_r, hand_r + fwd * (k_len + 4.0), scol.lightened(0.2), 3.4, false)
+				draw_line(hand_r, hand_r + fwd * k_len - side * 7.0, scol.darkened(0.12), 3.2, false)
 			"cutlass":
 				var c_len: float = 46.0 + float(weapon_level) * 1.5
 				var c_mid: Vector2 = hand_r + fwd * (c_len * 0.55)
 				var c_tip: Vector2 = hand_r + fwd * c_len + side * 10.0
-				draw_line(hand_r, c_mid, scol, 5.0, true)
-				draw_line(c_mid, c_tip, scol.lightened(0.2), 4.2, true)
-				draw_arc(hand_r + fwd * 2.0, 7.0, fwd.angle() + PI * 0.5, fwd.angle() + PI * 1.35, 10, Color("#F2B84B"), 2.4, true)
+				draw_line(hand_r, c_mid, scol, 5.0, false)
+				draw_line(c_mid, c_tip, scol.lightened(0.2), 4.2, false)
+				draw_arc(hand_r + fwd * 2.0, 7.0, fwd.angle() + PI * 0.5, fwd.angle() + PI * 1.35, 10, Color("#F2B84B"), 2.4, false)
 			"spirit_blade":
 				var sp_len: float = 54.0 + float(weapon_level) * 2.0
 				var sp_glow: Color = scol
 				sp_glow.a = 0.32
-				draw_line(hand_r, hand_r + fwd * sp_len + side * 6.0, sp_glow, 14.0, true)
-				draw_line(hand_r, hand_r + fwd * sp_len + side * 6.0, scol, 4.8, true)
+				draw_line(hand_r, hand_r + fwd * sp_len + side * 6.0, sp_glow, 14.0, false)
+				draw_line(hand_r, hand_r + fwd * sp_len + side * 6.0, scol, 4.8, false)
 				draw_circle(hand_r, 5.0, Color("#FFE680"))
 			_:
 				var s_len: float = 46.0 + float(weapon_level) * 2.0
-				draw_line(hand_r, hand_r + fwd * s_len + side * 6.0, scol, 4.4, true)
-				draw_line(hand_r, hand_r + fwd * s_len + side * 8.0, scol.lightened(0.4), 1.6, true)
-				draw_line(hand_r - side * 5.0, hand_r + side * 5.0, Color("#F2B84B"), 2.5, true)
+				draw_line(hand_r, hand_r + fwd * s_len + side * 6.0, scol, 4.4, false)
+				draw_line(hand_r, hand_r + fwd * s_len + side * 8.0, scol.lightened(0.4), 1.6, false)
+				draw_line(hand_r - side * 5.0, hand_r + side * 5.0, Color("#F2B84B"), 2.5, false)
 	elif mode == "fruit_eaten" and current_fruit == "ice":
 		_draw_trident(hand_r, fwd, side, 50.0 + float(weapon_level) * 1.5, Color("#7CE8FF"), Color("#E6FBFF"))
 	elif mode == "fruit_eaten" and current_fruit != "":
@@ -1321,17 +1318,17 @@ func _draw() -> void:
 			col = Color("#B08CFF")
 		col.a = clampf(attack_anim * 3.2, 0.0, 0.9)
 		var radius: float = 55.0 + progress * 42.0
-		draw_arc(Vector2(0.0, body_y), radius, facing.angle() - 1.1, facing.angle() + 1.1, 14, col, 7.0, true)
+		draw_arc(Vector2(0.0, body_y), radius, facing.angle() - 1.1, facing.angle() + 1.1, 14, col, 7.0, false)
 func _draw_trident(hand: Vector2, fwd: Vector2, side: Vector2, shaft_len: float, col_a: Color, col_b: Color) -> void:
 	# Древко и трёхзубая кристальная головка.
 	var glow: Color = col_a
 	glow.a = 0.26
-	draw_line(hand - fwd * 18.0, hand + fwd * shaft_len, glow, 9.0, true)
-	draw_line(hand - fwd * 18.0, hand + fwd * shaft_len, col_a, 3.6, true)
+	draw_line(hand - fwd * 18.0, hand + fwd * shaft_len, glow, 9.0, false)
+	draw_line(hand - fwd * 18.0, hand + fwd * shaft_len, col_a, 3.6, false)
 	var head: Vector2 = hand + fwd * shaft_len
-	draw_line(head - side * 10.0, head + fwd * 16.0 - side * 10.0, col_a, 3.4, true)
-	draw_line(head + side * 10.0, head + fwd * 16.0 + side * 10.0, col_a, 3.4, true)
-	draw_line(head, head + fwd * 24.0, col_b, 4.2, true)
+	draw_line(head - side * 10.0, head + fwd * 16.0 - side * 10.0, col_a, 3.4, false)
+	draw_line(head + side * 10.0, head + fwd * 16.0 + side * 10.0, col_a, 3.4, false)
+	draw_line(head, head + fwd * 24.0, col_b, 4.2, false)
 	# Кристальные наконечники (общий буфер без аллокаций в _draw).
 	_poly3(head + fwd * 34.0, head + fwd * 20.0 - side * 5.0, head + fwd * 20.0 + side * 5.0, col_b)
 	_poly3(head + fwd * 25.0 - side * 10.0, head + fwd * 12.0 - side * 14.0, head + fwd * 12.0 - side * 6.0, col_a)

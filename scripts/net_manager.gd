@@ -1097,7 +1097,7 @@ func _defeat_rival(r: Dictionary) -> void:
 	if game.fx != null:
 		game.fx.spawn_ring(_rpos(r), Color("#FFE680"), 140.0, 0.5)
 		game.fx.spawn_burst(_rpos(r), Color("#FFD36E"), 22, 250.0)
-	game.save_game()
+	game.request_save()
 
 
 func hit_remote_players_cone(origin: Vector2, dir: Vector2, radius: float, half_angle: float, damage: float) -> void:
@@ -1259,7 +1259,7 @@ func _draw_rival(r: Dictionary) -> void:
 	if bool(r.get("pvp_active", false)) or bool(r.get("ambush", false)):
 		var aura: Color = Color("#FF6B5E")
 		aura.a = 0.26 + 0.08 * sin(time * 5.0)
-		draw_arc(pos + Vector2(0.0, -22.0), 42.0, 0.0, TAU, 16, aura, 3.0, true)
+		draw_arc(pos + Vector2(0.0, -22.0), 42.0, 0.0, TAU, 16, aura, 3.0, false)
 	var rival_slot: String = String(r.get("slot", "fight"))
 	ChubrikVisuals.draw_chubrik(self, pos + Vector2(0.0, 18.0), 1.05, hid, dir, time + float(r.get("id", 1)), rival_slot, combo, anim, 0.3, float(r.get("flash", 0.0)))
 	var fruit_id: String = String(r.get("fruit_id", ""))
@@ -1307,7 +1307,7 @@ func _draw_remote_player(key: int, rp: Dictionary) -> void:
 	if bool(rp.get("pvp", false)):
 		var aura: Color = Color("#FF6B5E")
 		aura.a = 0.26 + 0.08 * sin(time * 5.0)
-		draw_arc(pos + Vector2(0.0, -22.0), 42.0, 0.0, TAU, 16, aura, 3.0, true)
+		draw_arc(pos + Vector2(0.0, -22.0), 42.0, 0.0, TAU, 16, aura, 3.0, false)
 	ChubrikVisuals.draw_chubrik(self, pos + Vector2(0.0, 18.0), 1.05, hid, dir, time + float(key) * 0.7, slot, combo, 0.0, 0.3, 0.0)
 	var fnt: Font = _font if _font != null else ThemeDB.fallback_font
 	var label_txt: String = String(rp.get("name", "Игрок"))

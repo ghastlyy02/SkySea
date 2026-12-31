@@ -80,4 +80,4 @@ func _rebuild_geometry() -> void:
 
 func _draw() -> void:
 	for i in range(SPARKLE_COUNT):
-		draw_line(_sp_a[i], _sp_b[i], _sp_col[i], 1.8, true)
+		draw_line(_sp_a[i], _sp_b[i], _sp_col[i], 1.8, false)

@@ -85,11 +85,11 @@ func _draw() -> void:
 	draw_circle(Vector2(-4, -24 + bob), 1.8, Color("#1A2632"))
 	draw_circle(Vector2(4, -24 + bob), 1.8, Color("#1A2632"))
 	if role == "boat":
-		draw_line(Vector2(-18, -30 + bob), Vector2(18, -30 + bob), Color("#F4FBFF"), 3.0, true)
-		draw_line(Vector2(-18, -30 + bob), Vector2(0, -45 + bob), Color("#F4FBFF"), 3.0, true)
-		draw_line(Vector2(18, -30 + bob), Vector2(0, -45 + bob), Color("#F4FBFF"), 3.0, true)
-		draw_line(Vector2(22, -2 + bob), Vector2(22, 18 + bob), Color("#E8F4FF"), 2.5, true)
-		draw_arc(Vector2(22, 18 + bob), 7.0, 0.0, PI, 8, Color("#E8F4FF"), 2.5, true)
+		draw_line(Vector2(-18, -30 + bob), Vector2(18, -30 + bob), Color("#F4FBFF"), 3.0, false)
+		draw_line(Vector2(-18, -30 + bob), Vector2(0, -45 + bob), Color("#F4FBFF"), 3.0, false)
+		draw_line(Vector2(18, -30 + bob), Vector2(0, -45 + bob), Color("#F4FBFF"), 3.0, false)
+		draw_line(Vector2(22, -2 + bob), Vector2(22, 18 + bob), Color("#E8F4FF"), 2.5, false)
+		draw_arc(Vector2(22, 18 + bob), 7.0, 0.0, PI, 8, Color("#E8F4FF"), 2.5, false)
 	elif role == "fruit_spinner":
 		draw_circle(Vector2(0, -22 + bob), 12.0, Color("#C96A28"))
 		draw_circle(Vector2(0, -22 + bob), 7.0, Color("#FFE0A8"))
@@ -97,36 +97,36 @@ func _draw() -> void:
 		draw_circle(Vector2(14, 0 + bob), 5.0, Color("#F2A93B"))
 	elif role == "technique_teacher":
 		draw_rect(Rect2(-16, 0 + bob, 32, 18), Color("#D8E8FF"))
-		draw_line(Vector2(-16, 2 + bob), Vector2(0, -6 + bob), Color("#D8E8FF"), 4.0, true)
-		draw_line(Vector2(16, 2 + bob), Vector2(0, -6 + bob), Color("#D8E8FF"), 4.0, true)
-		draw_line(Vector2(0, -6 + bob), Vector2(0, 12 + bob), Color("#7C8FE0"), 2.0, true)
+		draw_line(Vector2(-16, 2 + bob), Vector2(0, -6 + bob), Color("#D8E8FF"), 4.0, false)
+		draw_line(Vector2(16, 2 + bob), Vector2(0, -6 + bob), Color("#D8E8FF"), 4.0, false)
+		draw_line(Vector2(0, -6 + bob), Vector2(0, 12 + bob), Color("#7C8FE0"), 2.0, false)
 	elif role == "weapon_merchant":
-		draw_line(Vector2(13, -8 + bob), Vector2(25, -31 + bob), Color("#E8F4FF"), 3.0, true)
-		draw_line(Vector2(19, -20 + bob), Vector2(29, -18 + bob), Color("#F2B84B"), 2.5, true)
+		draw_line(Vector2(13, -8 + bob), Vector2(25, -31 + bob), Color("#E8F4FF"), 3.0, false)
+		draw_line(Vector2(19, -20 + bob), Vector2(29, -18 + bob), Color("#F2B84B"), 2.5, false)
 	elif role == "fruit_merchant":
 		draw_circle(Vector2(0, 0 + bob), 9.0, Color("#FF8A3D"))
 		draw_circle(Vector2(-3, -3 + bob), 3.0, Color("#FFD59A"))
-		draw_line(Vector2(1, -8 + bob), Vector2(5, -14 + bob), Color("#2E7D4F"), 2.5, true)
+		draw_line(Vector2(1, -8 + bob), Vector2(5, -14 + bob), Color("#2E7D4F"), 2.5, false)
 	elif role == "sword_dealer":
 		# Скрещенные клинки на поясе и за спиной.
-		draw_line(Vector2(-16, 14 + bob), Vector2(16, -20 + bob), Color("#E8F4FF"), 3.0, true)
-		draw_line(Vector2(16, 14 + bob), Vector2(-16, -20 + bob), Color("#BFD6EA"), 3.0, true)
-		draw_line(Vector2(-12, 2 + bob), Vector2(-19, 9 + bob), Color("#F2B84B"), 3.0, true)
-		draw_line(Vector2(12, 2 + bob), Vector2(19, 9 + bob), Color("#F2B84B"), 3.0, true)
+		draw_line(Vector2(-16, 14 + bob), Vector2(16, -20 + bob), Color("#E8F4FF"), 3.0, false)
+		draw_line(Vector2(16, 14 + bob), Vector2(-16, -20 + bob), Color("#BFD6EA"), 3.0, false)
+		draw_line(Vector2(-12, 2 + bob), Vector2(-19, 9 + bob), Color("#F2B84B"), 3.0, false)
+		draw_line(Vector2(12, 2 + bob), Vector2(19, 9 + bob), Color("#F2B84B"), 3.0, false)
 	elif role == "home_point":
-		draw_arc(Vector2(0, 2 + bob), 26.0, 0.0, TAU, 14, Color("#8CCBFF"), 4.0, true)
+		draw_arc(Vector2(0, 2 + bob), 26.0, 0.0, TAU, 14, Color("#8CCBFF"), 4.0, false)
 		draw_circle(Vector2(0, 2 + bob), 9.0, Color("#FFFFFF"))
 		draw_circle(Vector2(0, -26 + bob), 5.0, Color("#8CCBFF"))
 	elif role in ["quest", "arena"]:
-		draw_line(Vector2(-11, 0 + bob), Vector2(11, 0 + bob), Color("#FFFFFF"), 4.0, true)
-		draw_line(Vector2(0, 0 + bob), Vector2(0, 20 + bob), Color("#FFFFFF"), 4.0, true)
+		draw_line(Vector2(-11, 0 + bob), Vector2(11, 0 + bob), Color("#FFFFFF"), 4.0, false)
+		draw_line(Vector2(0, 0 + bob), Vector2(0, 20 + bob), Color("#FFFFFF"), 4.0, false)
 	elif role == "recruiter":
 		# Знак вербовщика: звёзда на груди и шейный знак.
-		draw_line(Vector2(0, -10 + bob), Vector2(4, -2 + bob), Color("#F2B84B"), 3.0, true)
-		draw_line(Vector2(4, -2 + bob), Vector2(0, 6 + bob), Color("#F2B84B"), 3.0, true)
-		draw_line(Vector2(0, 6 + bob), Vector2(-4, -2 + bob), Color("#F2B84B"), 3.0, true)
-		draw_line(Vector2(-4, -2 + bob), Vector2(0, -10 + bob), Color("#F2B84B"), 3.0, true)
-		draw_line(Vector2(0, -10 + bob), Vector2(0, -6 + bob), Color("#F2B84B"), 3.0, true)
+		draw_line(Vector2(0, -10 + bob), Vector2(4, -2 + bob), Color("#F2B84B"), 3.0, false)
+		draw_line(Vector2(4, -2 + bob), Vector2(0, 6 + bob), Color("#F2B84B"), 3.0, false)
+		draw_line(Vector2(0, 6 + bob), Vector2(-4, -2 + bob), Color("#F2B84B"), 3.0, false)
+		draw_line(Vector2(-4, -2 + bob), Vector2(0, -10 + bob), Color("#F2B84B"), 3.0, false)
+		draw_line(Vector2(0, -10 + bob), Vector2(0, -6 + bob), Color("#F2B84B"), 3.0, false)
 		draw_circle(Vector2(0, 12 + bob), 3.0, Color("#F2B84B"))
 	# Маркер задания / особого NPC
 	if role in ["quest", "arena", "fruit_spinner", "technique_teacher", "sword_dealer", "recruiter"]:

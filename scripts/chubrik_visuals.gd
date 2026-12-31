@@ -240,7 +240,7 @@ static func draw_chubrik(canvas: CanvasItem, base: Vector2, sc: float, hero_id: 
 			canvas.draw_circle(Vector2(ex + px, eye_y + py), eye_r * 0.52, C_PUPIL)
 			canvas.draw_circle(Vector2(ex + px - eye_r * 0.16, eye_y + py - eye_r * 0.18), eye_r * 0.18, C_GLINT)
 		# Беззубая улыбка и румянец.
-		canvas.draw_arc(Vector2(cx, cy + body_h * 0.06), body_w * 0.15, 0.22, PI - 0.22, 12, dark_col, 2.2 * sc, true)
+		canvas.draw_arc(Vector2(cx, cy + body_h * 0.06), body_w * 0.15, 0.22, PI - 0.22, 12, dark_col, 2.2 * sc, false)
 		canvas.draw_circle(Vector2(cx - body_w * 0.33, cy + body_h * 0.04), body_w * 0.055, C_BLUSH)
 		canvas.draw_circle(Vector2(cx + body_w * 0.33, cy + body_h * 0.04), body_w * 0.055, C_BLUSH)
 		# Маленькие лапки-подпорки.
@@ -268,12 +268,12 @@ static func _draw_hands(canvas: CanvasItem, l_center: Vector2, r_center: Vector2
 		canvas.draw_texture_rect(_hand_l, _hand_rect(_hand_l, hand_size, l_center), false, tint)
 	else:
 		_ellipse(canvas, l_center, hand_size.x * 0.52, hand_size.y * 0.52, l_col)
-		canvas.draw_arc(l_center, hand_size.x * 0.42, 0.0, TAU, 12, (cols["dark"] as Color), 2.0 * sc, true)
+		canvas.draw_arc(l_center, hand_size.x * 0.42, 0.0, TAU, 12, (cols["dark"] as Color), 2.0 * sc, false)
 	if _hand_r != null:
 		canvas.draw_texture_rect(_hand_r, _hand_rect(_hand_r, hand_size, r_center), false, tint)
 	else:
 		_ellipse(canvas, r_center, hand_size.x * 0.52, hand_size.y * 0.52, r_col)
-		canvas.draw_arc(r_center, hand_size.x * 0.42, 0.0, TAU, 12, (cols["dark"] as Color), 2.0 * sc, true)
+		canvas.draw_arc(r_center, hand_size.x * 0.42, 0.0, TAU, 12, (cols["dark"] as Color), 2.0 * sc, false)
 
 
 ## Комната выбора героя: Соболь — окно и карта на стене, Персик — фонарик и подушки.
@@ -285,10 +285,10 @@ static func draw_room(canvas: CanvasItem, area: Rect2, hero_id: String, t: float
 	if hid == "izumi":
 		# Прохладная комнатa Соболя: большое окно с морем и карта Первого моря.
 		canvas.draw_rect(Rect2(r.position.x, floor_y, r.size.x, r.end.y - floor_y), Color("#101822"))
-		canvas.draw_line(Vector2(r.position.x, floor_y), Vector2(r.end.x, floor_y), Color("#232B38"), 2.0, true)
+		canvas.draw_line(Vector2(r.position.x, floor_y), Vector2(r.end.x, floor_y), Color("#232B38"), 2.0, false)
 		for i in range(1, 5):
 			var px: float = r.position.x + r.size.x * float(i) / 5.0
-			canvas.draw_line(Vector2(px, floor_y), Vector2(px - 12.0, r.end.y), Color("#1A2430"), 1.5, true)
+			canvas.draw_line(Vector2(px, floor_y), Vector2(px - 12.0, r.end.y), Color("#1A2430"), 1.5, false)
 		var win: Rect2 = Rect2(r.position.x + r.size.x * 0.10, r.position.y + r.size.y * 0.10, r.size.x * 0.34, r.size.y * 0.36)
 		_box(canvas, win, 8, Color("#1B3550"))
 		var glass: Rect2 = Rect2(win.position.x + 5.0, win.position.y + 5.0, win.size.x - 10.0, win.size.y - 10.0)
@@ -296,10 +296,10 @@ static func draw_room(canvas: CanvasItem, area: Rect2, hero_id: String, t: float
 		# Море и облака за окном.
 		canvas.draw_rect(Rect2(glass.position.x, glass.position.y + glass.size.y * 0.62, glass.size.x, glass.size.y * 0.38), Color("#1E96D6"))
 		var wave_x: float = glass.position.x + fposmod(t * 14.0, glass.size.x)
-		canvas.draw_line(Vector2(wave_x - 16.0, glass.position.y + glass.size.y * 0.70), Vector2(wave_x + 16.0, glass.position.y + glass.size.y * 0.70), Color("#EBF8FF"), 2.0, true)
+		canvas.draw_line(Vector2(wave_x - 16.0, glass.position.y + glass.size.y * 0.70), Vector2(wave_x + 16.0, glass.position.y + glass.size.y * 0.70), Color("#EBF8FF"), 2.0, false)
 		canvas.draw_circle(Vector2(glass.position.x + glass.size.x * 0.72, glass.position.y + glass.size.y * 0.24), glass.size.y * 0.12, Color("#EAF3FF"))
-		canvas.draw_line(Vector2(win.get_center().x, win.position.y + 4.0), Vector2(win.get_center().x, win.end.y - 4.0), Color("#101822"), 3.0, true)
-		canvas.draw_line(Vector2(win.position.x + 4.0, win.get_center().y), Vector2(win.end.x - 4.0, win.get_center().y), Color("#101822"), 3.0, true)
+		canvas.draw_line(Vector2(win.get_center().x, win.position.y + 4.0), Vector2(win.get_center().x, win.end.y - 4.0), Color("#101822"), 3.0, false)
+		canvas.draw_line(Vector2(win.position.x + 4.0, win.get_center().y), Vector2(win.end.x - 4.0, win.get_center().y), Color("#101822"), 3.0, false)
 		# Карта на стене.
 		var map: Rect2 = Rect2(r.position.x + r.size.x * 0.56, r.position.y + r.size.y * 0.12, r.size.x * 0.36, r.size.y * 0.30)
 		_box(canvas, map, 8, Color("#C9AE82"))
@@ -314,13 +314,13 @@ static func draw_room(canvas: CanvasItem, area: Rect2, hero_id: String, t: float
 	else:
 		# Тёплая комната Персика: фонарик и подушки.
 		canvas.draw_rect(Rect2(r.position.x, floor_y, r.size.x, r.end.y - floor_y), Color("#1E1718"))
-		canvas.draw_line(Vector2(r.position.x, floor_y), Vector2(r.end.x, floor_y), Color("#3A2A28"), 2.0, true)
+		canvas.draw_line(Vector2(r.position.x, floor_y), Vector2(r.end.x, floor_y), Color("#3A2A28"), 2.0, false)
 		for i in range(1, 5):
 			var px2: float = r.position.x + r.size.x * float(i) / 5.0
-			canvas.draw_line(Vector2(px2, floor_y), Vector2(px2 + 12.0, r.end.y), Color("#2A1F1E"), 1.5, true)
+			canvas.draw_line(Vector2(px2, floor_y), Vector2(px2 + 12.0, r.end.y), Color("#2A1F1E"), 1.5, false)
 		# Подвесной фонарик со светящимся ореолом.
 		var lamp: Vector2 = Vector2(r.position.x + r.size.x * 0.22, r.position.y + r.size.y * 0.16)
-		canvas.draw_line(Vector2(lamp.x, r.position.y), lamp, Color("#6C5A54"), 2.0, true)
+		canvas.draw_line(Vector2(lamp.x, r.position.y), lamp, Color("#6C5A54"), 2.0, false)
 		var glow: Color = Color("#FFD58A")
 		glow.a = 0.16 + 0.05 * sin(t * 3.0)
 		canvas.draw_circle(lamp + Vector2(0.0, 12.0), r.size.x * 0.22, glow)

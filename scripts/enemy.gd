@@ -487,8 +487,8 @@ func _draw_procedural_cat(body_y: float, flash_on: bool) -> void:
 	var tail_base: Vector2 = Vector2(-r * 0.78, body_y + r * 0.45)
 	var tail_mid: Vector2 = tail_base + Vector2(-r * 0.75, -r * 0.25 + tail_a * r * 0.4)
 	var tail_tip: Vector2 = tail_mid + Vector2(-r * 0.35, -r * 0.72 - tail_a * r * 0.5)
-	draw_line(tail_base, tail_mid, patch_orange, r * 0.30, true)
-	draw_line(tail_mid, tail_tip, patch_orange, r * 0.24, true)
+	draw_line(tail_base, tail_mid, patch_orange, r * 0.30, false)
+	draw_line(tail_mid, tail_tip, patch_orange, r * 0.24, false)
 	draw_circle(tail_mid, r * 0.17, patch_orange)
 	draw_circle(tail_tip, r * 0.14, patch_dark)
 	# Лапки.
@@ -518,21 +518,21 @@ func _draw_procedural_cat(body_y: float, flash_on: bool) -> void:
 	draw_circle(Vector2(look_x - r * 0.20, eye_y - r * 0.035), r * 0.032, Color("#FFFFFF"))
 	draw_circle(Vector2(look_x + r * 0.26, eye_y - r * 0.035), r * 0.032, Color("#FFFFFF"))
 	draw_circle(Vector2(look_x, head_y + r * 0.13), r * 0.065, pink)
-	draw_arc(Vector2(look_x, head_y + r * 0.17), r * 0.14, 0.25, PI - 0.25, 8, Color("#5A4032"), 1.8, true)
+	draw_arc(Vector2(look_x, head_y + r * 0.17), r * 0.14, 0.25, PI - 0.25, 8, Color("#5A4032"), 1.8, false)
 	var whisker: Color = Color("#8A7464")
-	draw_line(Vector2(-r * 0.30, head_y + r * 0.16), Vector2(-r * 0.86, head_y + r * 0.10), whisker, 1.5, true)
-	draw_line(Vector2(-r * 0.30, head_y + r * 0.24), Vector2(-r * 0.84, head_y + r * 0.34), whisker, 1.5, true)
-	draw_line(Vector2(r * 0.30, head_y + r * 0.16), Vector2(r * 0.86, head_y + r * 0.10), whisker, 1.5, true)
-	draw_line(Vector2(r * 0.30, head_y + r * 0.24), Vector2(r * 0.84, head_y + r * 0.34), whisker, 1.5, true)
+	draw_line(Vector2(-r * 0.30, head_y + r * 0.16), Vector2(-r * 0.86, head_y + r * 0.10), whisker, 1.5, false)
+	draw_line(Vector2(-r * 0.30, head_y + r * 0.24), Vector2(-r * 0.84, head_y + r * 0.34), whisker, 1.5, false)
+	draw_line(Vector2(r * 0.30, head_y + r * 0.16), Vector2(r * 0.86, head_y + r * 0.10), whisker, 1.5, false)
+	draw_line(Vector2(r * 0.30, head_y + r * 0.24), Vector2(r * 0.84, head_y + r * 0.34), whisker, 1.5, false)
 	# Коронка/бандана главаря.
 	if is_boss:
 		var crown_y: float = head_y - r * 0.74
-		draw_line(Vector2(-r * 0.40, crown_y + r * 0.24), Vector2(-r * 0.44, crown_y - r * 0.12), Color("#F2C14E"), r * 0.16, true)
-		draw_line(Vector2(-r * 0.44, crown_y - r * 0.12), Vector2(-r * 0.20, crown_y + r * 0.06), Color("#F2C14E"), r * 0.16, true)
-		draw_line(Vector2(-r * 0.20, crown_y + r * 0.06), Vector2(0.0, crown_y - r * 0.20), Color("#F2C14E"), r * 0.16, true)
-		draw_line(Vector2(0.0, crown_y - r * 0.20), Vector2(r * 0.20, crown_y + r * 0.06), Color("#F2C14E"), r * 0.16, true)
-		draw_line(Vector2(r * 0.20, crown_y + r * 0.06), Vector2(r * 0.44, crown_y - r * 0.12), Color("#F2C14E"), r * 0.16, true)
-		draw_line(Vector2(r * 0.44, crown_y - r * 0.12), Vector2(r * 0.40, crown_y + r * 0.24), Color("#F2C14E"), r * 0.16, true)
+		draw_line(Vector2(-r * 0.40, crown_y + r * 0.24), Vector2(-r * 0.44, crown_y - r * 0.12), Color("#F2C14E"), r * 0.16, false)
+		draw_line(Vector2(-r * 0.44, crown_y - r * 0.12), Vector2(-r * 0.20, crown_y + r * 0.06), Color("#F2C14E"), r * 0.16, false)
+		draw_line(Vector2(-r * 0.20, crown_y + r * 0.06), Vector2(0.0, crown_y - r * 0.20), Color("#F2C14E"), r * 0.16, false)
+		draw_line(Vector2(0.0, crown_y - r * 0.20), Vector2(r * 0.20, crown_y + r * 0.06), Color("#F2C14E"), r * 0.16, false)
+		draw_line(Vector2(r * 0.20, crown_y + r * 0.06), Vector2(r * 0.44, crown_y - r * 0.12), Color("#F2C14E"), r * 0.16, false)
+		draw_line(Vector2(r * 0.44, crown_y - r * 0.12), Vector2(r * 0.40, crown_y + r * 0.24), Color("#F2C14E"), r * 0.16, false)
 		draw_circle(Vector2(0.0, crown_y + r * 0.05), r * 0.07, Color("#E8594F"))
 	# Царапающий удар при замахе/атаке.
 	if attack_windup > 0.0:
@@ -544,7 +544,7 @@ func _draw_procedural_cat(body_y: float, flash_on: bool) -> void:
 		for k in range(3):
 			var off: float = (float(k) - 1.0) * 0.28
 			var rr: float = r * (1.25 + 0.35 * sin(prog * PI))
-			draw_arc(Vector2(0.0, body_y), rr, claw_ang - 0.75 + off, claw_ang + 0.25 + off, 12, claw_col, 4.0, true)
+			draw_arc(Vector2(0.0, body_y), rr, claw_ang - 0.75 + off, claw_ang + 0.25 + off, 12, claw_col, 4.0, false)
 
 
 func _draw() -> void:
@@ -568,7 +568,7 @@ func _draw() -> void:
 		draw_circle(Vector2(0, body_y - body_radius * 0.35), body_radius * 0.62, col.lightened(0.16))
 		draw_circle(Vector2(-body_radius * 0.22, body_y - body_radius * 0.42), body_radius * 0.08, Color("#17232E"))
 		draw_circle(Vector2(body_radius * 0.22, body_y - body_radius * 0.42), body_radius * 0.08, Color("#17232E"))
-		draw_arc(Vector2(0, body_y - body_radius * 0.15), body_radius * 0.26, 0.15, PI - 0.15, 10, Color("#2E1A12"), 2.2, true)
+		draw_arc(Vector2(0, body_y - body_radius * 0.15), body_radius * 0.26, 0.15, PI - 0.15, 10, Color("#2E1A12"), 2.2, false)
 	elif kind == "snowman":
 		draw_circle(Vector2(0, body_y + body_radius * 0.55), body_radius * 0.85, col)
 		draw_circle(Vector2(0, body_y - body_radius * 0.15), body_radius * 0.62, col.lightened(0.15))
@@ -586,31 +586,31 @@ func _draw() -> void:
 		draw_circle(Vector2(0, body_y - body_radius * 0.5), body_radius * 0.48, col.lightened(0.2))
 		draw_circle(Vector2(-body_radius * 0.2, body_y - body_radius * 0.52), body_radius * 0.09, Color("#FF6E6E"))
 		draw_circle(Vector2(body_radius * 0.22, body_y - body_radius * 0.52), body_radius * 0.09, Color("#8CCBFF"))
-		draw_line(Vector2(body_radius * 0.7, body_y - body_radius * 0.2), Vector2(body_radius * 1.45, body_y - body_radius * 0.55), Color("#DCEAF5"), 4.0, true)
+		draw_line(Vector2(body_radius * 0.7, body_y - body_radius * 0.2), Vector2(body_radius * 1.45, body_y - body_radius * 0.55), Color("#DCEAF5"), 4.0, false)
 	elif kind.contains("lava") or kind.contains("magma") or kind == "volcano":
 		_ellipse(Vector2(0, body_y + 3.0), body_radius * 0.9, body_radius * 0.9, col)
 		draw_circle(Vector2(0, body_y - body_radius * 0.62), body_radius * 0.42, Color("#FFB35C"))
 		draw_circle(Vector2(-body_radius * 0.2, body_y - body_radius * 0.68), body_radius * 0.08, Color("#3A1208"))
 		draw_circle(Vector2(body_radius * 0.2, body_y - body_radius * 0.68), body_radius * 0.08, Color("#3A1208"))
-		draw_line(Vector2(-body_radius * 0.45, body_y + body_radius * 0.3), Vector2(body_radius * 0.45, body_y + body_radius * 0.55), Color("#FFD36E"), 3.0, true)
+		draw_line(Vector2(-body_radius * 0.45, body_y + body_radius * 0.3), Vector2(body_radius * 0.45, body_y + body_radius * 0.55), Color("#FFD36E"), 3.0, false)
 	else:
 		_ellipse(Vector2(0, body_y + 5.0), body_radius * 0.78, body_radius * 0.92, col)
 		draw_circle(Vector2(0, body_y - body_radius * 0.65), body_radius * 0.48, Color("#F2C9A0"))
 		draw_circle(Vector2(-body_radius * 0.17, body_y - body_radius * 0.7), body_radius * 0.07, Color("#17232E"))
 		draw_circle(Vector2(body_radius * 0.17, body_y - body_radius * 0.7), body_radius * 0.07, Color("#17232E"))
 		if is_boss:
-			draw_line(Vector2(-body_radius * 0.52, body_y - body_radius * 1.0), Vector2(-body_radius * 0.28, body_y - body_radius * 1.38), Color("#F2C14E"), 4.0, true)
-			draw_line(Vector2(-body_radius * 0.28, body_y - body_radius * 1.38), Vector2(-body_radius * 0.05, body_y - body_radius * 1.02), Color("#F2C14E"), 4.0, true)
-			draw_line(Vector2(-body_radius * 0.05, body_y - body_radius * 1.02), Vector2(body_radius * 0.22, body_y - body_radius * 1.38), Color("#F2C14E"), 4.0, true)
-			draw_line(Vector2(body_radius * 0.22, body_y - body_radius * 1.38), Vector2(body_radius * 0.52, body_y - body_radius * 1.0), Color("#F2C14E"), 4.0, true)
+			draw_line(Vector2(-body_radius * 0.52, body_y - body_radius * 1.0), Vector2(-body_radius * 0.28, body_y - body_radius * 1.38), Color("#F2C14E"), 4.0, false)
+			draw_line(Vector2(-body_radius * 0.28, body_y - body_radius * 1.38), Vector2(-body_radius * 0.05, body_y - body_radius * 1.02), Color("#F2C14E"), 4.0, false)
+			draw_line(Vector2(-body_radius * 0.05, body_y - body_radius * 1.02), Vector2(body_radius * 0.22, body_y - body_radius * 1.38), Color("#F2C14E"), 4.0, false)
+			draw_line(Vector2(body_radius * 0.22, body_y - body_radius * 1.38), Vector2(body_radius * 0.52, body_y - body_radius * 1.0), Color("#F2C14E"), 4.0, false)
 		# Оружие
 		var weapon_end: Vector2 = Vector2(body_radius * 1.28, body_y - body_radius * 0.25)
-		draw_line(Vector2(body_radius * 0.55, body_y + body_radius * 0.1), weapon_end, Color("#E8F4FF"), 4.0 if is_boss else 3.0, true)
+		draw_line(Vector2(body_radius * 0.55, body_y + body_radius * 0.1), weapon_end, Color("#E8F4FF"), 4.0 if is_boss else 3.0, false)
 	# Телеграф удара
 	if attack_windup > 0.0:
 		var wind_col: Color = Color("#FF8F8F")
 		wind_col.a = 0.8
-		draw_arc(Vector2(0, 0), body_radius * 2.0, 0.0, TAU, 18, wind_col, 4.0, true)
+		draw_arc(Vector2(0, 0), body_radius * 2.0, 0.0, TAU, 18, wind_col, 4.0, false)
 	if stun_timer > 0.0:
 		for k in range(3):
 			var a2: float = bob_time * 5.0 + float(k) * 2.1

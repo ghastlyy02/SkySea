@@ -129,9 +129,9 @@ static func draw_fruit_icon(canvas: CanvasItem, fruit_id: String, center: Vector
 		var ring_r: float = size * (0.50 + 0.045 * pulse)
 		var rc: Color = aura_col
 		rc.a = 0.30 + 0.24 * pulse
-		canvas.draw_arc(c, ring_r, 0.0, TAU, 12, rc, maxf(1.5, size * 0.035), true)
+		canvas.draw_arc(c, ring_r, 0.0, TAU, 12, rc, maxf(1.5, size * 0.035), false)
 		rc.a = 0.16 + 0.12 * (1.0 - pulse)
-		canvas.draw_arc(c, ring_r + size * 0.075, 0.0, TAU, 12, rc, maxf(1.0, size * 0.02), true)
+		canvas.draw_arc(c, ring_r + size * 0.075, 0.0, TAU, 12, rc, maxf(1.0, size * 0.02), false)
 		var particles: int = 4 if tier >= 2 else 3
 		for i in range(particles):
 			var pa: float = time * (1.6 if tier >= 2 else 1.25) + float(i) * TAU / float(particles) + phase
@@ -158,15 +158,15 @@ static func draw_fruit_icon(canvas: CanvasItem, fruit_id: String, center: Vector
 	var stem_b: Vector2 = c + _rot_cs(Vector2(half * 0.18, -half * 1.34), tc, ts)
 	var stem_c: Vector2 = c + _rot_cs(Vector2(half * 0.48, -half * 1.30), tc, ts)
 	var stem_d: Vector2 = c + _rot_cs(Vector2(half * 0.54, -half * 1.05), tc, ts)
-	canvas.draw_line(stem_a, stem_b, stem_col, sw, true)
-	canvas.draw_line(stem_b, stem_c, stem_col, sw, true)
-	canvas.draw_line(stem_c, stem_d, stem_col, sw * 0.85, true)
+	canvas.draw_line(stem_a, stem_b, stem_col, sw, false)
+	canvas.draw_line(stem_b, stem_c, stem_col, sw, false)
+	canvas.draw_line(stem_c, stem_d, stem_col, sw * 0.85, false)
 	canvas.draw_circle(stem_b, sw * 0.5, stem_col)
 	canvas.draw_circle(stem_c, sw * 0.5, stem_col)
 	var leaf_c: Vector2 = c + _rot_cs(Vector2(half * 0.52, -half * 1.36), tc, ts)
 	var leaf_col: Color = Color("#5DB96F")
 	_draw_ellipse12(canvas, leaf_c, half * 0.36, half * 0.17, tilt - 0.45, leaf_col)
-	canvas.draw_line(leaf_c - _rot_cs(Vector2(half * 0.24, 0.0), tc, ts), leaf_c + _rot_cs(Vector2(half * 0.30, 0.0), tc, ts), leaf_col.lightened(0.3), maxf(1.0, size * 0.025), true)
+	canvas.draw_line(leaf_c - _rot_cs(Vector2(half * 0.24, 0.0), tc, ts), leaf_c + _rot_cs(Vector2(half * 0.30, 0.0), tc, ts), leaf_col.lightened(0.3), maxf(1.0, size * 0.025), false)
 
 	# Тело: мягкий squircle с лёгким затемнением нижней части.
 	_draw_squircle(canvas, c, half, tilt, base_c)
@@ -192,12 +192,12 @@ static func _draw_motif(canvas: CanvasItem, fruit_id: String, c: Vector2, half: 
 			for i in range(3):
 				var r: float = half * (0.58 - float(i) * 0.15)
 				var a0: float = tilt + float(i) * 1.7 + time * (1.2 + float(i) * 0.3)
-				canvas.draw_arc(c, r, a0, a0 + PI * 1.25, 10, light_c, lw * (0.85 - float(i) * 0.12), true)
+				canvas.draw_arc(c, r, a0, a0 + PI * 1.25, 10, light_c, lw * (0.85 - float(i) * 0.12), false)
 			canvas.draw_circle(c + Vector2(-half * 0.08, half * 0.08), half * 0.11, Color(1.0, 1.0, 1.0, 0.88))
 		"slash":
-			canvas.draw_line(c + _rot_cs(Vector2(-half * 0.52, half * 0.46), tc, ts), c + _rot_cs(Vector2(half * 0.52, -half * 0.46), tc, ts), light_c, lw * 1.25, true)
-			canvas.draw_line(c + _rot_cs(Vector2(-half * 0.10, -half * 0.08), tc, ts), c + _rot_cs(Vector2(half * 0.50, -half * 0.48), tc, ts), dark_c, lw * 0.55, true)
-			canvas.draw_line(c + _rot_cs(Vector2(-half * 0.36, -half * 0.30), tc, ts), c + _rot_cs(Vector2(half * 0.30, half * 0.34), tc, ts), light_c, lw * 0.85, true)
+			canvas.draw_line(c + _rot_cs(Vector2(-half * 0.52, half * 0.46), tc, ts), c + _rot_cs(Vector2(half * 0.52, -half * 0.46), tc, ts), light_c, lw * 1.25, false)
+			canvas.draw_line(c + _rot_cs(Vector2(-half * 0.10, -half * 0.08), tc, ts), c + _rot_cs(Vector2(half * 0.50, -half * 0.48), tc, ts), dark_c, lw * 0.55, false)
+			canvas.draw_line(c + _rot_cs(Vector2(-half * 0.36, -half * 0.30), tc, ts), c + _rot_cs(Vector2(half * 0.30, half * 0.34), tc, ts), light_c, lw * 0.85, false)
 		"flame":
 			var fi: int = 0
 			while fi < 8:
@@ -215,12 +215,12 @@ static func _draw_motif(canvas: CanvasItem, fruit_id: String, c: Vector2, half: 
 				var ca: float = cos(a)
 				var sa: float = sin(a)
 				var dir: Vector2 = Vector2(ca, sa)
-				canvas.draw_line(c + dir * half * 0.14, c + dir * half * 0.62, light_c, lw * 0.72, true)
+				canvas.draw_line(c + dir * half * 0.14, c + dir * half * 0.62, light_c, lw * 0.72, false)
 				var br: Vector2 = c + dir * half * 0.42
 				var bd: Vector2 = Vector2(cos(a + 0.75), sin(a + 0.75))
 				var bd2: Vector2 = Vector2(cos(a - 0.75), sin(a - 0.75))
-				canvas.draw_line(br, br + bd * half * 0.18, light_c, lw * 0.45, true)
-				canvas.draw_line(br, br + bd2 * half * 0.18, light_c, lw * 0.45, true)
+				canvas.draw_line(br, br + bd * half * 0.18, light_c, lw * 0.45, false)
+				canvas.draw_line(br, br + bd2 * half * 0.18, light_c, lw * 0.45, false)
 			canvas.draw_circle(c, half * 0.15, Color(1.0, 1.0, 1.0, 0.9))
 		"light":
 			var pulse: float = 0.5 + 0.5 * sin(time * 3.0 + phase)
@@ -229,7 +229,7 @@ static func _draw_motif(canvas: CanvasItem, fruit_id: String, c: Vector2, half: 
 			for i in range(8):
 				var ra: float = tilt + float(i) * TAU / 8.0 + time * 0.35
 				var rdir: Vector2 = Vector2(cos(ra), sin(ra))
-				canvas.draw_line(c + rdir * half * 0.42, c + rdir * half * (0.64 + 0.05 * pulse), Color(1.0, 0.97, 0.82, 0.88), lw * 0.52, true)
+				canvas.draw_line(c + rdir * half * 0.42, c + rdir * half * (0.64 + 0.05 * pulse), Color(1.0, 0.97, 0.82, 0.88), lw * 0.52, false)
 		"magma":
 			canvas.draw_circle(c + Vector2(0.0, half * 0.08), half * 0.30, dark_c)
 			canvas.draw_circle(c + Vector2(-half * 0.06, half * 0.02), half * 0.24, base_c.lightened(0.12))
@@ -238,26 +238,26 @@ static func _draw_motif(canvas: CanvasItem, fruit_id: String, c: Vector2, half: 
 			var crack2: Vector2 = c + _rot_cs(Vector2(-half * 0.16, half * 0.06), tc, ts)
 			var crack3: Vector2 = c + _rot_cs(Vector2(half * 0.10, -half * 0.10), tc, ts)
 			var crack4: Vector2 = c + _rot_cs(Vector2(half * 0.56, half * 0.22), tc, ts)
-			canvas.draw_line(crack1, crack2, dark_c, lw * 0.62, true)
-			canvas.draw_line(crack2, crack3, dark_c, lw * 0.62, true)
-			canvas.draw_line(crack3, crack4, dark_c, lw * 0.62, true)
-			canvas.draw_line(crack2, c + _rot_cs(Vector2(-half * 0.24, half * 0.50), tc, ts), dark_c, lw * 0.45, true)
-			canvas.draw_line(crack3, c + _rot_cs(Vector2(half * 0.34, -half * 0.46), tc, ts), light_c, lw * 0.36, true)
+			canvas.draw_line(crack1, crack2, dark_c, lw * 0.62, false)
+			canvas.draw_line(crack2, crack3, dark_c, lw * 0.62, false)
+			canvas.draw_line(crack3, crack4, dark_c, lw * 0.62, false)
+			canvas.draw_line(crack2, c + _rot_cs(Vector2(-half * 0.24, half * 0.50), tc, ts), dark_c, lw * 0.45, false)
+			canvas.draw_line(crack3, c + _rot_cs(Vector2(half * 0.34, -half * 0.46), tc, ts), light_c, lw * 0.36, false)
 		"thunder":
 			var bi: int = 0
 			while bi < 7:
 				_buf7[bi] = c + _rot_cs(_bolt_shape[bi] * half, tc, ts)
 				bi += 1
 			canvas.draw_colored_polygon(_buf7, light_c)
-			canvas.draw_line(c + _rot_cs(Vector2(0.18, -half * 0.52), tc, ts), c + _rot_cs(Vector2(0.02, -half * 0.10), tc, ts), Color(1.0, 1.0, 1.0, 0.95), lw * 0.36, true)
+			canvas.draw_line(c + _rot_cs(Vector2(0.18, -half * 0.52), tc, ts), c + _rot_cs(Vector2(0.02, -half * 0.10), tc, ts), Color(1.0, 1.0, 1.0, 0.95), lw * 0.36, false)
 			for i in range(2):
 				var sa: float = time * 2.2 + float(i) * 2.4 + phase
 				canvas.draw_circle(c + Vector2(cos(sa) * half * 0.52, sin(sa) * half * 0.48), half * 0.055, Color(1.0, 0.96, 0.76, 0.85))
 		"portal":
 			var spin: float = time * 1.6 + phase
 			canvas.draw_circle(c, half * 0.50, dark_c)
-			canvas.draw_arc(c, half * 0.50, tilt + spin, tilt + spin + PI * 1.35, 12, light_c, lw * 0.72, true)
-			canvas.draw_arc(c, half * 0.32, tilt - spin + PI, tilt - spin + TAU, 10, base_c.lightened(0.35), lw * 0.55, true)
+			canvas.draw_arc(c, half * 0.50, tilt + spin, tilt + spin + PI * 1.35, 12, light_c, lw * 0.72, false)
+			canvas.draw_arc(c, half * 0.32, tilt - spin + PI, tilt - spin + TAU, 10, base_c.lightened(0.35), lw * 0.55, false)
 			canvas.draw_circle(c, half * 0.17, Color(1.0, 1.0, 1.0, 0.9))
 			for i in range(3):
 				var pa: float = -spin + float(i) * TAU / 3.0

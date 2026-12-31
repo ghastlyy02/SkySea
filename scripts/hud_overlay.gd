@@ -134,11 +134,11 @@ func _draw_compass(pal: Dictionary, g: SkySeaMain) -> void:
 	draw_style_box(_sb_card, Rect2(14.0, 12.0, 176.0, 108.0))
 	draw_circle(center + Vector2(0.0, 2.0), r, Color(shadow.r, shadow.g, shadow.b, shadow.a * 0.9))
 	draw_circle(center, r, pal["nested"] as Color)
-	draw_arc(center, r - 1.0, 0.0, TAU, 16, pal["active"] as Color, 3.4, true)
+	draw_arc(center, r - 1.0, 0.0, TAU, 16, pal["active"] as Color, 3.4, false)
 	for i in range(16):
 		var a: float = TAU * float(i) / 16.0
 		var len_i: float = 6.0 if i % 4 == 0 else 3.0
-		draw_line(center + Vector2(cos(a), sin(a)) * (r - 4.0 - len_i), center + Vector2(cos(a), sin(a)) * (r - 4.0), muted, 1.4, true)
+		draw_line(center + Vector2(cos(a), sin(a)) * (r - 4.0 - len_i), center + Vector2(cos(a), sin(a)) * (r - 4.0), muted, 1.4, false)
 	var isl: Dictionary = g.compass_target_info()
 	var dir: Vector2 = Vector2.ZERO
 	var dist_m: int = 0
@@ -153,12 +153,12 @@ func _draw_compass(pal: Dictionary, g: SkySeaMain) -> void:
 		var tip: Vector2 = center + dir * 19.0
 		var tail: Vector2 = center - dir * 13.0
 		var side: Vector2 = dir.orthogonal() * 6.5
-		draw_line(tip, center + side, accent, 4.2, true)
-		draw_line(tip, center - side, accent, 4.2, true)
-		draw_line(tail, center + side, muted, 3.2, true)
-		draw_line(tail, center - side, muted, 3.2, true)
+		draw_line(tip, center + side, accent, 4.2, false)
+		draw_line(tip, center - side, accent, 4.2, false)
+		draw_line(tail, center + side, muted, 3.2, false)
+		draw_line(tail, center - side, muted, 3.2, false)
 		draw_circle(center, 4.0, card)
-		draw_arc(center, 4.0, 0.0, TAU, 14, accent, 1.8, true)
+		draw_arc(center, 4.0, 0.0, TAU, 14, accent, 1.8, false)
 		var island_name: String = _fit_text(String(isl.get("name", "")), 12, 94.0)
 		var lv_min: int = int(isl.get("level_min", 1))
 		_label(Vector2(tx, center.y - 14.0), "Компас · Lv.%d+" % lv_min, 10, muted)
@@ -181,18 +181,18 @@ func _draw_joystick(pal: Dictionary) -> void:
 	var base_col: Color = (pal["active"] as Color).lerp(card, 0.35 if active else 0.65)
 	draw_circle(base + Vector2(0.0, 4.0), 74.0, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.1))
 	draw_circle(base, 74.0, base_col)
-	draw_arc(base, 70.0, 0.0, TAU, 16, (pal["wave"] as Color).lerp(card, 0.25), 4.0, true)
-	draw_arc(base, 34.0, 0.0, TAU, 14, (pal["wave"] as Color).lerp(card, 0.4), 2.0, true)
+	draw_arc(base, 70.0, 0.0, TAU, 16, (pal["wave"] as Color).lerp(card, 0.25), 4.0, false)
+	draw_arc(base, 34.0, 0.0, TAU, 14, (pal["wave"] as Color).lerp(card, 0.4), 2.0, false)
 	for i in range(4):
 		var a: float = TAU * float(i) / 4.0
-		draw_line(base + Vector2(cos(a), sin(a)) * 46.0, base + Vector2(cos(a), sin(a)) * 58.0, pal["wave"] as Color, 2.6, true)
+		draw_line(base + Vector2(cos(a), sin(a)) * 46.0, base + Vector2(cos(a), sin(a)) * 58.0, pal["wave"] as Color, 2.6, false)
 	var knob: Vector2 = base + hud.joy_knob
 	draw_circle(knob + Vector2(0.0, 3.0), 31.0, Color(shadow.r, shadow.g, shadow.b, shadow.a * 1.3))
 	draw_circle(knob, 31.0, card)
-	draw_arc(knob, 27.0, 0.0, TAU, 14, accent, 4.0, true)
+	draw_arc(knob, 27.0, 0.0, TAU, 14, accent, 4.0, false)
 	draw_circle(knob, 8.0, accent)
 	if hud.joy_vector.length() > 0.05:
-		draw_line(knob, knob + hud.joy_vector * 18.0, accent, 2.5, true)
+		draw_line(knob, knob + hud.joy_vector * 18.0, accent, 2.5, false)
 
 
 func _draw_aim(g: SkySeaMain, pal: Dictionary) -> void:
@@ -213,12 +213,12 @@ func _draw_aim(g: SkySeaMain, pal: Dictionary) -> void:
 		var canceled: bool = dist > 115.0
 		var dirv: Vector2 = off / dist if dist > 0.5 else Vector2.ZERO
 		draw_circle(anchor, 27.0, Color(col.r, col.g, col.b, 0.16))
-		draw_arc(anchor, 26.0, 0.0, TAU, 18, Color(col.r, col.g, col.b, 0.95), 3.0, true)
+		draw_arc(anchor, 26.0, 0.0, TAU, 18, Color(col.r, col.g, col.b, 0.95), 3.0, false)
 		var knob: Vector2 = anchor + dirv * minf(dist, 26.0)
 		draw_circle(knob, 8.5, col.lightened(0.22))
-		draw_arc(knob, 8.5, 0.0, TAU, 18, Color(1.0, 1.0, 1.0, 0.9), 2.0, true)
+		draw_arc(knob, 8.5, 0.0, TAU, 18, Color(1.0, 1.0, 1.0, 0.9), 2.0, false)
 		if canceled:
 			draw_circle(pos, 21.0, Color(0.72, 0.24, 0.24, 0.94))
-			draw_line(pos + Vector2(-8.0, -8.0), pos + Vector2(8.0, 8.0), Color("#FFFFFF"), 3.4, true)
-			draw_line(pos + Vector2(8.0, -8.0), pos + Vector2(-8.0, 8.0), Color("#FFFFFF"), 3.4, true)
+			draw_line(pos + Vector2(-8.0, -8.0), pos + Vector2(8.0, 8.0), Color("#FFFFFF"), 3.4, false)
+			draw_line(pos + Vector2(8.0, -8.0), pos + Vector2(-8.0, 8.0), Color("#FFFFFF"), 3.4, false)
 			_label(Vector2(pos.x, pos.y - 28.0), "Отмена", 12, Color("#B63C3C"), HORIZONTAL_ALIGNMENT_CENTER)

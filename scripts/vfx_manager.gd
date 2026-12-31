@@ -78,6 +78,7 @@ var _ribbon_pts: PackedVector2Array = PackedVector2Array()
 var _oval_pts: PackedVector2Array = PackedVector2Array()
 var _poly_big2: PackedVector2Array = PackedVector2Array()
 var _bolt_pts: PackedVector2Array = PackedVector2Array()
+var _chev_pts: PackedVector2Array = PackedVector2Array()
 var _taper: PackedFloat32Array = PackedFloat32Array()
 
 # --- Спрайтшиты VFX: пул из 16 Sprite2D, зелёный хромакей, двухслойные эффекты ---
@@ -108,6 +109,7 @@ func _alloc_draw_buffers() -> void:
 	_poly_big.resize(CRESCENT_SEG * 2 + 2)
 	_poly_big2.resize(CRESCENT_SEG * 2 + 2)
 	_bolt_pts.resize(6)
+	_chev_pts.resize(3)
 	_taper.resize(CRESCENT_SEG + 1)
 	var tk: int = 0
 	while tk <= CRESCENT_SEG:
@@ -534,7 +536,7 @@ func spawn_dash(pos: Vector2, dir: Vector2, color: Color, radius: float = 96.0) 
 		gi += 1
 	# 5) Веер пыли и брызг позади.
 	var base_ang: float = ang + PI
-	var count: int = 9
+	var count: int = 6
 	var k: int = 0
 	while k < count:
 		var a: float = base_ang + (float(k) - float(count - 1) * 0.5) * 0.16 + rng.randf_range(-0.05, 0.05)
@@ -1173,13 +1175,13 @@ func _draw() -> void:
 			elif k == K_RING:
 				col.a = (1.0 - t) * 0.9
 				var r: float = rad * (0.25 + 0.75 * t)
-				draw_arc(pos, r, 0.0, TAU, 12, col, _aux[i] * (1.0 - t * 0.6), true)
+				draw_arc(pos, r, 0.0, TAU, 12, col, _aux[i] * (1.0 - t * 0.6), false)
 			elif k == K_SHOCKWAVE:
 				col.a = (1.0 - t) * 0.72
 				var sr: float = rad * (0.18 + 0.82 * t)
-				draw_arc(pos, sr, 0.0, TAU, 12, col, _aux[i] * (1.0 - t * 0.75), true)
+				draw_arc(pos, sr, 0.0, TAU, 12, col, _aux[i] * (1.0 - t * 0.75), false)
 				var inner: float = sr * 0.72
-				draw_arc(pos, inner, 0.0, TAU, 12, Color(col.r, col.g, col.b, col.a * 0.6), _aux[i] * 0.5 * (1.0 - t * 0.7), true)
+				draw_arc(pos, inner, 0.0, TAU, 12, Color(col.r, col.g, col.b, col.a * 0.6), _aux[i] * 0.5 * (1.0 - t * 0.7), false)
 				draw_circle(pos, rad * 0.16 * (1.0 - t), Color(1.0, 1.0, 1.0, (1.0 - t) * 0.35))
 			elif k == K_SLASH:
 				_draw_crescent_shape(pos, _ang[i], rad, _arc[i], _aux[i], col, 1.0 - t, t)
@@ -1197,8 +1199,8 @@ func _draw() -> void:
 						bp += Vector2(sin(s + float(q) * 2.3), cos(s * 1.7 + float(q) * 1.9)) * 14.0
 					_bolt_pts[q] = bp
 					q += 1
-				draw_polyline(_bolt_pts, col, rad * (1.0 - t * 0.4), true)
-				draw_polyline(_bolt_pts, Color(1.0, 1.0, 1.0, col.a * 0.75), maxf(1.6, rad * 0.4), true)
+				draw_polyline(_bolt_pts, col, rad * (1.0 - t * 0.4), false)
+				draw_polyline(_bolt_pts, Color(1.0, 1.0, 1.0, col.a * 0.75), maxf(1.6, rad * 0.4), false)
 				draw_circle(to, 13.0 * (1.0 - t * 0.4), col)
 			elif k == K_OBSIDIAN:
 				var oa: float = clampf(_life[i] / _lmax[i], 0.0, 1.0)
@@ -1208,8 +1210,8 @@ func _draw() -> void:
 			elif k == K_INSTINCT:
 				col.a = (1.0 - t) * 0.9
 				var ir: float = rad * (0.55 + 0.55 * t)
-				draw_arc(pos, ir, time * 4.0, time * 4.0 + TAU * 0.82, 12, col, _aux[i] * (1.0 - t * 0.5), true)
-				draw_arc(pos, ir * 0.74, -time * 5.0, -time * 5.0 + TAU * 0.64, 12, Color(1.0, 1.0, 1.0, col.a * 0.8), 2.4, true)
+				draw_arc(pos, ir, time * 4.0, time * 4.0 + TAU * 0.82, 12, col, _aux[i] * (1.0 - t * 0.5), false)
+				draw_arc(pos, ir * 0.74, -time * 5.0, -time * 5.0 + TAU * 0.64, 12, Color(1.0, 1.0, 1.0, col.a * 0.8), 2.4, false)
 			elif k == K_AFTERIMAGE:
 				col.a = clampf(_life[i] / _lmax[i], 0.0, 1.0) * 0.42
 				var fdir: Vector2 = _pos2[i]
@@ -1219,23 +1221,23 @@ func _draw() -> void:
 				draw_circle(pos + Vector2(lean + sx, -10.0), rad * 0.78, col)
 				draw_circle(pos + Vector2(lean + sx, 16.0), rad * 0.74, col)
 				draw_circle(pos + Vector2(lean + sx, -28.0), rad * 0.58, col)
-				draw_line(pos + Vector2(lean + sx - rad * 0.7, -4.0), pos + Vector2(lean + sx + rad * 0.7, 6.0), Color(1.0, 1.0, 1.0, col.a * 1.8), 4.0, true)
+				draw_line(pos + Vector2(lean + sx - rad * 0.7, -4.0), pos + Vector2(lean + sx + rad * 0.7, 6.0), Color(1.0, 1.0, 1.0, col.a * 1.8), 4.0, false)
 			elif k == K_FRUIT_RING:
 				col.a = (1.0 - t) * 0.85
 				var fr: float = rad * (0.4 + 0.6 * t)
-				draw_arc(pos, fr, _ang[i] + time * 3.0, _ang[i] + time * 3.0 + PI * 1.4, 12, col, 5.0 * (1.0 - t * 0.5), true)
-				draw_arc(pos, fr * 0.7, -time * 4.0, -time * 4.0 + PI * 1.1, 12, Color(1.0, 1.0, 1.0, col.a * 0.7), 2.5, true)
+				draw_arc(pos, fr, _ang[i] + time * 3.0, _ang[i] + time * 3.0 + PI * 1.4, 12, col, 5.0 * (1.0 - t * 0.5), false)
+				draw_arc(pos, fr * 0.7, -time * 4.0, -time * 4.0 + PI * 1.1, 12, Color(1.0, 1.0, 1.0, col.a * 0.7), 2.5, false)
 			elif k == K_COMBO:
 				col.a = clampf((1.0 - t) * 1.15, 0.0, 1.0)
 				var cr: float = rad * (0.35 + 0.65 * t)
 				var rot: float = _ang[i] + t * 1.4
 				draw_circle(pos, cr * 0.24 * (1.0 - t), Color(1.0, 1.0, 1.0, col.a * 0.55))
-				draw_arc(pos, cr, rot, rot + TAU, 12, col, 4.5 * (1.0 - t * 0.55), true)
-				draw_arc(pos, cr * 0.62, -rot, -rot + TAU, 12, Color(col.r, col.g, col.b, col.a * 0.7), 2.4, true)
+				draw_arc(pos, cr, rot, rot + TAU, 12, col, 4.5 * (1.0 - t * 0.55), false)
+				draw_arc(pos, cr * 0.62, -rot, -rot + TAU, 12, Color(col.r, col.g, col.b, col.a * 0.7), 2.4, false)
 				var dx: Vector2 = Vector2(cos(rot), sin(rot)) * cr * 0.88
 				var dy: Vector2 = Vector2(-dx.y, dx.x)
-				draw_line(pos - dx, pos + dx, Color(1.0, 1.0, 0.92, col.a * 0.9), 3.0, true)
-				draw_line(pos - dy, pos + dy, Color(col.r, col.g, col.b, col.a * 0.85), 2.6, true)
+				draw_line(pos - dx, pos + dx, Color(1.0, 1.0, 0.92, col.a * 0.9), 3.0, false)
+				draw_line(pos - dy, pos + dy, Color(col.r, col.g, col.b, col.a * 0.85), 2.6, false)
 			elif k == K_CHEVRON:
 				_draw_chevron_shape(pos, _ang[i], rad, col, 1.0 - t, t, _style[i])
 			elif k == K_WIND_CONE:
@@ -1314,10 +1316,11 @@ func _draw_chevron_shape(pos: Vector2, ang: float, rad: float, col: Color, alpha
 		var half: float = sv * 0.50
 		var l: Vector2 = apex - dv * arm + pv * half
 		var r: Vector2 = apex - dv * arm - pv * half
-		draw_line(l, apex, aura, 13.0, true)
-		draw_line(apex, r, aura, 13.0, true)
-		draw_line(l, apex, white, 4.0, true)
-		draw_line(apex, r, white, 4.0, true)
+		_chev_pts[0] = l
+		_chev_pts[1] = apex
+		_chev_pts[2] = r
+		draw_polyline(_chev_pts, aura, 13.0, false)
+		draw_polyline(_chev_pts, white, 4.0, false)
 		layer += 1
 
 
@@ -1341,9 +1344,9 @@ func _draw_wind_cone(pos: Vector2, ang: float, rad: float, col: Color, alpha: fl
 		var dv: Vector2 = Vector2(cos(th2), sin(th2))
 		var p1: Vector2 = apex + dv * length * (0.16 + 0.08 * float(l % 2))
 		var p2: Vector2 = apex + dv * length * (0.82 - 0.06 * float(l % 2))
-		draw_line(p1, p2, Color(1.0, 1.0, 1.0, a * 0.42), 2.6, true)
+		draw_line(p1, p2, Color(1.0, 1.0, 1.0, a * 0.42), 2.6, false)
 		l += 1
-	draw_arc(apex, length, ang - half, ang + half, 12, Color(1.0, 1.0, 1.0, a * 0.72), 3.0, true)
+	draw_arc(apex, length, ang - half, ang + half, 12, Color(1.0, 1.0, 1.0, a * 0.72), 3.0, false)
 
 
 ## Лента ветра: три изогнутые струи с белой сердцевиной.
@@ -1361,8 +1364,8 @@ func _draw_ribbon_shape(pos: Vector2, ang: float, rad: float, col: Color, alpha:
 			var wave: float = sin(f * PI * 1.6 + float(r) * 1.7 + t * 3.0) * (8.0 + float(r) * 3.0)
 			_ribbon_pts[k] = pos - dv * (f * len_r) + pv * (off + wave * (1.0 - f * 0.4))
 			k += 1
-		draw_polyline(_ribbon_pts, Color(col.r, col.g, col.b, a * 0.45), 7.0, true)
-		draw_polyline(_ribbon_pts, Color(1.0, 1.0, 1.0, a * 0.78), 2.4, true)
+		draw_polyline(_ribbon_pts, Color(col.r, col.g, col.b, a * 0.45), 7.0, false)
+		draw_polyline(_ribbon_pts, Color(1.0, 1.0, 1.0, a * 0.78), 2.4, false)
 		r += 1
 
 
@@ -1374,7 +1377,7 @@ func _draw_dash_ghost(pos: Vector2, fdir: Vector2, rad: float, col: Color, alpha
 	draw_circle(pos + Vector2(fdir.x * 4.0, -11.0), rad * 0.80, body)
 	draw_circle(pos + Vector2(fdir.x * 5.0 - 5.0, -14.0), rad * 0.20, Color(1.0, 1.0, 1.0, a * 1.6))
 	draw_circle(pos + Vector2(fdir.x * 5.0 + 5.0, -14.0), rad * 0.20, Color(1.0, 1.0, 1.0, a * 1.6))
-	draw_line(pos - fdir * rad * 0.9 + Vector2(0.0, -6.0), pos - fdir * rad * 0.1 + Vector2(0.0, -6.0), Color(1.0, 1.0, 1.0, a * 1.2), 3.0, true)
+	draw_line(pos - fdir * rad * 0.9 + Vector2(0.0, -6.0), pos - fdir * rad * 0.1 + Vector2(0.0, -6.0), Color(1.0, 1.0, 1.0, a * 1.2), 3.0, false)
 
 
 ## Полусфера давления у кулака (борьба).
@@ -1391,8 +1394,8 @@ func _draw_pressure_shape(pos: Vector2, ang: float, rad: float, col: Color, alph
 		k += 1
 	var fill_a: float = a * (0.34 if style_v < 0.5 else 0.52)
 	draw_colored_polygon(_half_pts, Color(col.r, col.g, col.b, fill_a))
-	draw_arc(pos, r, ang - half, ang + half, 10, Color(1.0, 1.0, 1.0, a * 0.86), 3.2, true)
-	draw_arc(pos, r * 0.64, ang - half * 0.82, ang + half * 0.82, 8, Color(col.r, col.g, col.b, a * 0.7), 2.0, true)
+	draw_arc(pos, r, ang - half, ang + half, 10, Color(1.0, 1.0, 1.0, a * 0.86), 3.2, false)
+	draw_arc(pos, r * 0.64, ang - half * 0.82, ang + half * 0.82, 8, Color(col.r, col.g, col.b, a * 0.7), 2.0, false)
 
 
 ## Концентрические кольца в точке попадания (борьба).
@@ -1400,12 +1403,12 @@ func _draw_melee_ring_shape(pos: Vector2, rad: float, col: Color, alpha: float, 
 	var a: float = clampf(alpha, 0.0, 1.0)
 	var r: float = rad * (0.34 + 0.88 * t)
 	if style_v < 0.5:
-		draw_arc(pos, r, 0.0, TAU, 12, Color(col.r, col.g, col.b, a * 0.90), 5.0 * (1.0 - t * 0.55), true)
-		draw_arc(pos, r * 0.72, 0.0, TAU, 12, Color(col.r, col.g, col.b, a * 0.55), 2.4 * (1.0 - t * 0.5), true)
+		draw_arc(pos, r, 0.0, TAU, 12, Color(col.r, col.g, col.b, a * 0.90), 5.0 * (1.0 - t * 0.55), false)
+		draw_arc(pos, r * 0.72, 0.0, TAU, 12, Color(col.r, col.g, col.b, a * 0.55), 2.4 * (1.0 - t * 0.5), false)
 	elif style_v < 1.5:
-		draw_arc(pos, r * 0.86, 0.0, TAU, 12, Color(col.r, col.g, col.b, a * 0.78), 3.4 * (1.0 - t * 0.5), true)
+		draw_arc(pos, r * 0.86, 0.0, TAU, 12, Color(col.r, col.g, col.b, a * 0.78), 3.4 * (1.0 - t * 0.5), false)
 	else:
-		draw_arc(pos, r * 0.62, 0.0, TAU, 12, Color(1.0, 1.0, 1.0, a * 0.88), 2.8 * (1.0 - t * 0.5), true)
+		draw_arc(pos, r * 0.62, 0.0, TAU, 12, Color(1.0, 1.0, 1.0, a * 0.88), 2.8 * (1.0 - t * 0.5), false)
 
 
 ## Двойной кратер давления (3-й удар борьбы / тяжёлые удары).
@@ -1413,13 +1416,13 @@ func _draw_crater_shape(pos: Vector2, rad: float, col: Color, alpha: float, t: f
 	var a: float = clampf(alpha, 0.0, 1.0)
 	var r: float = rad * (0.38 + 0.92 * t)
 	draw_circle(pos, r * 0.42, Color(0.02, 0.03, 0.05, a * 0.22))
-	draw_arc(pos, r, 0.0, TAU, 12, Color(col.r, col.g, col.b, a * 0.88), 6.0 * (1.0 - t * 0.55), true)
-	draw_arc(pos, r * 0.64, 0.0, TAU, 12, Color(1.0, 1.0, 1.0, a * 0.78), 3.0 * (1.0 - t * 0.5), true)
+	draw_arc(pos, r, 0.0, TAU, 12, Color(col.r, col.g, col.b, a * 0.88), 6.0 * (1.0 - t * 0.55), false)
+	draw_arc(pos, r * 0.64, 0.0, TAU, 12, Color(1.0, 1.0, 1.0, a * 0.78), 3.0 * (1.0 - t * 0.5), false)
 	var k: int = 0
 	while k < 4:
 		var ca: float = ang + float(k) * TAU / 4.0 + variant * 0.5
 		var dv: Vector2 = Vector2(cos(ca), sin(ca))
-		draw_line(pos + dv * r * 0.42, pos + dv * r * (1.02 + 0.12 * float(k % 2)), Color(1.0, 1.0, 1.0, a * 0.55), 2.2, true)
+		draw_line(pos + dv * r * 0.42, pos + dv * r * (1.02 + 0.12 * float(k % 2)), Color(1.0, 1.0, 1.0, a * 0.55), 2.2, false)
 		k += 1
 
 
@@ -1430,11 +1433,11 @@ func _draw_cross_spark_shape(pos: Vector2, rad: float, col: Color, alpha: float,
 	var d1: Vector2 = Vector2(cos(rot + 0.78), sin(rot + 0.78))
 	var d2: Vector2 = Vector2(cos(rot - 0.78), sin(rot - 0.78))
 	var d3: Vector2 = Vector2(cos(rot + 1.57), sin(rot + 1.57))
-	draw_line(pos - d1 * r, pos + d1 * r, Color(col.r, col.g, col.b, a * 0.75), 5.0, true)
-	draw_line(pos - d2 * r, pos + d2 * r, Color(col.r, col.g, col.b, a * 0.75), 5.0, true)
-	draw_line(pos - d1 * r * 0.72, pos + d1 * r * 0.72, Color(1.0, 1.0, 1.0, a * 0.95), 2.2, true)
-	draw_line(pos - d2 * r * 0.72, pos + d2 * r * 0.72, Color(1.0, 1.0, 1.0, a * 0.95), 2.2, true)
-	draw_line(pos - d3 * r * 0.40, pos + d3 * r * 0.40, Color(col.r, col.g, col.b, a * 0.6), 2.4, true)
+	draw_line(pos - d1 * r, pos + d1 * r, Color(col.r, col.g, col.b, a * 0.75), 5.0, false)
+	draw_line(pos - d2 * r, pos + d2 * r, Color(col.r, col.g, col.b, a * 0.75), 5.0, false)
+	draw_line(pos - d1 * r * 0.72, pos + d1 * r * 0.72, Color(1.0, 1.0, 1.0, a * 0.95), 2.2, false)
+	draw_line(pos - d2 * r * 0.72, pos + d2 * r * 0.72, Color(1.0, 1.0, 1.0, a * 0.95), 2.2, false)
+	draw_line(pos - d3 * r * 0.40, pos + d3 * r * 0.40, Color(col.r, col.g, col.b, a * 0.6), 2.4, false)
 	draw_circle(pos, 4.5 * (1.0 - t) + 1.4, Color(1.0, 1.0, 1.0, a * 0.95))
 
 ## Уникальные формы плодов (Вихрь, Разрез, Пламя, Лёд, Свет, Магма, Гром, Портал).
@@ -1448,8 +1451,8 @@ func _draw_fruit_shape(pos: Vector2, rad: float, col: Color, alpha: float, t: fl
 			var rr: float = rad * (0.42 + float(k) * 0.25 + 0.28 * t)
 			var sgn: float = 1.0 if k % 2 == 0 else -1.0
 			var a0: float = ang + time * 4.2 * sgn + float(k) * 2.1 + variant * 0.9
-			draw_arc(pos, rr, a0, a0 + PI * 1.25, 18, Color(col.r, col.g, col.b, a * 0.78), 5.2 - float(k) * 1.1, true)
-			draw_arc(pos, rr * 0.86, a0 + 0.5, a0 + PI * 0.78, 12, Color(1.0, 1.0, 1.0, a * 0.55), 2.0, true)
+			draw_arc(pos, rr, a0, a0 + PI * 1.25, 18, Color(col.r, col.g, col.b, a * 0.78), 5.2 - float(k) * 1.1, false)
+			draw_arc(pos, rr * 0.86, a0 + 0.5, a0 + PI * 0.78, 12, Color(1.0, 1.0, 1.0, a * 0.55), 2.0, false)
 			k += 1
 	elif style_id == 2:
 		# Перекрестные лезвия: три тонких диагональных разреза.
@@ -1458,8 +1461,8 @@ func _draw_fruit_shape(pos: Vector2, rad: float, col: Color, alpha: float, t: fl
 			var aa: float = ang + float(k2) * PI / 3.0 + 0.2 + variant * 0.4
 			var rr2: float = rad * (0.66 + 0.48 * t)
 			var dv2: Vector2 = Vector2(cos(aa), sin(aa))
-			draw_line(pos - dv2 * rr2, pos + dv2 * rr2, Color(col.r, col.g, col.b, a * 0.55), 8.0, true)
-			draw_line(pos - dv2 * rr2 * 0.86, pos + dv2 * rr2 * 0.86, Color(1.0, 1.0, 1.0, a * 0.9), 2.5, true)
+			draw_line(pos - dv2 * rr2, pos + dv2 * rr2, Color(col.r, col.g, col.b, a * 0.55), 8.0, false)
+			draw_line(pos - dv2 * rr2 * 0.86, pos + dv2 * rr2 * 0.86, Color(1.0, 1.0, 1.0, a * 0.9), 2.5, false)
 			k2 += 1
 	elif style_id == 3:
 		# Пламя: языки огня вперёд по направлению.
@@ -1473,7 +1476,7 @@ func _draw_fruit_shape(pos: Vector2, rad: float, col: Color, alpha: float, t: fl
 			_tri_pts[1] = pos + Vector2(cos(th + 0.10), sin(th + 0.10)) * rad * 0.12
 			_tri_pts[2] = pos + dv3 * flen
 			draw_colored_polygon(_tri_pts, Color(col.r, col.g, col.b, a * 0.72))
-			draw_line(pos, pos + dv3 * flen * 0.86, Color(1.0, 0.90, 0.55, a * 0.82), 2.4, true)
+			draw_line(pos, pos + dv3 * flen * 0.86, Color(1.0, 0.90, 0.55, a * 0.82), 2.4, false)
 			k3 += 1
 	elif style_id == 4:
 		# Лёд: шесть радиальных кристаллических шипов.
@@ -1488,7 +1491,7 @@ func _draw_fruit_shape(pos: Vector2, rad: float, col: Color, alpha: float, t: fl
 			_quad_pts[2] = tip
 			_quad_pts[3] = pos + dv4 * rad * 0.18 - pv4 * rad * 0.14
 			draw_colored_polygon(_quad_pts, Color(col.r, col.g, col.b, a * 0.46))
-			draw_line(pos + dv4 * rad * 0.10, tip, Color(1.0, 1.0, 1.0, a * 0.85), 2.2, true)
+			draw_line(pos + dv4 * rad * 0.10, tip, Color(1.0, 1.0, 1.0, a * 0.85), 2.2, false)
 			k4 += 1
 	elif style_id == 5:
 		# Свет: восемь лучей и сияющее ядро.
@@ -1497,8 +1500,8 @@ func _draw_fruit_shape(pos: Vector2, rad: float, col: Color, alpha: float, t: fl
 			var aa5: float = ang + float(k5) * TAU / 8.0 + time * 0.4 + variant * 0.4
 			var dv5: Vector2 = Vector2(cos(aa5), sin(aa5))
 			var rl5: float = rad * (0.70 + 0.46 * t) * (1.0 if k5 % 2 == 0 else 0.70)
-			draw_line(pos + dv5 * rad * 0.12, pos + dv5 * rl5, Color(col.r, col.g, col.b, a * 0.72), 4.6, true)
-			draw_line(pos + dv5 * rad * 0.12, pos + dv5 * rl5, Color(1.0, 1.0, 0.92, a * 0.9), 1.8, true)
+			draw_line(pos + dv5 * rad * 0.12, pos + dv5 * rl5, Color(col.r, col.g, col.b, a * 0.72), 4.6, false)
+			draw_line(pos + dv5 * rad * 0.12, pos + dv5 * rl5, Color(1.0, 1.0, 0.92, a * 0.9), 1.8, false)
 			k5 += 1
 		draw_circle(pos, rad * 0.20 * (1.0 - t * 0.5), Color(1.0, 1.0, 0.90, a * 0.42))
 	elif style_id == 6:
@@ -1506,14 +1509,14 @@ func _draw_fruit_shape(pos: Vector2, rad: float, col: Color, alpha: float, t: fl
 		var rw6: float = rad * 0.17
 		var hh6: float = rad * (1.05 + 0.45 * t)
 		draw_rect(Rect2(pos.x - rw6, pos.y - hh6, rw6 * 2.0, hh6), Color(col.r, col.g, col.b, a * 0.34))
-		draw_line(pos, pos + Vector2(0.0, -hh6), Color(1.0, 0.74, 0.34, a * 0.86), 5.0, true)
-		draw_line(pos + Vector2(-rw6 * 0.5, 0.0), pos + Vector2(-rw6 * 0.5, -hh6 * 0.8), Color(1.0, 0.86, 0.5, a * 0.6), 2.2, true)
-		draw_line(pos + Vector2(rw6 * 0.5, 0.0), pos + Vector2(rw6 * 0.5, -hh6 * 0.72), Color(1.0, 0.86, 0.5, a * 0.6), 2.2, true)
+		draw_line(pos, pos + Vector2(0.0, -hh6), Color(1.0, 0.74, 0.34, a * 0.86), 5.0, false)
+		draw_line(pos + Vector2(-rw6 * 0.5, 0.0), pos + Vector2(-rw6 * 0.5, -hh6 * 0.8), Color(1.0, 0.86, 0.5, a * 0.6), 2.2, false)
+		draw_line(pos + Vector2(rw6 * 0.5, 0.0), pos + Vector2(rw6 * 0.5, -hh6 * 0.72), Color(1.0, 0.86, 0.5, a * 0.6), 2.2, false)
 		var k6: int = 0
 		while k6 < 3:
 			var aa6: float = ang + (float(k6) - 1.0) * 0.62
 			var dv6: Vector2 = Vector2(cos(aa6), sin(aa6))
-			draw_line(pos, pos + dv6 * rad * (0.68 + 0.32 * t), Color(1.0, 0.52, 0.20, a * 0.72), 3.2, true)
+			draw_line(pos, pos + dv6 * rad * (0.68 + 0.32 * t), Color(1.0, 0.52, 0.20, a * 0.72), 3.2, false)
 			k6 += 1
 	elif style_id == 7:
 		# Гром: ломаные радиальные разряды.
@@ -1529,8 +1532,8 @@ func _draw_fruit_shape(pos: Vector2, rad: float, col: Color, alpha: float, t: fl
 				var jit7: float = (0.5 if q7 % 2 == 0 else -0.5) * rad * 0.13 * (1.0 - f7 * 0.4)
 				_ribbon_pts[q7] = pos + dv7 * (len7 * (0.14 + f7 * 0.86)) + pv7 * jit7
 				q7 += 1
-			draw_polyline(_ribbon_pts, Color(col.r, col.g, col.b, a * 0.82), 4.6, true)
-			draw_polyline(_ribbon_pts, Color(1.0, 1.0, 1.0, a * 0.9), 1.8, true)
+			draw_polyline(_ribbon_pts, Color(col.r, col.g, col.b, a * 0.82), 4.6, false)
+			draw_polyline(_ribbon_pts, Color(1.0, 1.0, 1.0, a * 0.9), 1.8, false)
 			k7 += 1
 	elif style_id == 8:
 		# Портал: вытянутый овал с двумя вращающимися кольцами.
@@ -1546,8 +1549,8 @@ func _draw_fruit_shape(pos: Vector2, rad: float, col: Color, alpha: float, t: fl
 			var ly: float = sin(aa8) * ry8
 			_oval_pts[k8] = pos + Vector2(lx * ct - ly * stt, lx * stt + ly * ct)
 			k8 += 1
-		draw_polyline(_oval_pts, Color(col.r, col.g, col.b, a * 0.86), 5.0, true)
-		draw_polyline(_oval_pts, Color(1.0, 1.0, 1.0, a * 0.55), 1.8, true)
+		draw_polyline(_oval_pts, Color(col.r, col.g, col.b, a * 0.86), 5.0, false)
+		draw_polyline(_oval_pts, Color(1.0, 1.0, 1.0, a * 0.55), 1.8, false)
 		var k9: int = 0
 		while k9 < 17:
 			var aa9: float = -TAU * float(k9 % 16) / 16.0 + time * 1.2 + 0.8
@@ -1555,9 +1558,9 @@ func _draw_fruit_shape(pos: Vector2, rad: float, col: Color, alpha: float, t: fl
 			var ly9: float = sin(aa9) * ry8 * 0.74
 			_oval_pts[k9] = pos + Vector2(lx9 * ct - ly9 * stt, lx9 * stt + ly9 * ct)
 			k9 += 1
-		draw_polyline(_oval_pts, Color(col.r * 1.1, col.g * 1.1, col.b * 1.1, a * 0.62), 2.6, true)
+		draw_polyline(_oval_pts, Color(col.r * 1.1, col.g * 1.1, col.b * 1.1, a * 0.62), 2.6, false)
 	else:
-		draw_arc(pos, rad * (0.4 + 0.5 * t), 0.0, TAU, 18, Color(col.r, col.g, col.b, a * 0.8), 4.0, true)
+		draw_arc(pos, rad * (0.4 + 0.5 * t), 0.0, TAU, 18, Color(col.r, col.g, col.b, a * 0.8), 4.0, false)
 
 
 

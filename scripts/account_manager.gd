@@ -13,9 +13,14 @@ const ACCOUNTS_BACKUP_PATH := "user://accounts_backup.json"
 const LEGACY_SAVE_PATH := "user://save.json"
 const SNAPSHOT_DIR_NAME := "SableFruits"
 
+const SNAPSHOT_MIN_INTERVAL_MS := 60000
+
 var accounts: Dictionary = {}
 var current_username: String = ""
 var _crypto: Crypto = Crypto.new()
+var _snapshot_dir_cache: String = ""
+var _snapshot_dir_ready: bool = false
+var _snapshot_last_ms: Dictionary = {}
 
 
 func _ready() -> void:
@@ -23,19 +28,25 @@ func _ready() -> void:
 
 
 func _snapshot_dir() -> String:
+	if _snapshot_dir_ready:
+		return _snapshot_dir_cache
+	_snapshot_dir_ready = true
 	var docs: String = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
 	if docs == "":
-		return ""
-	return docs.path_join(SNAPSHOT_DIR_NAME)
+		_snapshot_dir_cache = ""
+	else:
+		_snapshot_dir_cache = docs.path_join(SNAPSHOT_DIR_NAME)
+	return _snapshot_dir_cache
 
 
-func _atomic_write(path: String, text: String) -> bool:
+func _atomic_write(path: String, text: String, flush: bool = true) -> bool:
 	var tmp_path: String = path + ".tmp"
 	var f: FileAccess = FileAccess.open(tmp_path, FileAccess.WRITE)
 	if f == null:
 		return false
 	f.store_string(text)
-	f.flush()
+	if flush:
+		f.flush()
 	f.close()
 	var abs_tmp: String = ProjectSettings.globalize_path(tmp_path)
 	var abs_dst: String = ProjectSettings.globalize_path(path)
@@ -45,7 +56,8 @@ func _atomic_write(path: String, text: String) -> bool:
 		if dst == null:
 			return false
 		dst.store_string(text)
-		dst.flush()
+		if flush:
+			dst.flush()
 		dst.close()
 		DirAccess.remove_absolute(abs_tmp)
 	return true
@@ -75,11 +87,18 @@ func _snapshot_write(filename: String, text: String) -> void:
 	var dir: String = _snapshot_dir()
 	if dir == "":
 		return
+	# Снапшот в Documents: не чаще одного раза в минуту на файл (первый — сразу),
+	# чтобы не дёргать fsync и внешнее хранилище на каждом сохранении.
+	var now: int = Time.get_ticks_msec()
+	var prev: int = int(_snapshot_last_ms.get(filename, -SNAPSHOT_MIN_INTERVAL_MS * 2))
+	if now - prev < SNAPSHOT_MIN_INTERVAL_MS:
+		return
+	_snapshot_last_ms[filename] = now
 	var abs_dir: String = dir
 	if not DirAccess.dir_exists_absolute(abs_dir):
 		DirAccess.make_dir_recursive_absolute(abs_dir)
 	var path: String = dir.path_join(filename)
-	_atomic_write(path, text)
+	_atomic_write(path, text, false)
 
 
 func _snapshot_read(filename: String) -> String:
@@ -130,7 +149,7 @@ func load_accounts() -> void:
 
 func _save_accounts_internal(users: Dictionary, last_user: String) -> void:
 	var root: Dictionary = {"version": 1, "last_user": last_user, "users": users}
-	var text: String = JSON.stringify(root, "\t")
+	var text: String = JSON.stringify(root)
 	_atomic_write(ACCOUNTS_PATH, text)
 	_atomic_write(ACCOUNTS_BACKUP_PATH, text)
 	_snapshot_write("accounts.json", text)
@@ -185,7 +204,7 @@ func write_save_text(username: String, text: String) -> bool:
 		return false
 	var path: String = save_path_for(username)
 	var ok: bool = _atomic_write(path, text)
-	_atomic_write(backup_path_for(username), text)
+	_atomic_write(backup_path_for(username), text, false)
 	_snapshot_write("save_%s.json" % username, text)
 	return ok
 
@@ -220,7 +239,7 @@ func load_save_dict(username: String) -> Dictionary:
 func write_save_dict(username: String, data: Dictionary) -> bool:
 	if username == "":
 		return false
-	return write_save_text(username, JSON.stringify(data, "\t"))
+	return write_save_text(username, JSON.stringify(data))
 
 
 func active_nick() -> String:

@@ -79,23 +79,23 @@ func _draw_linear(soft: Color, mid: Color, bright: Color) -> void:
 	var seg: Vector2 = end_pos - origin
 	var total: float = maxf(seg.length(), 1.0)
 	# Мягкая подложка, основная направляющая и короткие засечки дистанции.
-	draw_line(origin, end_pos, soft, 18.0, true)
-	draw_line(origin, end_pos, mid, 5.0, true)
-	draw_line(origin, end_pos, bright, 1.8, true)
+	draw_line(origin, end_pos, soft, 18.0, false)
+	draw_line(origin, end_pos, mid, 5.0, false)
+	draw_line(origin, end_pos, bright, 1.8, false)
 	for i in range(1, 5):
 		var t: float = float(i) / 5.0
 		var p: Vector2 = origin.lerp(end_pos, t)
 		var tick: float = 7.0 if i % 2 == 0 else 4.5
-		draw_line(p - perp * tick, p + perp * tick, mid, 2.2, true)
+		draw_line(p - perp * tick, p + perp * tick, mid, 2.2, false)
 	# Наконечник-стрелка на конце направляющей.
 	var tail: Vector2 = end_pos - d * 20.0
-	draw_line(end_pos, tail + perp * 9.0, bright, 3.0, true)
-	draw_line(end_pos, tail - perp * 9.0, bright, 3.0, true)
+	draw_line(end_pos, tail + perp * 9.0, bright, 3.0, false)
+	draw_line(end_pos, tail - perp * 9.0, bright, 3.0, false)
 	draw_circle(end_pos, 5.5 if snapped else 3.8, bright)
 	if snapped:
-		draw_arc(end_pos, 22.0, 0.0, TAU, 16, bright, 3.0, true)
-		draw_arc(end_pos, 30.0, -0.6, 0.6, 10, mid, 2.2, true)
-		draw_arc(end_pos, 30.0, PI - 0.6, PI + 0.6, 10, mid, 2.2, true)
+		draw_arc(end_pos, 22.0, 0.0, TAU, 16, bright, 3.0, false)
+		draw_arc(end_pos, 30.0, -0.6, 0.6, 10, mid, 2.2, false)
+		draw_arc(end_pos, 30.0, PI - 0.6, PI + 0.6, 10, mid, 2.2, false)
 	if total < 1.0:
 		return
 
@@ -112,26 +112,26 @@ func _draw_cone(soft: Color, mid: Color, bright: Color) -> void:
 	var right_end: Vector2 = origin + right * r
 	var center_end: Vector2 = origin + d * r
 	# Лучи угла поражения и центральная направляющая.
-	draw_line(origin, left_end, soft, 12.0, true)
-	draw_line(origin, right_end, soft, 12.0, true)
-	draw_line(origin, left_end, mid, 3.2, true)
-	draw_line(origin, right_end, mid, 3.2, true)
-	draw_line(origin, center_end, soft, 14.0, true)
-	draw_line(origin, center_end, bright, 4.0, true)
-	draw_line(origin, end_pos, bright, 2.0, true)
+	draw_line(origin, left_end, soft, 12.0, false)
+	draw_line(origin, right_end, soft, 12.0, false)
+	draw_line(origin, left_end, mid, 3.2, false)
+	draw_line(origin, right_end, mid, 3.2, false)
+	draw_line(origin, center_end, soft, 14.0, false)
+	draw_line(origin, center_end, bright, 4.0, false)
+	draw_line(origin, end_pos, bright, 2.0, false)
 	# Дуга дальности и засечки на центральной линии.
 	var base_a: float = d.angle()
-	draw_arc(origin, r, base_a - half, base_a + half, 18, mid, 3.0, true)
-	draw_arc(origin, r * 0.55, base_a - half * 0.72, base_a + half * 0.72, 16, Color(mid.r, mid.g, mid.b, 0.35), 2.0, true)
+	draw_arc(origin, r, base_a - half, base_a + half, 18, mid, 3.0, false)
+	draw_arc(origin, r * 0.55, base_a - half * 0.72, base_a + half * 0.72, 16, Color(mid.r, mid.g, mid.b, 0.35), 2.0, false)
 	for i in range(1, 4):
 		var t: float = float(i) / 4.0
 		var p: Vector2 = origin.lerp(end_pos, t)
 		var perp: Vector2 = Vector2(-d.y, d.x)
-		draw_line(p - perp * 5.0, p + perp * 5.0, mid, 2.0, true)
+		draw_line(p - perp * 5.0, p + perp * 5.0, mid, 2.0, false)
 	draw_circle(center_end, 5.0 if snapped else 3.5, bright)
 	if snapped:
 		draw_circle(end_pos, 8.0, bright)
-		draw_arc(end_pos, 22.0, 0.0, TAU, 16, bright, 3.0, true)
+		draw_arc(end_pos, 22.0, 0.0, TAU, 16, bright, 3.0, false)
 
 
 func _draw_aoe(soft: Color, mid: Color, bright: Color) -> void:
@@ -139,22 +139,22 @@ func _draw_aoe(soft: Color, mid: Color, bright: Color) -> void:
 	if d.length() < 0.01:
 		d = Vector2.RIGHT
 	var rad: float = maxf(aim_radius, 20.0)
-	draw_line(origin, end_pos, soft, 16.0, true)
-	draw_line(origin, end_pos, mid, 4.0, true)
-	draw_line(origin, end_pos, bright, 1.6, true)
+	draw_line(origin, end_pos, soft, 16.0, false)
+	draw_line(origin, end_pos, mid, 4.0, false)
+	draw_line(origin, end_pos, bright, 1.6, false)
 	# Засечки на линии до выбранной точки.
 	var perp: Vector2 = Vector2(-d.y, d.x)
 	for i in range(1, 4):
 		var t: float = float(i) / 4.0
 		var p: Vector2 = origin.lerp(end_pos, t)
-		draw_line(p - perp * 6.0, p + perp * 6.0, mid, 2.2, true)
+		draw_line(p - perp * 6.0, p + perp * 6.0, mid, 2.2, false)
 	# Ровный круг радиуса поражения в выбранной точке.
 	var fill: Color = Color(color.r, color.g, color.b, 0.12)
 	draw_circle(end_pos, rad, fill)
-	draw_arc(end_pos, rad, 0.0, TAU, 18, mid, 4.0, true)
-	draw_arc(end_pos, rad * 0.62, 0.0, TAU, 18, Color(mid.r, mid.g, mid.b, 0.45), 2.0, true)
-	draw_arc(end_pos, rad - 2.0, -PI * 0.5, -PI * 0.5 + TAU * 0.25, 10, bright, 2.6, true)
+	draw_arc(end_pos, rad, 0.0, TAU, 18, mid, 4.0, false)
+	draw_arc(end_pos, rad * 0.62, 0.0, TAU, 18, Color(mid.r, mid.g, mid.b, 0.45), 2.0, false)
+	draw_arc(end_pos, rad - 2.0, -PI * 0.5, -PI * 0.5 + TAU * 0.25, 10, bright, 2.6, false)
 	# Крест-центр и маркер точки.
-	draw_line(end_pos - Vector2(9.0, 0.0), end_pos + Vector2(9.0, 0.0), bright, 2.4, true)
-	draw_line(end_pos - Vector2(0.0, 9.0), end_pos + Vector2(0.0, 9.0), bright, 2.4, true)
+	draw_line(end_pos - Vector2(9.0, 0.0), end_pos + Vector2(9.0, 0.0), bright, 2.4, false)
+	draw_line(end_pos - Vector2(0.0, 9.0), end_pos + Vector2(0.0, 9.0), bright, 2.4, false)
 	draw_circle(end_pos, 4.5, bright)
