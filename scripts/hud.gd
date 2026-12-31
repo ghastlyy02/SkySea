@@ -1584,7 +1584,9 @@ func _state_changed() -> bool:
 		if smq != _c_sword_mastery_q:
 			_c_sword_mastery_q = smq
 			ch = true
-		var scdq: int = int(round(float(p.sword_skill_cd) * 20.0))
+		var scdq: int = 0
+		for i in range(p.sword_skill_cd.size()):
+			scdq = scdq * 131 + int(round(float(p.sword_skill_cd[i]) * 20.0))
 		if scdq != _c_sword_cd_q:
 			_c_sword_cd_q = scdq
 			ch = true
@@ -1621,7 +1623,9 @@ func _state_changed() -> bool:
 		if p.dodge_charges != _c_dodge:
 			_c_dodge = p.dodge_charges
 			ch = true
-		var skcdq: int = int(round(float(p.skill_cd) * 20.0))
+		var skcdq: int = 0
+		for i in range(p.skill_cd.size()):
+			skcdq = skcdq * 131 + int(round(float(p.skill_cd[i]) * 20.0))
 		if skcdq != _c_skill_cd_q:
 			_c_skill_cd_q = skcdq
 			ch = true
