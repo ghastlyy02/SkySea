@@ -32,6 +32,9 @@ var attack_windup: float = 0.0
 var attack_cooldown: float = 1.35
 var stun_timer: float = 0.0
 var slow_timer: float = 0.0
+var burn_timer: float = 0.0
+var burn_dps: float = 0.0
+var burn_tick: float = 0.0
 var flash_timer: float = 0.0
 var knockback_vel: Vector2 = Vector2.ZERO
 var combo_window: float = 0.0
@@ -278,6 +281,16 @@ func _physics_process(delta: float) -> void:
 		stun_timer = maxf(0.0, stun_timer - delta)
 	if slow_timer > 0.0:
 		slow_timer = maxf(0.0, slow_timer - delta)
+	if burn_timer > 0.0:
+		burn_timer = maxf(0.0, burn_timer - delta)
+		burn_tick -= delta
+		if burn_tick <= 0.0:
+			burn_tick = 0.5
+			if not dead and game != null and not game.is_modal_open():
+				var bd: float = maxf(1.0, burn_dps * 0.5)
+				take_damage(bd, "fire", Vector2.ZERO, 0.0, 0.0, "burn", false, true)
+		if burn_timer <= 0.0:
+			burn_dps = 0.0
 	if attack_timer > 0.0:
 		attack_timer = maxf(0.0, attack_timer - delta)
 	if combo_window > 0.0:
@@ -381,7 +394,7 @@ func _perform_attack() -> void:
 		return
 	var reach: float = 155.0 if is_boss else 76.0
 	if pl.global_position.distance_to(global_position) <= reach:
-		pl.take_damage(damage, global_position)
+		pl.take_damage(damage, global_position, false, true)
 	if lod_tier >= 1:
 		return
 	if is_boss:
@@ -411,6 +424,16 @@ func _alert_nearby(radius: float) -> void:
 			other.attack_windup = 0.0
 
 
+## Поджог: обновляет таймер и DPS, тикает раз в 0.5 с (максимум 8 тиков).
+func apply_burn(duration: float, dps: float) -> void:
+	if dead or duration <= 0.0 or dps <= 0.0:
+		return
+	burn_timer = maxf(burn_timer, minf(duration, 4.5))
+	burn_dps = maxf(burn_dps, dps)
+	if burn_tick <= 0.0:
+		burn_tick = 0.5
+
+
 func take_damage(amount: float, element: String = "physical", knockback: Vector2 = Vector2.ZERO, slow: float = 0.0, stun: float = 0.0, source_slot: String = "", opens_combo: bool = false, is_skill: bool = false) -> void:
 	if dead:
 		return
@@ -438,6 +461,9 @@ func take_damage(amount: float, element: String = "physical", knockback: Vector2
 	aggroed = true
 	returning = false
 	attack_windup = 0.0
+	if game != null and game.player != null and source_slot != "burn":
+		# Урон игрока заполняет Fury дракона (поджог не считается отдельным попаданием).
+		game.player.on_damage_dealt(dmg, is_skill and String(element) != "fire")
 	if game != null:
 		if lod_tier == 0:
 			var col: Color = _element_color(element)

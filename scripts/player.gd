@@ -54,8 +54,39 @@ var jump_height: float = 0.0
 var jump_vel: float = 0.0
 var air_jumps_left: int = 0
 var flight_timer: float = 0.0
-var skill_cd: Array[float] = [0.0, 0.0, 0.0]
-var skill_max_cd: Array[float] = [1.0, 1.0, 1.0]
+var skill_cd: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0]
+var skill_max_cd: Array[float] = [1.0, 1.0, 1.0, 1.0, 1.0]
+# --- Dragon (East): энергия, Fury Meter, формы и кинематика ---
+const FORM_BASE := 0
+const FORM_HYBRID := 1
+const FORM_EAST := 2
+const DRAGON_ID := "dragon_east"
+const FURY_MAX := 100.0
+const FURY_ORANGE := 50.0
+const FURY_HYBRID_COST := 15.0
+const FURY_EAST_COST := 30.0
+const ENERGY_MAX := 100.0
+const ENERGY_REGEN := 8.5
+var energy: float = ENERGY_MAX
+var max_energy: float = ENERGY_MAX
+var dragon_form: int = FORM_BASE
+var fury: float = 0.0
+var attack_held: bool = false
+var _dragon_vis: DragonVisuals = DragonVisuals.new()
+var _dragon_vis_active: bool = false
+var _z_key_pending: bool = false
+var _z_key_time: float = 0.0
+var _z_key_fired: bool = false
+var _fury_toast_cd: float = 0.0
+var dragon_loop_timer: float = 0.0
+var dragon_loop_angle: float = 0.0
+var dragon_loop_center: Vector2 = Vector2.ZERO
+var dragon_soar_timer: float = 0.0
+var dragon_soar_duration: float = 0.34
+var dragon_soar_dir: Vector2 = Vector2.RIGHT
+var dragon_soar_start: Vector2 = Vector2.ZERO
+var dragon_soar_end: Vector2 = Vector2.ZERO
+var dragon_soar_east: bool = false
 var water_tick: float = 0.0
 var water_knockback: float = 0.0
 var ice_trail_timer: float = 0.0
@@ -251,8 +282,14 @@ func get_active_skill_count() -> int:
 	if k == "sword":
 		return 2
 	if k == "fruit_eaten":
+		if current_fruit == DRAGON_ID:
+			return 5
 		return 3
 	return 0
+
+
+func is_dragon_east_form() -> bool:
+	return current_fruit == DRAGON_ID and dragon_form == FORM_EAST
 
 
 func can_select_slot(index: int) -> bool:
@@ -263,6 +300,8 @@ func can_select_slot(index: int) -> bool:
 	var k: String = slot_kind_at(index)
 	if k == "" or k == "fruit_held":
 		return false
+	if is_dragon_east_form() and k != "fruit_eaten":
+		return false
 	if k == "sword":
 		return has_sword() and slot_id_at(index) == equipped_sword
 	return true
@@ -270,6 +309,10 @@ func can_select_slot(index: int) -> bool:
 
 func select_slot(index: int) -> bool:
 	if index == SLOT_NONE:
+		if is_dragon_east_form():
+			if game != null and game.hud != null:
+				game.hud.toast("Monarch's Scales: оружие и стили заблокированы")
+			return false
 		if active_slot == SLOT_NONE:
 			return true
 		active_slot = SLOT_NONE
@@ -279,6 +322,8 @@ func select_slot(index: int) -> bool:
 		queue_redraw()
 		return true
 	if not can_select_slot(index):
+		if is_dragon_east_form() and game != null and game.hud != null:
+			game.hud.toast("Monarch's Scales: оружие и стили заблокированы")
 		return false
 	if active_slot == index:
 		return true
@@ -350,7 +395,10 @@ func get_active_skill_info(slot: int) -> Dictionary:
 			return {}
 		var fsk: Dictionary = (fskills[slot] as Dictionary).duplicate()
 		var mastery: float = get_fruit_mastery(current_fruit)
-		fsk["locked"] = mastery < FruitData.mastery_threshold(slot)
+		fsk["locked"] = mastery < FruitData.mastery_threshold(slot, current_fruit)
+		var e_cost: float = float(fsk.get("energy", 0.0))
+		fsk["energy"] = e_cost
+		fsk["no_energy"] = e_cost > 0.0 and energy < e_cost
 		fsk["source"] = "fruit"
 		fsk["color"] = fdata.get("color", Color("#8CCBFF"))
 		var aim: Dictionary = FruitData.aim_info(String(fsk.get("kind", "")))
@@ -393,6 +441,168 @@ func add_fruit_mastery(fruit_id: String, amount: float) -> void:
 	fruit_mastery[fruit_id] = get_fruit_mastery(fruit_id) + amount
 
 
+func is_dragon_fruit_equipped() -> bool:
+	return current_fruit == DRAGON_ID
+
+
+func is_stun_immune() -> bool:
+	return is_dragon_east_form()
+
+
+func add_fury(amount: float) -> void:
+	if current_fruit != DRAGON_ID:
+		return
+	fury = clampf(fury + amount, 0.0, FURY_MAX)
+
+
+func drain_fury(amount: float, silent: bool = false) -> void:
+	if current_fruit != DRAGON_ID or dragon_form == FORM_BASE:
+		return
+	fury = maxf(0.0, fury - amount)
+	if fury <= 0.0:
+		_force_dragon_base(not silent)
+
+
+## Урон, нанесённый игроком: заполняет Fury до оранжевой отметки и красную — только уроном.
+func on_damage_dealt(amount: float, is_skill: bool = false) -> void:
+	if current_fruit != DRAGON_ID or dead or amount <= 0.0:
+		return
+	if dragon_form == FORM_BASE:
+		if fury < FURY_ORANGE:
+			var gain: float = amount * (0.13 if is_skill else 0.055)
+			if is_skill:
+				gain += 0.9
+			fury = minf(FURY_ORANGE, fury + gain)
+		elif fury < FURY_MAX:
+			var red_gain: float = amount * (0.07 if is_skill else 0.038)
+			if is_skill:
+				red_gain += 0.35
+			fury = minf(FURY_MAX, fury + red_gain)
+	else:
+		# В трансформациях попадания частично возвращают израсходованную Fury.
+		var restore: float = amount * (0.04 if dragon_form == FORM_HYBRID else 0.028)
+		if is_skill:
+			restore += 0.4
+		fury = minf(FURY_MAX, fury + restore)
+
+
+func _force_dragon_base(with_fx: bool = true) -> void:
+	var was_transformed: bool = dragon_form != FORM_BASE
+	dragon_form = FORM_BASE
+	dragon_loop_timer = 0.0
+	dragon_soar_timer = 0.0
+	dragon_soar_east = false
+	attack_held = false
+	_dragon_vis_active = false
+	if current_fruit == DRAGON_ID and active_slot != SLOT_NONE and active_kind() != "fruit_eaten":
+		active_slot = find_slot("fruit_eaten", DRAGON_ID)
+		combo_index = 0
+		combo_window = 0.0
+		attack_lock = 0.0
+	if with_fx and was_transformed and game != null:
+		if game.fx != null:
+			game.fx.spawn_ring(global_position, Color("#FF7A2E"), 96.0, 0.36)
+			game.fx.spawn_burst(global_position, Color("#FFE066"), 7, 190.0)
+		if game.hud != null:
+			game.hud.toast("Fury иссякла — возврат к базовой форме")
+	queue_redraw()
+
+
+## Императивная эволюция V: возвращает новую форму (0 — база, 1 — гибрид, 2 — восток).
+func perform_dragon_evolution(origin: Vector2, dir: Vector2) -> int:
+	if current_fruit != DRAGON_ID:
+		return FORM_BASE
+	var d: Vector2 = dir
+	if d.length() < 0.05:
+		d = facing
+	if d.length() < 0.05:
+		d = Vector2.RIGHT
+	d = d.normalized()
+	if dragon_form != FORM_BASE:
+		_force_dragon_base(false)
+		if game != null:
+			if game.fx != null:
+				game.fx.spawn_ring(global_position, Color("#FFB04A"), 88.0, 0.34)
+				game.fx.spawn_burst(global_position, Color("#FFE066"), 6, 170.0)
+			if game.hud != null:
+				game.hud.toast("Возврат к базовой форме")
+		queue_redraw()
+		return FORM_BASE
+	if fury >= FURY_MAX:
+		dragon_form = FORM_EAST
+		fury = maxf(0.0, fury - FURY_EAST_COST)
+		dragon_loop_timer = 0.0
+		dragon_soar_timer = 0.0
+		attack_held = false
+		active_slot = find_slot("fruit_eaten", DRAGON_ID)
+		combo_index = 0
+		combo_window = 0.0
+		attack_lock = 0.0
+		invuln_timer = maxf(invuln_timer, 0.5)
+		_dragon_vis.reset_spine(global_position + d * 24.0, d, 1 if d.x >= 0.0 else -1)
+		_dragon_vis_active = true
+		if game != null and game.hud != null:
+			game.hud.toast("Monarch's Scales: форма восточного дракона")
+		queue_redraw()
+		return FORM_EAST
+	if fury >= FURY_ORANGE:
+		dragon_form = FORM_HYBRID
+		fury = maxf(0.0, fury - FURY_HYBRID_COST)
+		dragon_loop_timer = 0.0
+		dragon_soar_timer = 0.0
+		attack_held = false
+		combo_index = 0
+		combo_window = 0.0
+		attack_lock = 0.0
+		invuln_timer = maxf(invuln_timer, 0.4)
+		_dragon_vis_active = false
+		if game != null and game.hud != null:
+			game.hud.toast("Draconic Blood: гибридная форма")
+		queue_redraw()
+		return FORM_HYBRID
+	return FORM_BASE
+
+
+func start_dragon_loop(center: Vector2, dir: Vector2, duration: float) -> void:
+	var d: Vector2 = dir
+	if d.length() < 0.05:
+		d = facing
+	if d.length() < 0.05:
+		d = Vector2.RIGHT
+	d = d.normalized()
+	dragon_loop_center = center
+	dragon_loop_angle = d.angle()
+	dragon_loop_timer = maxf(0.1, duration)
+	dragon_soar_timer = 0.0
+	dragon_soar_east = false
+	facing = d
+	invuln_timer = maxf(invuln_timer, dragon_loop_timer + 0.1)
+
+
+func start_dragon_soar(start_pos: Vector2, end_pos: Vector2, duration: float, east: bool, dir: Vector2) -> void:
+	var d: Vector2 = dir
+	if d.length() < 0.05:
+		d = facing
+	if d.length() < 0.05:
+		d = Vector2.RIGHT
+	d = d.normalized()
+	dragon_soar_start = start_pos
+	dragon_soar_end = end_pos
+	dragon_soar_duration = maxf(0.08, duration)
+	dragon_soar_timer = dragon_soar_duration
+	dragon_soar_dir = d
+	dragon_soar_east = east
+	dragon_loop_timer = 0.0
+	facing = d
+	invuln_timer = maxf(invuln_timer, dragon_soar_duration + 0.12)
+
+
+func _is_attack_held() -> bool:
+	if attack_held:
+		return true
+	return Input.is_key_pressed(KEY_J) or Input.is_key_pressed(KEY_K)
+
+
 func set_current_fruit(fruit_id: String) -> void:
 	var prev_kind: String = active_kind()
 	var prev_id: String = active_id()
@@ -400,9 +610,16 @@ func set_current_fruit(fruit_id: String) -> void:
 	eaten_fruit_id = fruit_id
 	if fruit_id != "" and not fruit_mastery.has(fruit_id):
 		fruit_mastery[fruit_id] = 0.0
-	for i in range(3):
+	for i in range(skill_cd.size()):
 		skill_cd[i] = 0.0
 		skill_max_cd[i] = 1.0
+	if fruit_id != DRAGON_ID:
+		_force_dragon_base(false)
+		fury = 0.0
+		dragon_loop_timer = 0.0
+		dragon_soar_timer = 0.0
+	elif dragon_form != FORM_BASE:
+		_force_dragon_base(true)
 	if prev_kind == "fruit_eaten":
 		active_slot = find_slot("fruit_eaten", fruit_id) if fruit_id != "" else SLOT_NONE
 	elif prev_kind != "":
@@ -426,29 +643,52 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey:
 		var ke: InputEventKey = event as InputEventKey
-		if ke.pressed and not ke.echo:
-			match ke.keycode:
-				KEY_Q:
-					if not game.dialogue_open:
-						try_dash()
-				KEY_SPACE:
-					if not game.dialogue_open:
-						try_jump()
-				KEY_Z:
-					if not game.dialogue_open:
+		if not ke.pressed:
+			if ke.keycode == KEY_Z and _z_key_pending:
+				if not _z_key_fired and _z_key_time < 0.24 and not game.dialogue_open:
+					use_skill(0)
+				_z_key_pending = false
+				_z_key_fired = false
+				_z_key_time = 0.0
+			return
+		if ke.echo:
+			return
+		match ke.keycode:
+			KEY_Q:
+				if not game.dialogue_open:
+					try_dash()
+			KEY_SPACE:
+				if not game.dialogue_open:
+					try_jump()
+			KEY_Z:
+				if not game.dialogue_open:
+					if active_kind() == "fruit_eaten" and current_fruit == DRAGON_ID and not dead:
+						_z_key_pending = true
+						_z_key_fired = false
+						_z_key_time = 0.0
+					else:
 						use_skill(0)
-				KEY_X:
-					if not game.dialogue_open:
-						use_skill(1)
-				KEY_C:
-					if not game.dialogue_open:
-						use_skill(2)
-				KEY_E, KEY_F:
-					if not game.dialogue_open:
+			KEY_X:
+				if not game.dialogue_open:
+					use_skill(1)
+			KEY_C:
+				if not game.dialogue_open:
+					use_skill(2)
+			KEY_V:
+				if not game.dialogue_open:
+					use_skill(3)
+			KEY_F:
+				if not game.dialogue_open:
+					if active_kind() == "fruit_eaten" and current_fruit == DRAGON_ID:
+						use_skill(4)
+					else:
 						game.try_interact()
-				KEY_J, KEY_K:
-					if not game.dialogue_open:
-						attack()
+			KEY_E:
+				if not game.dialogue_open:
+					game.try_interact()
+			KEY_J, KEY_K:
+				if not game.dialogue_open:
+					attack()
 
 
 func _read_move_input() -> Vector2:
@@ -486,12 +726,24 @@ func _physics_process(delta: float) -> void:
 		dash_timer -= delta
 	if flight_timer > 0.0:
 		flight_timer -= delta
-	for i in range(3):
+	if _fury_toast_cd > 0.0:
+		_fury_toast_cd -= delta
+	for i in range(skill_cd.size()):
 		if skill_cd[i] > 0.0:
 			skill_cd[i] = maxf(0.0, skill_cd[i] - delta)
 	for i in range(2):
 		if sword_skill_cd[i] > 0.0:
 			sword_skill_cd[i] = maxf(0.0, sword_skill_cd[i] - delta)
+	if current_fruit == DRAGON_ID and not dead:
+		energy = minf(max_energy, energy + ENERGY_REGEN * delta)
+		if dragon_form == FORM_BASE and game != null and game.game_started and not game.is_modal_open():
+			if fury < FURY_ORANGE:
+				fury = minf(FURY_ORANGE, fury + 1.05 * delta)
+	if _z_key_pending:
+		_z_key_time += delta
+		if not _z_key_fired and _z_key_time >= 0.24 and game != null and not dead and not game.dialogue_open and not game.is_modal_open():
+			_z_key_fired = true
+			use_skill(0, Vector2.ZERO, Vector2.INF, true)
 	if active_slot >= 0:
 		var ak: String = active_kind()
 		if ak == "" or (ak == "sword" and not has_sword()) or (ak == "fruit_eaten" and current_fruit == "") or (ak == "fruit_held" and held_fruit_id == ""):
@@ -529,41 +781,129 @@ func _physics_process(delta: float) -> void:
 		_tick_visual(delta, false)
 		return
 	var input_dir: Vector2 = _read_move_input()
-	if dash_timer > 0.0:
-		input_dir = dash_dir
-	elif input_dir.length() > 0.08:
-		facing = input_dir.normalized()
-	var speed: float = 260.0
-	if dash_timer > 0.0:
-		speed = 760.0
-	elif flight_timer > 0.0:
-		speed = 535.0
-	if attack_lock > 0.0 and dash_timer <= 0.0:
-		speed *= 0.35
-	velocity = input_dir * speed
-	if velocity.length() > 0.1:
-		_try_move(delta)
+	var dragon_special: bool = false
+	if dragon_soar_timer > 0.0:
+		dragon_special = true
+		_process_dragon_soar(delta)
+	elif dragon_loop_timer > 0.0:
+		dragon_special = true
+		_process_dragon_loop(delta)
+	if not dragon_special:
+		if dash_timer > 0.0:
+			input_dir = dash_dir
+		elif input_dir.length() > 0.08:
+			facing = input_dir.normalized()
+		var speed: float = 420.0 if is_dragon_east_form() else 260.0
+		if dash_timer > 0.0:
+			speed = 760.0
+		elif flight_timer > 0.0:
+			speed = 535.0
+		if attack_lock > 0.0 and dash_timer <= 0.0:
+			speed *= 0.62 if is_dragon_east_form() else 0.35
+		velocity = input_dir * speed
+		if velocity.length() > 0.1:
+			if is_dragon_east_form():
+				# Monarch's Scales: свободный полёт во все стороны без ограничений рельефа и воды.
+				global_position += velocity * delta
+			else:
+				_try_move(delta)
+		else:
+			velocity = Vector2.ZERO
+		if water_knockback > 0.0 and not is_dragon_east_form():
+			water_knockback -= delta
+			var safe: Vector2 = game.nearest_safe_point(global_position)
+			global_position = global_position.move_toward(safe, 690.0 * delta)
+			if global_position.distance_to(safe) < 10.0:
+				global_position = safe
+				water_knockback = 0.0
+		if jump_height > 0.0 or jump_vel > 0.0:
+			jump_height += jump_vel * delta
+			jump_vel -= 760.0 * delta
+			if jump_height <= 0.0:
+				jump_height = 0.0
+				jump_vel = 0.0
+				air_jumps_left = max_air_jumps()
 	else:
-		velocity = Vector2.ZERO
-	if water_knockback > 0.0:
-		water_knockback -= delta
-		var safe: Vector2 = game.nearest_safe_point(global_position)
-		global_position = global_position.move_toward(safe, 690.0 * delta)
-		if global_position.distance_to(safe) < 10.0:
-			global_position = safe
-			water_knockback = 0.0
+		water_knockback = 0.0
+	# Удержание удара: в East — непрерывная струя пламени из пасти, в базе/гибриде — серия M1.
+	if current_fruit == DRAGON_ID and active_kind() == "fruit_eaten" and not dead and dragon_soar_timer <= 0.0 and dragon_loop_timer <= 0.0:
+		if is_dragon_east_form():
+			if _is_attack_held() and not game.is_modal_open() and not game.dialogue_open:
+				game.dragon_jet_tick(self, delta)
+				attack_anim = maxf(attack_anim, 0.2)
+		elif _is_attack_held() and attack_lock <= 0.06:
+			attack()
 	_handle_water(delta)
-	if jump_height > 0.0 or jump_vel > 0.0:
-		jump_height += jump_vel * delta
-		jump_vel -= 760.0 * delta
-		if jump_height <= 0.0:
-			jump_height = 0.0
-			jump_vel = 0.0
-			air_jumps_left = max_air_jumps()
+	_update_dragon_visual(delta, input_dir)
 	# Форсированная перерисовка только на боевых анимациях; ходьба — 20 Гц, покой — 10 Гц.
-	var force_fx: bool = attack_anim > 0.0 or hit_flash > 0.0 or dash_timer > 0.0 or flight_timer > 0.0
-	var moving: bool = velocity.length() > 0.1 or jump_height > 0.0 or combo_window > 0.0
+	var force_fx: bool = attack_anim > 0.0 or hit_flash > 0.0 or dash_timer > 0.0 or flight_timer > 0.0 or dragon_loop_timer > 0.0 or dragon_soar_timer > 0.0
+	if is_dragon_east_form() and (velocity.length() > 0.1 or _is_attack_held()):
+		force_fx = true
+	var moving: bool = velocity.length() > 0.1 or jump_height > 0.0 or combo_window > 0.0 or dragon_loop_timer > 0.0 or dragon_soar_timer > 0.0 or (is_dragon_east_form() and _is_attack_held())
 	_tick_visual(delta, force_fx, moving)
+
+
+func _process_dragon_soar(delta: float) -> void:
+	dragon_soar_timer -= delta
+	var dur: float = maxf(0.02, dragon_soar_duration)
+	var t: float = clampf(1.0 - dragon_soar_timer / dur, 0.0, 1.0)
+	var e: float = t * t * (3.0 - 2.0 * t)
+	var pos: Vector2 = dragon_soar_start.lerp(dragon_soar_end, e)
+	var perp: Vector2 = Vector2(-dragon_soar_dir.y, dragon_soar_dir.x)
+	if dragon_soar_east:
+		pos += perp * (sin(t * PI * 2.2) * 34.0 * (1.0 - t * 0.35))
+	# Ускорение вниз во время пикирования.
+	pos += Vector2(0.0, 92.0 * t * t)
+	global_position = pos
+	velocity = dragon_soar_dir * (560.0 if dragon_soar_east else 620.0)
+	facing = dragon_soar_dir
+	if dragon_soar_timer <= 0.0:
+		dragon_soar_timer = 0.0
+		global_position = dragon_soar_end
+		var was_east: bool = dragon_soar_east
+		var end_dir: Vector2 = dragon_soar_dir
+		dragon_soar_east = false
+		velocity = Vector2.ZERO
+		if game != null:
+			game.on_dragon_soar_end(self, dragon_soar_end, was_east, end_dir)
+
+
+func _process_dragon_loop(delta: float) -> void:
+	dragon_loop_timer -= delta
+	dragon_loop_angle += delta * 17.5
+	var radius: float = 42.0
+	var offset: Vector2 = Vector2(cos(dragon_loop_angle), sin(dragon_loop_angle)) * radius
+	global_position = dragon_loop_center + offset
+	var tangent: Vector2 = Vector2(-sin(dragon_loop_angle), cos(dragon_loop_angle))
+	velocity = tangent * 540.0
+	facing = tangent
+	if dragon_loop_timer <= 0.0:
+		dragon_loop_timer = 0.0
+		velocity = Vector2.ZERO
+
+
+func _update_dragon_visual(delta: float, input_dir: Vector2) -> void:
+	if current_fruit != DRAGON_ID or dragon_form != FORM_EAST or in_boat:
+		_dragon_vis_active = false
+		return
+	var dir_v: Vector2 = facing
+	if dragon_loop_timer > 0.0:
+		dir_v = facing
+	elif dragon_soar_timer > 0.0:
+		dir_v = dragon_soar_dir
+	elif input_dir.length() > 0.1:
+		dir_v = input_dir.normalized()
+	elif velocity.length() > 20.0:
+		dir_v = velocity.normalized()
+	if dir_v.length() < 0.05:
+		dir_v = Vector2.RIGHT
+	dir_v = dir_v.normalized()
+	var head_world: Vector2 = global_position + dir_v * 24.0
+	if not _dragon_vis_active or not _dragon_vis.initialized:
+		_dragon_vis.reset_spine(head_world, dir_v, 1 if dir_v.x >= 0.0 else -1)
+		_dragon_vis_active = true
+	var moving_v: bool = velocity.length() > 20.0 or input_dir.length() > 0.1 or dragon_loop_timer > 0.0 or dragon_soar_timer > 0.0
+	_dragon_vis.update(delta, head_world, dir_v, moving_v)
 
 
 ## Перерисовка игрока только при смене состояния/анимации: в покое 10 Гц, в движении 20 Гц.
@@ -596,6 +936,11 @@ func _try_move(delta: float) -> void:
 
 
 func _handle_water(delta: float) -> void:
+	if is_dragon_east_form() or dragon_soar_timer > 0.0 or dragon_loop_timer > 0.0:
+		_water_in = false
+		_water_probe = 0.08
+		water_tick = 0.0
+		return
 	if not _water_in:
 		_water_probe -= delta
 		if _water_probe > 0.0:
@@ -699,6 +1044,9 @@ func attack() -> void:
 	elif slot_mode == "fruit_held" or slot_mode == "":
 		slot_mode = "fight"
 	var source_mode: String = "sword" if slot_mode == "sword" else ("fruit" if slot_mode == "fruit_eaten" else "fight")
+	if slot_mode == "fruit_eaten" and current_fruit == DRAGON_ID:
+		_dragon_attack(source_mode)
+		return
 	if combo_window > 0.0:
 		combo_index = (combo_index + 1) % 3
 	else:
@@ -835,10 +1183,113 @@ func attack() -> void:
 	# отложенный request_save (с убийств/навыков) или автосейв.
 
 
-func use_skill(slot: int, aim_dir: Vector2 = Vector2.ZERO, aim_point: Vector2 = Vector2.INF) -> void:
+## M1 дракона: база — 4-ударное огненное комбо когтями, гибрид — 5 широких разрезов
+## с поджогом, East — непрерывная струя пламени при удержании (тик из физики/каста).
+func _dragon_attack(source_mode: String) -> void:
+	if game == null or dragon_loop_timer > 0.0 or dragon_soar_timer > 0.0:
+		return
+	if dragon_form == FORM_EAST:
+		attack_lock = 0.11
+		attack_anim = maxf(0.18, attack_anim)
+		attack_timer = attack_lock
+		game.dragon_jet_tick(self, 0.16)
+		return
+	var hybrid: bool = dragon_form == FORM_HYBRID
+	var combo_len: int = 5 if hybrid else 4
+	if combo_window > 0.0:
+		combo_index = (combo_index + 1) % combo_len
+	else:
+		combo_index = 0
+	combo_window = 0.86
+	var base_dmg: float = 14.0 + float(level) * 1.3 + float(int(stats.get("fruit", 1))) * 3.6 + get_fruit_mastery(current_fruit) * 0.12
+	if aura_active:
+		base_dmg *= 1.30
+	var dmg_mult: float = 1.0
+	var atk_range: float = 156.0 if hybrid else 112.0
+	var lock_time: float = 0.17
+	var half_ang: float = 0.98 if hybrid else 0.78
+	if hybrid:
+		match combo_index:
+			1:
+				dmg_mult = 1.06
+				lock_time = 0.18
+			2:
+				dmg_mult = 1.12
+				lock_time = 0.19
+			3:
+				dmg_mult = 1.22
+				atk_range *= 1.05
+				lock_time = 0.21
+			4:
+				dmg_mult = 1.66
+				atk_range *= 1.14
+				half_ang = 1.12
+				lock_time = 0.28
+	else:
+		match combo_index:
+			1:
+				dmg_mult = 1.08
+				lock_time = 0.18
+			2:
+				dmg_mult = 1.22
+				atk_range *= 1.06
+				lock_time = 0.20
+			3:
+				dmg_mult = 1.62
+				atk_range *= 1.16
+				half_ang = 0.96
+				lock_time = 0.26
+	var final_hit: bool = combo_index == combo_len - 1
+	var dmg: float = base_dmg * dmg_mult
+	if game.fx != null:
+		dmg *= game.fx.series_damage_mult()
+		game.fx.register_series_hit()
+	attack_lock = lock_time
+	attack_anim = maxf(0.18, lock_time + 0.04)
+	attack_timer = attack_lock
+	var hit_any: bool = false
+	var hit_pos: Vector2 = global_position + facing * atk_range * 0.62
+	var got_hit_pos: bool = false
+	var ei: int = game.enemies.size() - 1
+	while ei >= 0:
+		var enemy: Enemy = game.enemies[ei]
+		ei -= 1
+		if not is_instance_valid(enemy) or enemy.dead:
+			continue
+		var to_e: Vector2 = enemy.global_position - global_position
+		var reach: float = atk_range + enemy.body_radius
+		if to_e.length_squared() <= reach * reach:
+			if to_e.length_squared() < 54.0 * 54.0 or facing.dot(to_e.normalized()) > 0.12:
+				var kb: Vector2 = to_e.normalized() * (190.0 if final_hit else 86.0)
+				enemy.take_damage(dmg, "fire", kb, 0.0, 0.16 if final_hit else 0.0, source_mode, false, false)
+				if hybrid:
+					enemy.apply_burn(3.2, dmg * 0.16)
+				hit_any = true
+				if not got_hit_pos:
+					hit_pos = enemy.global_position
+					got_hit_pos = true
+	if game.net != null:
+		if game.net.hit_rivals_cone(global_position, facing, atk_range, half_ang, dmg, source_mode):
+			hit_any = true
+		game.net.hit_remote_players_cone(global_position, facing, atk_range, half_ang, dmg)
+	if game.fx != null:
+		var claw_col: Color = Color("#FF7A2E") if not hybrid else Color("#FF9438")
+		game.fx.spawn_dragon_claw(global_position + facing * atk_range * 0.52, facing.angle(), atk_range * 0.82, float(combo_index) + (5.0 if hybrid else 0.0), claw_col)
+		if final_hit:
+			game.fx.spawn_shockwave(hit_pos, Color("#FF7A2E"), atk_range * 1.05, 0.36)
+			game.fx.spawn_ring(global_position + facing * 28.0, Color("#FFE066"), atk_range * 0.72, 0.26)
+			game.shake_camera(0.06, 6.5)
+		if hit_any:
+			game.fx.spawn_burst(hit_pos, Color("#FF9438"), 5, 165.0, 3.8)
+			game.fx.spawn_spark(hit_pos, Color("#FFE066"), 3.8, 0.30)
+	if hybrid:
+		drain_fury(1.5)
+
+
+func use_skill(slot: int, aim_dir: Vector2 = Vector2.ZERO, aim_point: Vector2 = Vector2.INF, hold: bool = false) -> void:
 	if in_boat or game == null or game.is_modal_open() or game.dialogue_open or not game.game_started or dead:
 		return
-	if slot < 0 or slot > 2:
+	if slot < 0 or slot > 4:
 		return
 	var ak: String = active_kind()
 	if ak == "sword":
@@ -850,14 +1301,6 @@ func use_skill(slot: int, aim_dir: Vector2 = Vector2.ZERO, aim_point: Vector2 = 
 		else:
 			game.hud.toast("Выберите слот меча или съеденного плода")
 		return
-	var mastery: float = get_fruit_mastery(current_fruit)
-	var threshold: float = FruitData.mastery_threshold(slot)
-	if mastery < threshold:
-		game.hud.toast("Навык откроется на мастерстве %.0f (сейчас %.0f)" % [threshold, mastery])
-		return
-	if skill_cd[slot] > 0.0:
-		game.hud.toast("Навык перезаряжается: %.1f с" % skill_cd[slot])
-		return
 	var fdata: Dictionary = FruitData.fruit(current_fruit)
 	if fdata.is_empty():
 		return
@@ -865,7 +1308,25 @@ func use_skill(slot: int, aim_dir: Vector2 = Vector2.ZERO, aim_point: Vector2 = 
 	if slot >= skills.size():
 		return
 	var sk: Dictionary = skills[slot] as Dictionary
-	var aim: Dictionary = FruitData.aim_info(String(sk.get("kind", "")))
+	var kind: String = String(sk.get("kind", ""))
+	var mastery: float = get_fruit_mastery(current_fruit)
+	var threshold: float = FruitData.mastery_threshold(slot, current_fruit)
+	if mastery < threshold:
+		game.hud.toast("Навык откроется на мастерстве %.0f (сейчас %.0f)" % [threshold, mastery])
+		return
+	if skill_cd[slot] > 0.0:
+		game.hud.toast("Навык перезаряжается: %.1f с" % skill_cd[slot])
+		return
+	var e_cost: float = float(sk.get("energy", 0.0))
+	if e_cost > 0.0 and energy < e_cost:
+		game.hud.toast("Недостаточно энергии: нужно %.0f" % e_cost)
+		return
+	if current_fruit == DRAGON_ID and kind == "dragon_evolution" and dragon_form == FORM_BASE and fury < FURY_ORANGE:
+		if _fury_toast_cd <= 0.0:
+			_fury_toast_cd = 0.6
+			game.hud.toast("Fury ещё не полон: заполните оранжевую шкалу")
+		return
+	var aim: Dictionary = FruitData.aim_info(kind)
 	var srange: float = float(aim.get("range", 150.0))
 	var dir: Vector2 = aim_dir
 	if dir.length() < 0.05:
@@ -880,14 +1341,23 @@ func use_skill(slot: int, aim_dir: Vector2 = Vector2.ZERO, aim_point: Vector2 = 
 	var point: Vector2 = aim_point
 	if point == Vector2.INF and String(aim.get("type", "aoe")) == "aoe":
 		point = game.resolve_aim_point(global_position, dir, srange)
+	if e_cost > 0.0:
+		energy = maxf(0.0, energy - e_cost)
 	var cd: float = float(sk.get("cooldown", 3.0))
 	skill_cd[slot] = cd
 	skill_max_cd[slot] = cd
 	var before_mastery: float = mastery
 	add_fruit_mastery(current_fruit, 1.5)
-	game.cast_fruit_skill(current_fruit, slot, global_position, dir, self, point)
-	for check_slot in range(3):
-		var th: float = FruitData.mastery_threshold(check_slot)
+	# Трансформированные формы тратят Fury на навыки; при нуле откат в базу до каста.
+	if current_fruit == DRAGON_ID and dragon_form != FORM_BASE and kind != "dragon_evolution":
+		var drain_amt: float = 2.2 + e_cost * 0.07
+		if kind == "dragon_heatwave":
+			drain_amt += 1.2
+		drain_fury(drain_amt)
+	game.cast_fruit_skill(current_fruit, slot, global_position, dir, self, point, hold)
+	var unlock_n: int = 5 if current_fruit == DRAGON_ID else 3
+	for check_slot in range(mini(skills.size(), unlock_n)):
+		var th: float = FruitData.mastery_threshold(check_slot, current_fruit)
 		if before_mastery < th and get_fruit_mastery(current_fruit) >= th:
 			var unlocked_name: String = String(((skills[check_slot] as Dictionary).get("name", "Навык")))
 			game.hud.toast("Открыт навык: %s" % unlocked_name)
@@ -940,7 +1410,7 @@ func start_flight(duration: float) -> void:
 		game.fx.spawn_burst(global_position, Color("#FFE680"), 14, 220.0)
 
 
-func take_damage(amount: float, source_pos: Vector2 = Vector2.ZERO, ignore_invuln: bool = false) -> void:
+func take_damage(amount: float, source_pos: Vector2 = Vector2.ZERO, ignore_invuln: bool = false, from_npc: bool = false) -> void:
 	if dead or game == null:
 		return
 	if in_boat and not ignore_invuln:
@@ -953,7 +1423,15 @@ func take_damage(amount: float, source_pos: Vector2 = Vector2.ZERO, ignore_invul
 			game.fx.spawn_burst(global_position, Color("#B8E2FF"), 8, 160.0)
 			return
 	var reduction: float = 1.0 - minf(0.55, float(int(stats.get("defense", 1))) * 0.018)
-	var dmg: float = maxf(1.0, amount * reduction)
+	var dmg: float = amount * reduction
+	if current_fruit == DRAGON_ID:
+		if dragon_form == FORM_EAST:
+			# Monarch's Scales: +60% сопротивления урону.
+			dmg *= 0.40
+		elif dragon_form == FORM_HYBRID:
+			# Draconic Blood: +20% сопротивления, +34% против NPC.
+			dmg *= 0.66 if from_npc else 0.80
+	dmg = maxf(1.0, dmg)
 	hp -= dmg
 	hit_flash = 0.18
 	regen_timer = 0.0
@@ -964,6 +1442,9 @@ func take_damage(amount: float, source_pos: Vector2 = Vector2.ZERO, ignore_invul
 		var push: Vector2 = global_position - source_pos
 		if push.length() > 0.1 and not ignore_invuln:
 			global_position += push.normalized() * 12.0
+	# Получение урона в трансформации сжигает Fury (в East — медленнее).
+	if current_fruit == DRAGON_ID and dragon_form != FORM_BASE:
+		drain_fury(7.5 if dragon_form == FORM_HYBRID else 5.5)
 	if hp <= 0.0:
 		_die()
 
@@ -972,6 +1453,9 @@ func _die() -> void:
 	if dead:
 		return
 	dead = true
+	if current_fruit == DRAGON_ID:
+		_force_dragon_base(false)
+		fury = 0.0
 	if game == null:
 		return
 	var respawn: Vector2 = home_point
@@ -1118,7 +1602,9 @@ func to_save_dict() -> Dictionary:
 		"gacha_ready_at": gacha_ready_at,
 		"active_quest": active_quest,
 		"selected_hero": selected_hero,
-		"hp": hp
+		"hp": hp,
+		"fury": fury,
+		"energy": energy
 	}
 
 
@@ -1196,10 +1682,21 @@ func apply_save_dict(data: Dictionary) -> void:
 	if saved_hp > 0.0:
 		hp = clampf(saved_hp, 1.0, max_hp)
 	dodge_charges = dodge_max_charges()
-	skill_cd = [0.0, 0.0, 0.0]
-	skill_max_cd = [1.0, 1.0, 1.0]
+	skill_cd = [0.0, 0.0, 0.0, 0.0, 0.0]
+	skill_max_cd = [1.0, 1.0, 1.0, 1.0, 1.0]
 	sword_skill_cd = [0.0, 0.0]
 	sword_skill_max_cd = [1.0, 1.0]
+	dragon_form = FORM_BASE
+	dragon_loop_timer = 0.0
+	dragon_soar_timer = 0.0
+	dragon_soar_east = false
+	attack_held = false
+	_dragon_vis_active = false
+	energy = clampf(float(data.get("energy", ENERGY_MAX)), 0.0, ENERGY_MAX)
+	if current_fruit == DRAGON_ID:
+		fury = clampf(float(data.get("fury", 0.0)), 0.0, FURY_MAX)
+	else:
+		fury = 0.0
 
 
 ## Овал одним полигоном из общей таблицы (без аллокаций и без 9 кругов).
@@ -1216,6 +1713,13 @@ func _poly3(a: Vector2, b: Vector2, c: Vector2, color: Color) -> void:
 
 func _draw() -> void:
 	if in_boat:
+		return
+	if is_dragon_east_form():
+		# Восточный дракон: длинное 2D-тело-змей, предвыделенные буферы без аллокаций.
+		var pal_e: Dictionary = WorldData.palette()
+		var sh_e: Color = pal_e["shadow"]
+		draw_circle(Vector2(0.0, 34.0), 56.0, Color(sh_e.r, sh_e.g, sh_e.b, sh_e.a * 0.36))
+		_dragon_vis.draw_east(self, -global_position, bob_time)
 		return
 	var pal: Dictionary = WorldData.palette()
 	var shadow_col: Color = pal["shadow"]
@@ -1241,13 +1745,19 @@ func _draw() -> void:
 	# Чубрик: тело рисуется всегда, руки — только в слоте [1] «Борьба».
 	var mode: String = active_kind()
 	var atk_total: float = 0.30 if (mode == "fruit_eaten" and current_fruit == "ice") else (0.32 if mode == "sword" else 0.27)
+	var hybrid_vis: bool = current_fruit == DRAGON_ID and dragon_form == FORM_HYBRID
+	var sc_vis: float = 1.24 if hybrid_vis else 1.0
 	var base: Vector2 = Vector2(0.0, body_y + 18.0)
-	ChubrikVisuals.draw_chubrik(self, base, 1.0, selected_hero, facing, bob_time, mode, combo_index, attack_anim, atk_total, hit_flash)
 	var fwd: Vector2 = facing if facing.length() > 0.1 else Vector2.RIGHT
 	fwd = fwd.normalized()
+	if hybrid_vis:
+		_dragon_vis.draw_hybrid_wings(self, base, fwd, bob_time, 0.92, 1.0)
+	ChubrikVisuals.draw_chubrik(self, base, sc_vis, selected_hero, facing, bob_time, mode, combo_index, attack_anim, atk_total, hit_flash)
+	if hybrid_vis:
+		_dragon_vis.draw_hybrid_horns(self, base, fwd, bob_time, sc_vis, 0.96)
 	var side: Vector2 = Vector2(-fwd.y, fwd.x)
-	var hand_r: Vector2 = Vector2(19.0, body_y + 2.0)
-	var hand_l: Vector2 = Vector2(-19.0, body_y + 2.0)
+	var hand_r: Vector2 = Vector2(19.0 * sc_vis, body_y + 2.0 * sc_vis)
+	var hand_l: Vector2 = Vector2(-19.0 * sc_vis, body_y + 2.0 * sc_vis)
 	if mode == "sword" and equipped_sword != "":
 		var sdata: Dictionary = SwordData.sword(equipped_sword)
 		var scol: Color = sdata.get("color", Color("#E8F4FF")) as Color

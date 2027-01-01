@@ -1,0 +1,506 @@
+class_name DragonVisuals
+extends RefCounted
+
+## Честная 2D-кинематика восточного дракона (East Dragon) и крылья/рога гибрида.
+## Все буферы выделяются один раз в _init(); в _draw() нет ни одной аллокации,
+## все линии/полигоны рисуются с antialiased = false.
+
+const NODE_COUNT := 16
+const SEG_LEN := 21.0
+const MAX_TURN_RATE := 4.4
+const WAVE_FREQ := 7.2
+const WAVE_PHASE := 0.64
+
+const COL_OUTLINE := Color("#2A0B0C")
+const COL_BODY := Color("#D93A1E")
+const COL_BODY_HI := Color("#FF7A2E")
+const COL_BODY_DARK := Color("#8F2014")
+const COL_CORE := Color("#FFE066")
+const COL_BELLY := Color("#FFB04A")
+const COL_WHISKER := Color("#FFD86B")
+
+# --- Состояние позвоночника ---
+var nodes: PackedVector2Array = PackedVector2Array()
+var half_width: PackedFloat32Array = PackedFloat32Array()
+var node_up: PackedVector2Array = PackedVector2Array()
+var head_angle: float = 0.0
+var facing: int = 1
+var initialized: bool = false
+var time: float = 0.0
+var _last_head: Vector2 = Vector2.ZERO
+
+# --- Предвыделенные буферы полигонов/полилиний ---
+var _back_pts: PackedVector2Array = PackedVector2Array()
+var _belly_pts: PackedVector2Array = PackedVector2Array()
+var _belly_line: PackedVector2Array = PackedVector2Array()
+var _out_pts: PackedVector2Array = PackedVector2Array()
+var _body_pts: PackedVector2Array = PackedVector2Array()
+var _core_pts: PackedVector2Array = PackedVector2Array()
+var _crest_pts: PackedVector2Array = PackedVector2Array()
+var _crest_base: PackedVector2Array = PackedVector2Array()
+var _head_pts: PackedVector2Array = PackedVector2Array()
+var _head_out: PackedVector2Array = PackedVector2Array()
+var _head_core: PackedVector2Array = PackedVector2Array()
+var _horn_a: PackedVector2Array = PackedVector2Array()
+var _horn_b: PackedVector2Array = PackedVector2Array()
+var _whisker_a: PackedVector2Array = PackedVector2Array()
+var _whisker_b: PackedVector2Array = PackedVector2Array()
+var _leg_buf: PackedVector2Array = PackedVector2Array()
+var _tuft_pts: PackedVector2Array = PackedVector2Array()
+var _tuft_out: PackedVector2Array = PackedVector2Array()
+var _tuft_core: PackedVector2Array = PackedVector2Array()
+var _wing_buf: PackedVector2Array = PackedVector2Array()
+var _wing_core: PackedVector2Array = PackedVector2Array()
+
+
+func _init() -> void:
+	nodes.resize(NODE_COUNT)
+	half_width.resize(NODE_COUNT)
+	node_up.resize(NODE_COUNT)
+	# Профиль полуширины: широкая шея/грудь, ровное тело, плавное сужение к хвосту.
+	var hw: PackedFloat32Array = PackedFloat32Array([
+		15.6, 15.2, 14.6, 14.0, 13.6, 13.2, 12.8, 12.4,
+		11.8, 11.0, 10.0, 8.8, 7.4, 5.8, 4.0, 2.2
+	])
+	var i: int = 0
+	while i < NODE_COUNT:
+		half_width[i] = hw[i]
+		i += 1
+	_back_pts.resize(NODE_COUNT)
+	_belly_pts.resize(NODE_COUNT)
+	_belly_line.resize(NODE_COUNT)
+	node_up.resize(NODE_COUNT)
+	_out_pts.resize(NODE_COUNT * 2)
+	_body_pts.resize(NODE_COUNT * 2)
+	_core_pts.resize(NODE_COUNT * 2)
+	_crest_pts.resize(25)
+	_crest_base.resize(13)
+	_head_pts.resize(10)
+	_head_out.resize(10)
+	_head_core.resize(5)
+	_horn_a.resize(4)
+	_horn_b.resize(4)
+	_whisker_a.resize(9)
+	_whisker_b.resize(9)
+	_leg_buf.resize(4)
+	_tuft_pts.resize(9)
+	_tuft_out.resize(9)
+	_tuft_core.resize(6)
+	_wing_buf.resize(8)
+	_wing_core.resize(6)
+
+
+func reset_spine(head_world: Vector2, dir: Vector2, keep_facing: int = 0) -> void:
+	var d: Vector2 = dir
+	if d.length() < 0.05:
+		d = Vector2.RIGHT
+	d = d.normalized()
+	head_angle = atan2(d.y, d.x)
+	if absf(d.x) > 0.18:
+		facing = 1 if d.x > 0.0 else -1
+	elif keep_facing != 0:
+		facing = keep_facing
+	else:
+		facing = 1
+	_last_head = head_world
+	var i: int = 0
+	while i < NODE_COUNT:
+		nodes[i] = head_world - d * (SEG_LEN * float(i))
+		i += 1
+	initialized = true
+
+
+func update(delta: float, head_world: Vector2, desired_dir: Vector2, moving: bool) -> void:
+	time += delta
+	if not initialized:
+		reset_spine(head_world, desired_dir if desired_dir.length() > 0.05 else Vector2.RIGHT)
+		return
+	if _last_head.distance_squared_to(head_world) > 700.0 * 700.0:
+		reset_spine(head_world, desired_dir if desired_dir.length() > 0.05 else Vector2(cos(head_angle), sin(head_angle)), facing)
+		return
+	_last_head = head_world
+	# Сглаженный угол головы с жёстким лимитом угловой скорости.
+	if moving and desired_dir.length() > 0.05:
+		var want: float = atan2(desired_dir.y, desired_dir.x)
+		var diff: float = wrapf(want - head_angle, -PI, PI)
+		var max_step: float = MAX_TURN_RATE * delta
+		head_angle = wrapf(head_angle + clampf(diff, -max_step, max_step), -PI, PI)
+	var fwd: Vector2 = Vector2(cos(head_angle), sin(head_angle))
+	# Гистерезис знака ориентации: переключаем только при уверенном пересечении вертикали.
+	if fwd.x > 0.16:
+		facing = 1
+	elif fwd.x < -0.16:
+		facing = -1
+	# Follow-the-leader: голова в head_world, каждый узел строго на segLen от предыдущего.
+	nodes[0] = head_world
+	var speed_k: float = 1.0 if moving else 0.45
+	var i: int = 1
+	while i < NODE_COUNT:
+		var prev: Vector2 = nodes[i - 1]
+		var old: Vector2 = nodes[i]
+		var u: Vector2 = old - prev
+		if u.length_squared() < 0.0004:
+			u = -fwd
+		else:
+			u = u.normalized()
+		if i == 1:
+			# Шея плавно следует за сглаженным углом головы.
+			u = u.lerp(-fwd, 0.54)
+			if u.length_squared() < 0.0004:
+				u = -fwd
+			u = u.normalized()
+		var perp: Vector2 = Vector2(-u.y, u.x)
+		# Затухающая поперечная волна: максимум в середине тела, минимум у головы/хвоста.
+		var taper: float = sin(PI * float(i) / float(NODE_COUNT - 1)) * 0.80 + 0.20
+		var wave: float = sin(time * WAVE_FREQ - float(i) * WAVE_PHASE) * 0.15 * taper * speed_k
+		var dir_seg: Vector2 = (u + perp * wave).normalized()
+		nodes[i] = prev + dir_seg * SEG_LEN
+		i += 1
+
+
+## Отрисовка полного восточного дракона в локальных координатах Player (offset = -global_position).
+func draw_east(canvas: CanvasItem, offset: Vector2, t: float) -> void:
+	if not initialized:
+		return
+	# 1) Направления и векторы «спины» up = (uy*facing, -ux*facing).
+	var i: int = 0
+	while i < NODE_COUNT:
+		var fx: float = 0.0
+		var fy: float = -1.0
+		if i == 0:
+			var d0: Vector2 = nodes[0] - nodes[1]
+			if d0.length_squared() > 0.0004:
+				d0 = d0.normalized()
+				fx = d0.x
+				fy = d0.y
+		else:
+			var di: Vector2 = nodes[i - 1] - nodes[i]
+			if di.length_squared() > 0.0004:
+				di = di.normalized()
+				fx = di.x
+				fy = di.y
+		var up_i: Vector2 = Vector2(fy * float(facing), -fx * float(facing))
+		node_up[i] = up_i
+		var p: Vector2 = nodes[i] + offset
+		var hw: float = half_width[i]
+		_back_pts[i] = p + up_i * (hw + 2.8)
+		_belly_pts[i] = p - up_i * (hw + 2.8)
+		_belly_line[i] = p - up_i * (hw * 0.48)
+		i += 1
+	# 2) Замкнутые буферы: контур, тело, яркое ядро.
+	i = 0
+	while i < NODE_COUNT:
+		_body_pts[i] = _back_pts[i] - node_up[i] * 2.8
+		_body_pts[NODE_COUNT + i] = _belly_pts[NODE_COUNT - 1 - i] + node_up[NODE_COUNT - 1 - i] * 2.8
+		_out_pts[i] = _back_pts[i]
+		_out_pts[NODE_COUNT + i] = _belly_pts[NODE_COUNT - 1 - i]
+		i += 1
+	# Ядро — узкая полоса вдоль спины, слегка смещённая к гребню.
+	# Внешняя кромка идёт от головы к хвосту, внутренняя — обратно к голове.
+	i = 0
+	while i < NODE_COUNT:
+		var idx_c: int = NODE_COUNT - 1 - i
+		var pi: Vector2 = nodes[i] + offset
+		var hw2: float = half_width[i] * 0.34
+		var up2: Vector2 = node_up[i]
+		_core_pts[i] = pi + up2 * (half_width[i] * 0.24 + hw2)
+		var pj: Vector2 = nodes[idx_c] + offset
+		var hw3: float = half_width[idx_c] * 0.34
+		var up3: Vector2 = node_up[idx_c]
+		_core_pts[NODE_COUNT + i] = pj + up3 * (half_width[idx_c] * 0.24 - hw3 * 0.55)
+		i += 1
+	# 3) Дальняя пара лап (под телом).
+	_draw_leg(canvas, offset, 2, 0.55, COL_OUTLINE, COL_BODY_DARK, false)
+	_draw_leg(canvas, offset, 5, 0.50, COL_OUTLINE, COL_BODY_DARK, false)
+	# 4) Три контрастных слоя: тёмный контур -> багрово-оранжевое тело -> жёлтое ядро.
+	canvas.draw_colored_polygon(_out_pts, COL_OUTLINE)
+	canvas.draw_colored_polygon(_body_pts, COL_BODY)
+	canvas.draw_colored_polygon(_core_pts, COL_CORE)
+	# 5) Ребристая полоса брюха по линии -up.
+	canvas.draw_polyline(_belly_line, COL_BELLY, 4.2, false)
+	var rib: int = 2
+	while rib < NODE_COUNT - 1:
+		var pr: Vector2 = nodes[rib] + offset
+		var upr: Vector2 = node_up[rib]
+		var hwr: float = half_width[rib]
+		canvas.draw_line(pr - upr * (hwr * 0.26), pr - upr * (hwr * 0.86), COL_BODY_DARK, 1.8, false)
+		rib += 2
+	# 6) Пилообразный спинной гребень по линии +up.
+	_build_crest(offset)
+	canvas.draw_colored_polygon(_crest_pts, COL_BODY_HI)
+	canvas.draw_polyline(_crest_base, COL_CORE, 1.6, false)
+	# 7) Ближняя пара лап (поверх тела).
+	_draw_leg(canvas, offset, 3, 0.95, COL_OUTLINE, COL_BODY_HI, true)
+	_draw_leg(canvas, offset, 6, 0.90, COL_OUTLINE, COL_BODY_HI, true)
+	# 8) Огненная кисточка на кончике хвоста.
+	_draw_tail_tuft(canvas, offset, t)
+	# 9) Рогатая голова (зеркалится по facing), усы, глаз.
+	_draw_head(canvas, offset, t)
+
+
+func _build_crest(offset: Vector2) -> void:
+	# Верхняя кромка гребня: 13 опорных точек спины от шеи к хвосту.
+	var k: int = 0
+	var idx: int = 1
+	while idx <= 13:
+		_crest_base[k] = _body_pts[idx]
+		k += 1
+		idx += 1
+	# Зигзаг: сначала базовая линия вперёд, затем зубья обратно.
+	k = 0
+	while k < 13:
+		_crest_pts[k] = _crest_base[k]
+		k += 1
+	var z: int = 0
+	var segi: int = 11
+	while segi >= 0:
+		var a: int = segi
+		var b: int = segi + 1
+		var midp: Vector2 = (_crest_base[a] + _crest_base[b]) * 0.5
+		var upm: Vector2 = (node_up[a + 1] + node_up[b + 1])
+		if upm.length_squared() > 0.0004:
+			upm = upm.normalized()
+		else:
+			upm = Vector2(0.0, -1.0)
+		var h: float = 11.0 + 5.0 * sin(time * 5.0 + float(segi) * 0.9)
+		_crest_pts[13 + z] = midp + upm * h
+		segi -= 1
+		z += 1
+
+
+func _draw_leg(canvas: CanvasItem, offset: Vector2, idx: int, phase: float, col_dark: Color, col_main: Color, near: bool) -> void:
+	var p: Vector2 = nodes[idx] + offset
+	var up_i: Vector2 = node_up[idx]
+	var hw: float = half_width[idx]
+	var dir_f: Vector2 = (nodes[idx - 1] - nodes[idx]).normalized() if (nodes[idx - 1] - nodes[idx]).length_squared() > 0.0004 else Vector2.RIGHT
+	var belly: Vector2 = -up_i
+	var anchor: Vector2 = p + belly * (hw * 0.55)
+	var swing: float = sin(time * 6.0 + phase * 5.0 + float(idx)) * 2.4
+	var knee: Vector2 = anchor + belly * (10.0 if near else 8.0) + dir_f * (swing + 5.0)
+	var foot: Vector2 = knee + belly * 3.0 - dir_f * 7.0 + Vector2(0.0, 4.5)
+	_leg_buf[0] = anchor
+	_leg_buf[1] = knee
+	_leg_buf[2] = foot
+	_leg_buf[3] = foot + dir_f * 6.0 + belly * 2.0
+	canvas.draw_polyline(_leg_buf, col_dark, 6.4 if near else 5.4, false)
+	canvas.draw_polyline(_leg_buf, col_main, 3.4 if near else 2.6, false)
+	# Три коротких когтя.
+	var claw_dir: Vector2 = (foot - knee)
+	if claw_dir.length_squared() < 0.0004:
+		claw_dir = belly
+	claw_dir = claw_dir.normalized()
+	for c in range(3):
+		var ang: float = (float(c) - 1.0) * 0.48
+		var cd: Vector2 = claw_dir.rotated(ang)
+		canvas.draw_line(foot, foot + cd * 7.5, COL_OUTLINE, 3.4, false)
+		canvas.draw_line(foot, foot + cd * 6.6, COL_CORE if near else COL_BELLY, 1.8, false)
+
+
+func _draw_tail_tuft(canvas: CanvasItem, offset: Vector2, t: float) -> void:
+	var tail: Vector2 = nodes[NODE_COUNT - 1] + offset
+	var before: Vector2 = nodes[NODE_COUNT - 2] + offset
+	var td: Vector2 = tail - before
+	if td.length_squared() < 0.0004:
+		td = Vector2(1.0, 0.0)
+	td = td.normalized()
+	var perp: Vector2 = Vector2(-td.y, td.x)
+	var up_t: Vector2 = node_up[NODE_COUNT - 1]
+	var base: Vector2 = tail - td * 2.0
+	# 9 точек пламени: основание у хвоста -> рваные языки вперёд.
+	_tuft_pts[0] = base + perp * 4.6
+	_tuft_pts[1] = base + td * 13.0 + perp * 8.5
+	_tuft_pts[2] = base + td * 22.0 + perp * 3.2 + up_t * sin(t * 9.0) * 2.0
+	_tuft_pts[3] = base + td * 27.0 - perp * 2.2
+	_tuft_pts[4] = base + td * 34.0 + up_t * (3.0 + sin(t * 11.0) * 3.0)
+	_tuft_pts[5] = base + td * 28.0 - perp * 7.0
+	_tuft_pts[6] = base + td * 20.0 - perp * 9.0
+	_tuft_pts[7] = base + td * 11.0 - perp * 6.5
+	_tuft_pts[8] = base - td * 2.0 - perp * 1.5
+	var i: int = 0
+	while i < 9:
+		_tuft_out[i] = base + (_tuft_pts[i] - base) * 1.18
+		i += 1
+	_tuft_core[0] = base + td * 2.0 + perp * 0.5
+	_tuft_core[1] = base + td * 11.0 + perp * 2.6
+	_tuft_core[2] = base + td * 21.0 + up_t * sin(t * 10.0) * 1.6
+	_tuft_core[3] = base + td * 17.0 - perp * 1.2
+	_tuft_core[4] = base + td * 9.0 - perp * 1.8
+	_tuft_core[5] = base + td * 2.0 - perp * 0.5
+	canvas.draw_colored_polygon(_tuft_out, COL_OUTLINE)
+	canvas.draw_colored_polygon(_tuft_pts, COL_BODY_HI)
+	canvas.draw_colored_polygon(_tuft_core, COL_CORE)
+
+
+func _draw_head(canvas: CanvasItem, offset: Vector2, t: float) -> void:
+	var h: Vector2 = nodes[0] + offset
+	var d0: Vector2 = nodes[0] - nodes[1]
+	var f: Vector2 = Vector2(cos(head_angle), sin(head_angle))
+	if d0.length_squared() > 0.0004:
+		f = f.lerp(d0.normalized(), 0.45)
+		if f.length_squared() < 0.0004:
+			f = Vector2(1.0, 0.0)
+		f = f.normalized()
+	var up_h: Vector2 = Vector2(f.y * float(facing), -f.x * float(facing))
+	# Точки головы в локальных осях (forward = f, up = up_h).
+	_head_pts[0] = h - f * 11.0 + up_h * 4.0
+	_head_pts[1] = h + f * 1.0 + up_h * 12.5
+	_head_pts[2] = h + f * 13.0 + up_h * 12.0
+	_head_pts[3] = h + f * 25.5 + up_h * 5.0
+	_head_pts[4] = h + f * 27.0 - up_h * 2.0
+	_head_pts[5] = h + f * 20.0 - up_h * 5.0
+	_head_pts[6] = h + f * 21.0 - up_h * 10.0
+	_head_pts[7] = h + f * 6.0 - up_h * 11.0
+	_head_pts[8] = h - f * 7.0 - up_h * 6.0
+	_head_pts[9] = h - f * 12.0 - up_h * 1.0
+	var i: int = 0
+	while i < 10:
+		_head_out[i] = h + (_head_pts[i] - h) * 1.16
+		i += 1
+	# Рога: дальний и ближний (зеркалятся по facing через up_h).
+	_horn_a[0] = h + f * 3.0 + up_h * 10.5
+	_horn_a[1] = h - f * 7.0 + up_h * 20.0
+	_horn_a[2] = h - f * 18.0 + up_h * 25.0
+	_horn_a[3] = h - f * 25.0 + up_h * 22.0
+	_horn_b[0] = h - f * 5.0 + up_h * 7.5
+	_horn_b[1] = h - f * 14.0 + up_h * 15.0
+	_horn_b[2] = h - f * 24.0 + up_h * 17.5
+	_horn_b[3] = h - f * 30.0 + up_h * 14.0
+	canvas.draw_polyline(_horn_b, COL_OUTLINE, 6.0, false)
+	canvas.draw_polyline(_horn_b, COL_BODY_DARK, 3.4, false)
+	canvas.draw_polyline(_horn_a, COL_OUTLINE, 6.8, false)
+	canvas.draw_polyline(_horn_a, COL_BODY_HI, 3.8, false)
+	canvas.draw_polyline(_horn_a, COL_CORE, 1.8, false)
+	# Голова: контур, тело, светлая морда/ядро.
+	canvas.draw_colored_polygon(_head_out, COL_OUTLINE)
+	canvas.draw_colored_polygon(_head_pts, COL_BODY)
+	_head_core[0] = h + f * 12.0 + up_h * 8.5
+	_head_core[1] = h + f * 24.0 + up_h * 4.0
+	_head_core[2] = h + f * 25.0 - up_h * 0.5
+	_head_core[3] = h + f * 17.0 - up_h * 1.5
+	_head_core[4] = h + f * 7.0 + up_h * 2.5
+	canvas.draw_colored_polygon(_head_core, COL_BODY_HI)
+	# Глаз и ноздря.
+	var eye: Vector2 = h + f * 11.0 + up_h * 6.8
+	canvas.draw_circle(eye, 3.4, COL_OUTLINE)
+	canvas.draw_circle(eye, 2.3, COL_CORE)
+	canvas.draw_circle(eye + f * 0.7, 1.05, COL_OUTLINE)
+	canvas.draw_circle(h + f * 23.0 + up_h * 1.8, 1.4, COL_OUTLINE)
+	# Усы: две длинные плавные 2D-полилинии, колышущиеся во времени.
+	var base_a: Vector2 = h + f * 21.0 + up_h * 2.5
+	var base_b: Vector2 = h + f * 20.0 - up_h * 3.5
+	var k: int = 0
+	while k < 9:
+		var tt: float = float(k) / 8.0
+		var sweep: float = tt * 48.0
+		var wave_a: float = sin(t * 5.5 - tt * 5.0) * (2.0 + tt * 5.5) + tt * 9.0
+		var wave_b: float = sin(t * 5.0 - tt * 4.6 + 1.1) * (2.0 + tt * 4.8) + tt * 4.0
+		_whisker_a[k] = base_a - f * sweep + up_h * (wave_a - tt * 8.0)
+		_whisker_b[k] = base_b - f * (sweep * 0.82) - up_h * (wave_b + tt * 12.0)
+		k += 1
+	canvas.draw_polyline(_whisker_b, COL_OUTLINE, 3.2, false)
+	canvas.draw_polyline(_whisker_b, COL_BODY_HI, 1.8, false)
+	canvas.draw_polyline(_whisker_a, COL_OUTLINE, 3.6, false)
+	canvas.draw_polyline(_whisker_a, COL_WHISKER, 2.1, false)
+
+
+## Крылья гибрида за спиной (рисуются до чубрика). base — нижняя точка тела.
+func draw_hybrid_wings(canvas: CanvasItem, base: Vector2, fdir: Vector2, t: float, alpha: float = 1.0, spread: float = 1.0) -> void:
+	var f: Vector2 = fdir
+	if f.length() < 0.05:
+		f = Vector2.RIGHT
+	f = f.normalized()
+	var side: Vector2 = Vector2(-f.y, f.x)
+	if side.y > 0.0:
+		side = -side
+	var center: Vector2 = base + Vector2(0.0, -52.0)
+	var flap: float = 0.5 + 0.5 * sin(t * 5.2)
+	var span: float = (48.0 + flap * 5.0) * spread
+	var col_dark: Color = COL_OUTLINE
+	var col_mid: Color = Color(COL_BODY.r, COL_BODY.g, COL_BODY.b, 0.96 * alpha)
+	var col_edge: Color = Color(COL_BODY_HI.r, COL_BODY_HI.g, COL_BODY_HI.b, alpha)
+	# Левое крыло.
+	_wing_buf[0] = center
+	_wing_buf[1] = center + Vector2(-span * 0.62, -22.0 - flap * 6.0)
+	_wing_buf[2] = center + Vector2(-span, -34.0 - flap * 9.0)
+	_wing_buf[3] = center + Vector2(-span * 0.88, -8.0)
+	_wing_buf[4] = center + Vector2(-span * 0.98, 12.0)
+	_wing_buf[5] = center + Vector2(-span * 0.58, 4.0)
+	_wing_buf[6] = center + Vector2(-span * 0.52, 22.0)
+	_wing_buf[7] = center + Vector2(-12.0, 8.0)
+	_draw_wing_poly(canvas, col_dark, col_mid, col_edge, alpha, center, side, -1.0)
+	# Правое крыло (зеркально относительно вертикальной оси тела).
+	_wing_buf[0] = center
+	_wing_buf[1] = center + Vector2(span * 0.62, -22.0 - flap * 6.0)
+	_wing_buf[2] = center + Vector2(span, -34.0 - flap * 9.0)
+	_wing_buf[3] = center + Vector2(span * 0.88, -8.0)
+	_wing_buf[4] = center + Vector2(span * 0.98, 12.0)
+	_wing_buf[5] = center + Vector2(span * 0.58, 4.0)
+	_wing_buf[6] = center + Vector2(span * 0.52, 22.0)
+	_wing_buf[7] = center + Vector2(12.0, 8.0)
+	_draw_wing_poly(canvas, col_dark, col_mid, col_edge, alpha, center, side, 1.0)
+
+
+func _draw_wing_poly(canvas: CanvasItem, col_dark: Color, col_mid: Color, col_edge: Color, alpha: float, center: Vector2, side: Vector2, sgn: float) -> void:
+	# Контур (слегка расширенный) + тело крыла + светлые прожилки.
+	var i: int = 0
+	while i < 8:
+		_wing_buf[i] = center + (_wing_buf[i] - center) * 1.10
+		i += 1
+	canvas.draw_colored_polygon(_wing_buf, col_dark)
+	i = 0
+	while i < 8:
+		_wing_buf[i] = center + (_wing_buf[i] - center) * 0.90
+		i += 1
+	canvas.draw_colored_polygon(_wing_buf, col_mid)
+	_wing_core[0] = center
+	_wing_core[1] = center + Vector2(sgn * 20.0, -20.0)
+	_wing_core[2] = center + Vector2(sgn * 38.0, -20.0)
+	_wing_core[3] = center + Vector2(sgn * 30.0, -2.0)
+	_wing_core[4] = center + Vector2(sgn * 34.0, 8.0)
+	_wing_core[5] = center + Vector2(sgn * 10.0, 2.0)
+	canvas.draw_colored_polygon(_wing_core, Color(COL_BODY_HI.r, COL_BODY_HI.g, COL_BODY_HI.b, 0.55 * alpha))
+	canvas.draw_line(center, center + Vector2(sgn * 44.0, -26.0), col_edge, 2.0, false)
+	canvas.draw_line(center, center + Vector2(sgn * 42.0, -6.0), col_edge, 1.8, false)
+
+
+## Рога и огненный венец гибрида поверх головы чубрика.
+func draw_hybrid_horns(canvas: CanvasItem, base: Vector2, fdir: Vector2, t: float, sc: float = 1.22, alpha: float = 1.0) -> void:
+	var top: Vector2 = base + Vector2(0.0, -84.0 * sc)
+	var f: Vector2 = fdir
+	if f.length() < 0.05:
+		f = Vector2.RIGHT
+	f = f.normalized()
+	var side: Vector2 = Vector2(-f.y, f.x)
+	if side.y < 0.0:
+		side = -side
+	# Два изогнутых рога по бокам макушки.
+	var l0: Vector2 = top + Vector2(-11.0, 6.0)
+	var l1: Vector2 = top + Vector2(-20.0, -8.0)
+	var l2: Vector2 = top + Vector2(-18.0, -23.0)
+	var r0: Vector2 = top + Vector2(11.0, 6.0)
+	var r1: Vector2 = top + Vector2(20.0, -8.0)
+	var r2: Vector2 = top + Vector2(18.0, -23.0)
+	_leg_buf[0] = l0
+	_leg_buf[1] = l1
+	_leg_buf[2] = l2
+	_leg_buf[3] = l2 + Vector2(-3.0, -5.0)
+	canvas.draw_polyline(_leg_buf, COL_OUTLINE, 6.0, false)
+	canvas.draw_polyline(_leg_buf, Color(COL_BODY_HI.r, COL_BODY_HI.g, COL_BODY_HI.b, alpha), 3.2, false)
+	canvas.draw_polyline(_leg_buf, Color(COL_CORE.r, COL_CORE.g, COL_CORE.b, alpha), 1.5, false)
+	_leg_buf[0] = r0
+	_leg_buf[1] = r1
+	_leg_buf[2] = r2
+	_leg_buf[3] = r2 + Vector2(3.0, -5.0)
+	canvas.draw_polyline(_leg_buf, COL_OUTLINE, 6.0, false)
+	canvas.draw_polyline(_leg_buf, Color(COL_BODY_HI.r, COL_BODY_HI.g, COL_BODY_HI.b, alpha), 3.2, false)
+	canvas.draw_polyline(_leg_buf, Color(COL_CORE.r, COL_CORE.g, COL_CORE.b, alpha), 1.5, false)
+	# Огненная искра между рогами (буфер _head_core ровно из 5 точек).
+	var flick: float = 3.0 + sin(t * 8.0) * 2.0
+	_head_core[0] = top + Vector2(0.0, -16.0 - flick)
+	_head_core[1] = top + Vector2(5.0, -6.0)
+	_head_core[2] = top + Vector2(0.0, 1.0)
+	_head_core[3] = top + Vector2(-5.0, -6.0)
+	_head_core[4] = top + Vector2(-2.0, -10.0)
+	canvas.draw_colored_polygon(_head_core, Color(COL_CORE.r, COL_CORE.g, COL_CORE.b, 0.90 * alpha))
+	# Небольшой отблеск-чешуйки на плече.
+	canvas.draw_line(base + Vector2(-13.0 * sc, -38.0 * sc), base + Vector2(13.0 * sc, -38.0 * sc), Color(COL_CORE.r, COL_CORE.g, COL_CORE.b, 0.35 * alpha), 2.2, false)

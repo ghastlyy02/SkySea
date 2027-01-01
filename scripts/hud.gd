@@ -8,7 +8,7 @@ extends Control
 const MOUSE_POINTER := 1000
 const HUD_STATE_CHECK_INTERVAL := 0.125
 const FPS_UPDATE_INTERVAL := 0.5
-const SKILL_KEYS := ["Z", "X", "C"]
+const SKILL_KEYS := ["Z", "X", "C", "V", "F"]
 const FRUIT_PAGE_SIZE := 6
 const CELL_W := 118.0
 const STRIP_W := 1416.0
@@ -81,6 +81,11 @@ var _c_active_boat: String = "~"
 var _c_techniques: Dictionary = {}
 var _c_aura: bool = false
 var _c_instinct: bool = false
+var _c_fury_q: int = -1
+var _c_energy_q: int = -1
+var _c_dragon_form: int = -1
+var _c_attack_held: bool = false
+var _c_fury_anim_q: int = -1
 var _c_weapon_level: int = -1
 var _c_active_quest: String = "~"
 var _c_in_boat: bool = false
@@ -622,6 +627,8 @@ func _online_join() -> String:
 func _energy_ratio(p: Player) -> float:
 	if p == null:
 		return 0.0
+	if p.current_fruit == Player.DRAGON_ID:
+		return clampf(p.energy / maxf(1.0, p.max_energy), 0.0, 1.0)
 	var count: int = p.get_active_skill_count()
 	if count <= 0:
 		return 0.0
@@ -648,8 +655,12 @@ func _skill_slot_center(slot: int) -> Vector2:
 			return Vector2(sw - 448.0, sh - 280.0)
 		1:
 			return Vector2(sw - 420.0, sh - 196.0)
-		_:
+		2:
 			return Vector2(sw - 382.0, sh - 118.0)
+		3:
+			return Vector2(sw - 520.0, sh - 214.0)
+		_:
+			return Vector2(sw - 494.0, sh - 132.0)
 
 
 func _active_skill_pointer_slot() -> int:
@@ -752,13 +763,15 @@ func _pointer_down(index: int, pos: Vector2) -> void:
 		var hid: String = String(hit.get("id", ""))
 		if hid.begins_with("skill_"):
 			var slot_s: int = int(hid.trim_prefix("skill_"))
-			pointers[index] = {"pos": pos, "joy": false, "skill": slot_s, "start": pos, "start_ms": Time.get_ticks_msec(), "aiming": true}
+			pointers[index] = {"pos": pos, "joy": false, "skill": slot_s, "start": pos, "start_ms": Time.get_ticks_msec(), "aiming": true, "hold_fired": false}
 			press_timers[hid] = 0.16
 			game.aim_preview_slot(slot_s, _skill_slot_center(slot_s), pos, false)
 			_redraw_overlay()
 			queue_redraw()
 			return
-		pointers[index] = {"pos": pos, "joy": false, "skill": -1}
+		if hid == "attack" and game.player != null:
+			game.player.attack_held = true
+		pointers[index] = {"pos": pos, "joy": false, "skill": -1, "action": hid}
 		_trigger(hit)
 		return
 	if _joy_zone().has_point(pos):
@@ -782,6 +795,8 @@ func _pointer_move(index: int, pos: Vector2) -> void:
 		_update_joy(pos)
 		return
 	elif int(p.get("skill", -1)) >= 0 and game != null:
+		if bool(p.get("hold_fired", false)):
+			return
 		var sl: int = int(p["skill"])
 		var anchor: Vector2 = _skill_slot_center(sl)
 		var canceled: bool = pos.distance_to(anchor) > 115.0
@@ -797,6 +812,8 @@ func _pointer_up(index: int) -> void:
 	var p: Dictionary = pointers[index] as Dictionary
 	var was_joy: bool = bool(p.get("joy", false)) and index == joy_pointer
 	var was_skill: bool = int(p.get("skill", -1)) >= 0 and game != null
+	var was_action: String = String(p.get("action", ""))
+	var pl_up: Player = game.player if game != null else null
 	if was_joy:
 		joy_pointer = -1
 		joy_vector = Vector2.ZERO
@@ -809,12 +826,21 @@ func _pointer_up(index: int) -> void:
 		var elapsed: int = Time.get_ticks_msec() - int(p.get("start_ms", 0))
 		var moved: float = end_pos.distance_to(start_pos)
 		var canceled: bool = end_pos.distance_to(anchor) > 115.0
-		if canceled:
+		var hold_fired: bool = bool(p.get("hold_fired", false))
+		if hold_fired:
+			game.clear_aim_preview()
+		elif canceled:
 			game.cast_slot_aimed(sl, anchor, end_pos, true)
-		elif moved < 14.0 or elapsed < 140:
-			game.tap_cast_slot(sl)
 		else:
-			game.cast_slot_aimed(sl, anchor, end_pos, false)
+			var hold_release: bool = false
+			if sl == 0 and pl_up != null and pl_up.current_fruit == Player.DRAGON_ID:
+				hold_release = elapsed >= 260 and moved < 28.0
+			if moved < 14.0 or elapsed < 140:
+				game.tap_cast_slot(sl, hold_release)
+			else:
+				game.cast_slot_aimed(sl, anchor, end_pos, false, hold_release)
+	if was_action == "attack" and pl_up != null:
+		pl_up.attack_held = false
 	pointers.erase(index)
 	# Полный HUD здесь не перерисовываем: снятие пальца с прыжка/рывка/удара
 	# не должно вызывать тяжёлый redraw. Overlay нужен только для джойстика/прицела.
@@ -828,6 +854,8 @@ func _reset_pointers() -> void:
 	joy_vector = Vector2.ZERO
 	joy_knob = Vector2.ZERO
 	if game != null:
+		if game.player != null:
+			game.player.attack_held = false
 		game.clear_aim_preview()
 	_redraw_overlay()
 
@@ -1175,6 +1203,10 @@ func _activate(id: String, meta: Dictionary) -> void:
 			_use_skill_slot(1)
 		"skill_2":
 			_use_skill_slot(2)
+		"skill_3":
+			_use_skill_slot(3)
+		"skill_4":
+			_use_skill_slot(4)
 		"interact":
 			game.try_interact()
 		"dialogue_talk":
@@ -1364,6 +1396,25 @@ func _quest_take(offer_id: String) -> void:
 # ---------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	# Удержание Z (Heatwave Cannon) у дракона: после 260 мс без смещения запускаем канал.
+	if not pointers.is_empty() and game != null and game.player != null and game.player.current_fruit == Player.DRAGON_ID:
+		var now_ms: int = Time.get_ticks_msec()
+		var pkeys: Array = pointers.keys()
+		for pkey in pkeys:
+			var pd: Dictionary = pointers[pkey] as Dictionary
+			if int(pd.get("skill", -1)) != 0 or bool(pd.get("hold_fired", false)):
+				continue
+			if now_ms - int(pd.get("start_ms", 0)) < 260:
+				continue
+			var spos: Vector2 = pd.get("start", Vector2.ZERO) as Vector2
+			var cpos: Vector2 = pd.get("pos", spos) as Vector2
+			if cpos.distance_to(spos) >= 28.0:
+				continue
+			pd["hold_fired"] = true
+			pointers[pkey] = pd
+			game.tap_cast_slot(0, true)
+			game.clear_aim_preview()
+			_redraw_overlay()
 	# Плавное раскрытие/сворачивание дополнительного ряда хотбара (0.18 с).
 	if _hotbar_more_animating:
 		var hm_target: float = 1.0 if hotbar_more_open else 0.0
@@ -1650,6 +1701,27 @@ func _state_changed() -> bool:
 		if skcdq != _c_skill_cd_q:
 			_c_skill_cd_q = skcdq
 			ch = true
+		var fq: int = int(round(p.fury * 20.0))
+		if fq != _c_fury_q:
+			_c_fury_q = fq
+			ch = true
+		var eq: int = int(round(p.energy * 20.0))
+		if eq != _c_energy_q:
+			_c_energy_q = eq
+			ch = true
+		if p.dragon_form != _c_dragon_form:
+			_c_dragon_form = p.dragon_form
+			ch = true
+		if p.attack_held != _c_attack_held:
+			_c_attack_held = p.attack_held
+			ch = true
+		if p.current_fruit == Player.DRAGON_ID and p.fury >= Player.FURY_MAX:
+			var faq: int = int(Time.get_ticks_msec() / 85)
+			if faq != _c_fury_anim_q:
+				_c_fury_anim_q = faq
+				ch = true
+		elif _c_fury_anim_q != -1:
+			_c_fury_anim_q = -1
 		# Стрелка компаса и дистанция рисуются лёгким слоем Overlay,
 		# поэтому позиция игрока больше не вызывает перерисовку всего HUD.
 		# Здесь только редкая смена ближайшего острова для плашки названия.
@@ -2057,8 +2129,10 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 	_draw_island_plate(pal)
 	_draw_chat(pal, interactive)
 
-	# --- Тонкие полоски Здоровья и Энергии + компактный хотбар ---
+	# --- Тонкие полоски Здоровья и Энергии + Fury Meter + компактный хотбар ---
 	_draw_vital_bars(pal, p)
+	if p.current_fruit == Player.DRAGON_ID:
+		_draw_fury_bar(pal, p)
 	_draw_hotbar(pal, interactive)
 	_draw_held_menu(pal, interactive)
 
@@ -2072,7 +2146,7 @@ func _draw_hud(pal: Dictionary, interactive: bool) -> void:
 	_draw_action_button(sw - 196.0, sh - 224.0, 40.0, "interact", "interact", "Действие", pal, interactive and hint != "", hint != "")
 	_draw_action_button(sw - 302.0, sh - 94.0, 36.0, "dash", "dash", "Рывок", pal, interactive)
 	_draw_action_button(sw - 206.0, sh - 104.0, 40.0, "jump", "jump", "Прыжок", pal, interactive)
-	_draw_action_button(sw - 96.0, sh - 100.0, 56.0, "attack", "attack", "Удар", pal, interactive)
+	_draw_action_button(sw - 96.0, sh - 100.0, 56.0, "attack", "attack", "Удар", pal, interactive, p.attack_held)
 
 	# --- Подсказка взаимодействия ---
 	if hint != "":
@@ -2098,13 +2172,69 @@ func _draw_vital_bars(pal: Dictionary, p: Player) -> void:
 		hp_col = pal["danger"] as Color
 	if hp_ratio > 0.0:
 		_card(Rect2(x0, y, maxf(8.0, bw * hp_ratio), 8.0), hp_col, 4)
-	# Энергия (готовность навыков)
+	# Энергия: у дракона — реальный запас 0..100, у остальных — готовность навыков.
 	var en_ratio: float = _energy_ratio(p)
 	var ex: float = x0 + bw + gap
-	_label(Vector2(ex, y - 4.0), "Энергия %d%%" % int(round(en_ratio * 100.0)), 10, pal["muted"] as Color)
+	var en_txt: String = "Энергия %d%%" % int(round(en_ratio * 100.0))
+	if p.current_fruit == Player.DRAGON_ID:
+		en_txt = "Энергия %d/%d" % [int(round(p.energy)), int(round(p.max_energy))]
+	_label(Vector2(ex, y - 4.0), en_txt, 10, pal["muted"] as Color)
 	_card(Rect2(ex, y, bw, 8.0), bg_col, 4)
 	if en_ratio > 0.0:
 		_card(Rect2(ex, y, maxf(8.0, bw * en_ratio), 8.0), pal["azure"] as Color, 4)
+
+
+## Двухступенчатый Fury Meter дракона: оранжевый до 50, красный 50..100,
+## на 100% — анимированная радуга. Все цвета статичны, кроме rainbow-сегментов.
+func _draw_fury_bar(pal: Dictionary, p: Player) -> void:
+	var sw: float = size.x
+	var sh: float = size.y
+	var bw: float = 220.0
+	var bh: float = 10.0
+	var x0: float = (sw - bw) * 0.5 - 14.0
+	var max_x: float = sw - 528.0 - bw - 8.0
+	if x0 > max_x:
+		x0 = maxf(12.0, max_x)
+	var y: float = sh - 132.0
+	var fv: float = clampf(p.fury, 0.0, Player.FURY_MAX)
+	var frac: float = fv / Player.FURY_MAX
+	_card(Rect2(x0, y, bw, bh), pal["active"] as Color, 5)
+	if frac > 0.001:
+		if fv >= Player.FURY_MAX:
+			var segs: int = 12
+			var seg_w: float = bw / float(segs)
+			var hue_base: float = fposmod(float(Time.get_ticks_msec()) * 0.00035, 1.0)
+			var i: int = 0
+			while i < segs:
+				var hue: float = fposmod(hue_base + float(i) / float(segs), 1.0)
+				draw_rect(Rect2(x0 + float(i) * seg_w + 1.0, y + 1.0, seg_w - 1.0, bh - 2.0), Color.from_hsv(hue, 0.82, 1.0, 1.0))
+				i += 1
+		else:
+			var fill_w: float = maxf(10.0, bw * frac)
+			_card(Rect2(x0, y, fill_w, bh), Color("#FF9438"), 5)
+			if fv > Player.FURY_ORANGE:
+				var red_w: float = maxf(10.0, bw * (fv - Player.FURY_ORANGE) / Player.FURY_MAX)
+				_card(Rect2(x0 + bw * 0.5 - 5.0, y, red_w + 5.0, bh), Color("#FF3B2E"), 5)
+	# Отметка порога Hybrid (50%).
+	draw_rect(Rect2(x0 + bw * 0.5 - 1.0, y - 1.0, 2.0, bh + 2.0), Color(0.04, 0.045, 0.058, 0.82))
+	var f_txt: String = "Fury %d%%" % int(round(fv))
+	var form_txt: String = "База"
+	var form_col: Color = pal["muted"] as Color
+	if p.dragon_form == Player.FORM_HYBRID:
+		form_txt = "Draconic Blood"
+		form_col = Color("#FF9438")
+	elif p.dragon_form == Player.FORM_EAST:
+		form_txt = "Monarch's Scales"
+		form_col = Color("#FFE066")
+	var f_col: Color = pal["text"] as Color
+	if fv >= Player.FURY_MAX:
+		f_col = Color("#FFE066")
+	elif fv >= Player.FURY_ORANGE:
+		f_col = Color("#FF6A52")
+	elif fv > 0.0:
+		f_col = Color("#FFB06A")
+	_label(Vector2(x0, y - 6.0), f_txt, 10, f_col)
+	_label(Vector2(x0 + bw, y - 6.0), form_txt, 10, form_col, HORIZONTAL_ALIGNMENT_RIGHT)
 
 
 func _draw_big_menu_button(rect: Rect2, id: String, label: String, pal: Dictionary, interactive: bool, dot: bool, dot_color: Color) -> void:
@@ -2613,6 +2743,13 @@ func _draw_skill_button(cx: float, cy: float, slot: int, key_label: String, pal:
 				_cd_pts[i + 1] = center + Vector2(cos(a), sin(a)) * (radius - 3.0)
 			draw_colored_polygon(_cd_pts, Color(0.0, 0.0, 0.0, 0.48))
 			_label(Vector2(center.x, center.y + 5.0), "%.1f" % cd, 13, Color(1.0, 1.0, 1.0, 0.95), HORIZONTAL_ALIGNMENT_CENTER)
+	# Стоимость энергии (дракон): жёлтая при достатке, красная при нехватке.
+	var e_cost: float = float(info.get("energy", 0.0))
+	if not locked and e_cost > 0.0:
+		var no_en: bool = bool(info.get("no_energy", false))
+		var cost_col: Color = Color("#FF5A4E") if no_en else Color("#FFE066")
+		_card(Rect2(center.x - 14.0, center.y + radius - 17.0, 28.0, 13.0), Color("#0A0B0E"), 6)
+		_label(Vector2(center.x, center.y + radius - 7.0), str(int(round(e_cost))), 9, cost_col, HORIZONTAL_ALIGNMENT_CENTER)
 	# Бейдж клавиши
 	var badge: Vector2 = center + Vector2(-radius * 0.72, -radius * 0.72)
 	draw_circle(badge, 11.5, active)
@@ -3254,14 +3391,15 @@ func _draw_inventory_detail(dr: Rect2, pal: Dictionary, p: Player, item: Diction
 		m_ratio = clampf(mastery / 70.0, 0.0, 1.0)
 	if m_ratio > 0.0:
 		_card(Rect2(mbar.position.x, mbar.position.y, maxf(8.0, mbar.size.x * m_ratio), 8.0), rcol.darkened(0.12), 4)
-	# Скиллы Z / X / C с уровнем открытия.
+	# Скиллы Z / X / C (и V / F у дракона) с уровнем открытия.
 	var sy: float = my + 42.0
 	_label(Vector2(dr.position.x + 18.0, sy), "Навыки", 13, pal["text"] as Color)
 	sy += 10.0
-	var keys_k: Array[String] = ["Z", "X", "C"]
-	var s_names: Array[String] = ["", "", ""]
-	var s_unlock: Array[String] = ["открыт", "открыт", "открыт"]
-	var s_open: Array[bool] = [true, true, true]
+	var keys_k: Array[String] = ["Z", "X", "C", "V", "F"]
+	var s_names: Array[String] = ["", "", "", "", ""]
+	var s_unlock: Array[String] = ["открыт", "открыт", "открыт", "открыт", "открыт"]
+	var s_open: Array[bool] = [true, true, true, true, true]
+	var rows_n: int = 3
 	if kind == "sword":
 		var sskills: Array = SwordData.sword(id).get("skills", []) as Array
 		for s in range(mini(2, sskills.size())):
@@ -3270,15 +3408,17 @@ func _draw_inventory_detail(dr: Rect2, pal: Dictionary, p: Player, item: Diction
 		var combo_open: bool = p.sword_mastery >= 20.0
 		s_open[2] = combo_open
 		s_unlock[2] = "открыт" if combo_open else "маст. 20"
+		rows_n = 3
 	else:
 		var fskills: Array = FruitData.fruit(id).get("skills", []) as Array
-		for s in range(mini(3, fskills.size())):
+		rows_n = maxi(3, mini(5, fskills.size()))
+		for s in range(mini(rows_n, fskills.size())):
 			s_names[s] = String((fskills[s] as Dictionary).get("name", "Навык"))
-			var th: float = FruitData.mastery_threshold(s)
+			var th: float = FruitData.mastery_threshold(s, id)
 			var op: bool = mastery >= th
 			s_open[s] = op
 			s_unlock[s] = "открыт" if op else "маст. %.0f" % th
-	for s in range(3):
+	for s in range(rows_n):
 		var row_y: float = sy + float(s) * 30.0
 		var open_s: bool = s_open[s]
 		var kc: Color = pal["card"] as Color if open_s else pal["active"] as Color
@@ -3289,7 +3429,7 @@ func _draw_inventory_detail(dr: Rect2, pal: Dictionary, p: Player, item: Diction
 	# Главная кнопка действия.
 	var btn_y: float = dr.end.y - 60.0
 	var btn_h: float = 44.0
-	var by: float = dr.position.y + 246.0 + 42.0 + 10.0 + 3.0 * 30.0 + 10.0
+	var by: float = dr.position.y + 246.0 + 42.0 + 10.0 + float(rows_n) * 30.0 + 10.0
 	if kind == "sword":
 		var br: Rect2 = Rect2(dr.position.x + 16.0, maxf(btn_y, by), dr.size.x - 32.0, btn_h)
 		if p.equipped_sword == id:
@@ -3782,18 +3922,19 @@ func _modal_fruits(panel: Rect2, pal: Dictionary) -> void:
 			_card(Rect2(mbar.position.x, mbar.position.y, maxf(10.0, mbar.size.x * mr), mbar.size.y), col, 8)
 		var skills: Array = fd.get("skills", []) as Array
 		var sy: float = my + 44.0
-		var keys_l: Array[String] = ["Z", "X", "C"]
+		var keys_l: Array[String] = ["Z", "X", "C", "V", "F"]
 		for s in range(skills.size()):
 			var sk: Dictionary = skills[s] as Dictionary
-			var th: float = FruitData.mastery_threshold(s)
+			var th: float = FruitData.mastery_threshold(s, p.eaten_fruit_id)
 			var open_s: bool = mastery >= th
 			var sk_col: Color = pal["text"] as Color if open_s else pal["muted"] as Color
-			_label(Vector2(lx, sy), _fit_text("%s · %s" % [keys_l[s % 3], String(sk.get("name", "Навык"))], 13, left.size.x - 98.0), 13, sk_col)
+			_label(Vector2(lx, sy), _fit_text("%s · %s" % [keys_l[s % keys_l.size()], String(sk.get("name", "Навык"))], 13, left.size.x - 98.0), 13, sk_col)
 			var th_txt: String = "открыт" if open_s else "маст. %.0f" % th
 			_label(Vector2(left.end.x - 18.0, sy), th_txt, 11, pal["accent"] as Color if open_s else pal["muted"] as Color, HORIZONTAL_ALIGNMENT_RIGHT)
 			sy += 24.0
 		var hint_y: float = maxf(sy + 2.0, left.end.y - 42.0)
-		_wrap(Rect2(lx, hint_y, left.size.x - 36.0, 42.0), "Навыки Z/X/C — в слоте [3]. Съешьте другой плод, чтобы заменить текущий.", 11, pal["muted"] as Color, 3)
+		var hint_keys: String = "Z/X/C/V/F" if p.eaten_fruit_id == Player.DRAGON_ID else "Z/X/C"
+		_wrap(Rect2(lx, hint_y, left.size.x - 36.0, 42.0), "Навыки %s — в слоте [3]. Съешьте другой плод, чтобы заменить текущий." % hint_keys, 11, pal["muted"] as Color, 3)
 	else:
 		_wrap(Rect2(lx, left.position.y + 48.0, left.size.x - 36.0, 120.0), "Герой пока не съел ни одного плода. Подберите или купите плод: он попадёт в сумку [4], оттуда его можно съесть и открыть слот [3].", 13, pal["muted"] as Color, 6)
 

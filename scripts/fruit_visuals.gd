@@ -18,7 +18,8 @@ static var _pal: Dictionary = {
 	"light": {"base": Color("#FFE680"), "dark": Color("#D9A32B"), "light": Color("#FFFBE2"), "tier": 1},
 	"magma": {"base": Color("#FF5B2E"), "dark": Color("#A52B12"), "light": Color("#FFD36E"), "tier": 1},
 	"thunder": {"base": Color("#B48CFF"), "dark": Color("#6C47C9"), "light": Color("#F4ECFF"), "tier": 2},
-	"portal": {"base": Color("#8C7BFF"), "dark": Color("#4936B8"), "light": Color("#E6E0FF"), "tier": 2}
+	"portal": {"base": Color("#8C7BFF"), "dark": Color("#4936B8"), "light": Color("#E6E0FF"), "tier": 2},
+	"dragon_east": {"base": Color("#FF5A24"), "dark": Color("#7A1B10"), "light": Color("#FFE066"), "tier": 2}
 }
 
 static var _cos_t: PackedFloat32Array = PackedFloat32Array()
@@ -262,5 +263,28 @@ static func _draw_motif(canvas: CanvasItem, fruit_id: String, c: Vector2, half: 
 			for i in range(3):
 				var pa: float = -spin + float(i) * TAU / 3.0
 				canvas.draw_circle(c + Vector2(cos(pa), sin(pa)) * half * 0.40, half * 0.055, Color(1.0, 1.0, 1.0, 0.85))
+		"dragon_east":
+			# Свёрнутый восточный дракон: S-образное тело, рогатая голова и огненный гребень.
+			var dr: Vector2 = c + _rot_cs(Vector2(-half * 0.04, half * 0.10), tc, ts)
+			canvas.draw_arc(dr, half * 0.44, -0.35 + sin(time * 1.8 + phase) * 0.12, PI * 1.22, 12, dark_c, lw * 1.15, false)
+			canvas.draw_arc(dr, half * 0.44, -0.20 + sin(time * 1.8 + phase) * 0.12, PI * 1.02, 12, base_c.lightened(0.16), lw * 0.62, false)
+			canvas.draw_arc(dr + Vector2(0.0, half * 0.02), half * 0.28, 0.2, PI * 0.95, 10, light_c, lw * 0.42, false)
+			var hd: Vector2 = c + _rot_cs(Vector2(half * 0.30, -half * 0.30), tc, ts)
+			canvas.draw_circle(hd, half * 0.19, dark_c)
+			canvas.draw_circle(hd + Vector2(-half * 0.02, half * 0.015), half * 0.14, base_c.lightened(0.12))
+			canvas.draw_circle(hd + Vector2(-half * 0.07, -half * 0.04), half * 0.055, light_c)
+			canvas.draw_circle(hd + Vector2(-half * 0.08, -half * 0.04), half * 0.025, dark_c)
+			var h1: Vector2 = c + _rot_cs(Vector2(half * 0.28, -half * 0.48), tc, ts)
+			var h2: Vector2 = c + _rot_cs(Vector2(half * 0.50, -half * 0.36), tc, ts)
+			var h3: Vector2 = c + _rot_cs(Vector2(half * 0.58, -half * 0.52), tc, ts)
+			canvas.draw_line(h1, h2, light_c, lw * 0.80, false)
+			canvas.draw_line(h2, h3, light_c, lw * 0.52, false)
+			var h4: Vector2 = c + _rot_cs(Vector2(half * 0.08, -half * 0.42), tc, ts)
+			canvas.draw_line(hd, h4, light_c, lw * 0.62, false)
+			var fa: float = time * 2.4 + phase
+			for i in range(3):
+				var ap: float = fa - float(i) * 0.55
+				var fp: Vector2 = c + _rot_cs(Vector2(half * 0.56, -half * 0.18), tc, ts) + Vector2(cos(ap), sin(ap)) * half * (0.14 + float(i) * 0.08)
+				canvas.draw_circle(fp, half * (0.07 - float(i) * 0.012), Color(1.0, 0.78, 0.38, 0.9 - float(i) * 0.18))
 		_:
 			canvas.draw_circle(c, half * 0.32, light_c)

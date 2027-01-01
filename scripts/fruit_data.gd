@@ -4,7 +4,21 @@ extends RefCounted
 ## Физические плоды, редкости и три скилла Z / X / C у каждого.
 
 
-static func mastery_threshold(slot: int) -> float:
+static func mastery_threshold(slot: int, fruit_id: String = "") -> float:
+	if fruit_id == "dragon_east":
+		match slot:
+			0:
+				return 0.0
+			1:
+				return 30.0
+			2:
+				return 50.0
+			3:
+				return 70.0
+			4:
+				return 15.0
+			_:
+				return 0.0
 	match slot:
 		0:
 			return 0.0
@@ -115,6 +129,17 @@ static func fruits() -> Dictionary:
 				{"name": "Пространственный сдвиг", "kind": "portal_shift", "cooldown": 5.5, "desc": "Мгновенный блинк сквозь врагов."},
 				{"name": "Телепорт", "kind": "portal_map", "cooldown": 12.0, "desc": "Открывает выбор острова Первого моря."}
 			]
+		},
+		"dragon_east": {
+			"id": "dragon_east", "name": "Дракон (Восток)", "rarity": "legendary", "color": Color("#FF6A2A"),
+			"desc": "Двухступенчатый Fury Meter, гибрид Draconic Blood и полная форма Monarch's Scales.",
+			"skills": [
+				{"name": "Heatwave Cannon", "kind": "dragon_heatwave", "cooldown": 7.0, "energy": 40.0, "desc": "Краткое нажатие — луч из пасти. Удержание — три спирали стягивают врагов к фокусу и добивают лучом с огненным кольцом."},
+				{"name": "Infernal Pincer", "kind": "dragon_pincer", "cooldown": 8.5, "energy": 60.0, "desc": "В базе и гибриде — удар когтями и веер из 6 огненно-плазменных разрезов. В East — петля корпусом и удар о землю с боковой ударной волной."},
+				{"name": "Scorching Downfall", "kind": "dragon_downfall", "cooldown": 15.0, "energy": 100.0, "desc": "Огненный диск уходит за верхний край, затем сверху под углом падают метеоры и взрываются звёздными искрами."},
+				{"name": "Imperial Evolution", "kind": "dragon_evolution", "cooldown": 2.0, "energy": 10.0, "desc": "V при полном оранжевом Fury — Hybrid, при полном красно-радужном — East Dragon. Повторное нажатие возвращает базовую форму."},
+				{"name": "Draconic Soar", "kind": "dragon_soar", "cooldown": 5.0, "energy": 50.0, "desc": "В базе и гибриде — крылатый рывок с захватом цели. В East — волнообразный полёт с огненным кратером при ударе о поверхность."}
+			]
 		}
 	}
 
@@ -182,6 +207,16 @@ static func aim_info(kind: String) -> Dictionary:
 			return {"type": "aoe", "range": 225.0, "radius": 225.0, "half_angle": 0.0}
 		"shock":
 			return {"type": "aoe", "range": 235.0, "radius": 235.0, "half_angle": 0.0}
+		"dragon_heatwave":
+			return {"type": "linear", "range": 560.0, "radius": 42.0, "half_angle": 0.0}
+		"dragon_pincer":
+			return {"type": "cone", "range": 245.0, "radius": 0.0, "half_angle": 0.92}
+		"dragon_downfall":
+			return {"type": "aoe", "range": 520.0, "radius": 190.0, "half_angle": 0.0}
+		"dragon_evolution":
+			return {"type": "aoe", "range": 140.0, "radius": 140.0, "half_angle": 0.0}
+		"dragon_soar":
+			return {"type": "linear", "range": 460.0, "radius": 64.0, "half_angle": 0.0}
 		_:
 			return {"type": "aoe", "range": 150.0, "radius": 120.0, "half_angle": 0.0}
 

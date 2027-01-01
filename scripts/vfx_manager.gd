@@ -33,6 +33,16 @@ const K_MELEE_RING := 17
 const K_CRATER := 18
 const K_CROSS_SPARK := 19
 const K_FRUIT_SHAPE := 20
+const K_DRAGON_JET := 21
+const K_DRAGON_BEAM := 22
+const K_DRAGON_RING := 23
+const K_DRAGON_TETHER := 24
+const K_DRAGON_DISC := 25
+const K_DRAGON_METEOR := 26
+const K_DRAGON_LIGHTNING := 27
+const K_DRAGON_CLAW := 28
+const K_DRAGON_SLASH := 29
+const K_DRAGON_STAR := 30
 
 const CRESCENT_SEG := 10
 
@@ -80,6 +90,14 @@ var _poly_big2: PackedVector2Array = PackedVector2Array()
 var _bolt_pts: PackedVector2Array = PackedVector2Array()
 var _chev_pts: PackedVector2Array = PackedVector2Array()
 var _taper: PackedFloat32Array = PackedFloat32Array()
+# --- Предвыделенные буферы дракона (без аллокаций в _draw) ---
+var _dr_a: PackedVector2Array = PackedVector2Array()
+var _dr_b: PackedVector2Array = PackedVector2Array()
+var _dr_c: PackedVector2Array = PackedVector2Array()
+var _dr_pts: PackedVector2Array = PackedVector2Array()
+var _dr_pts2: PackedVector2Array = PackedVector2Array()
+var _dr_ov: PackedVector2Array = PackedVector2Array()
+var _dr_fill: PackedVector2Array = PackedVector2Array()
 
 # --- Спрайтшиты VFX: пул из 16 Sprite2D, зелёный хромакей, двухслойные эффекты ---
 var _sprites: Array[Sprite2D] = []
@@ -121,6 +139,14 @@ func _alloc_draw_buffers() -> void:
 	_fan_pts.resize(6)
 	_ribbon_pts.resize(9)
 	_oval_pts.resize(25)
+	var dr_n: int = CRESCENT_SEG * 2 + 2
+	_dr_a.resize(dr_n)
+	_dr_b.resize(dr_n)
+	_dr_c.resize(dr_n)
+	_dr_pts.resize(16)
+	_dr_pts2.resize(4)
+	_dr_ov.resize(17)
+	_dr_fill.resize(16)
 
 
 func setup(main_ref: SkySeaMain) -> void:
@@ -774,6 +800,203 @@ func spawn_sword_skill_vfx(sword_id: String, slot: int, origin: Vector2, dir: Ve
 		_play_sprite_layers(sword_id, sl, origin + d * 24.0, d, rr * 1.45, color)
 
 
+# ---------------------------------------------------------------------------
+# VFX восточного дракона: все эффекты — предвыделенные буферы, AA выключен,
+# до 8 частиц на эффект, три контрастных слоя (тёмный контур, багрово-оранжевое
+# тело, жёлтое ядро).
+# ---------------------------------------------------------------------------
+const DR_OUTLINE := Color(0.165, 0.043, 0.047, 1.0)
+const DR_BODY := Color(0.851, 0.227, 0.118, 1.0)
+const DR_HI := Color(1.0, 0.478, 0.18, 1.0)
+const DR_CORE := Color(1.0, 0.878, 0.4, 1.0)
+
+
+func spawn_dragon_jet(origin: Vector2, target: Vector2, width: float, life: float) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_DRAGON_JET, origin, Color("#FF7A2E"), width, life)
+	_pos2[idx] = target
+
+
+func spawn_dragon_beam(from: Vector2, to: Vector2, width: float, life: float) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_DRAGON_BEAM, from, Color("#FF7A2E"), width, life)
+	_pos2[idx] = to
+
+
+func spawn_dragon_ring(origin: Vector2, angle: float, radius: float, life: float) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_DRAGON_RING, origin, DR_CORE, radius, life)
+	_ang[idx] = angle
+
+
+func spawn_dragon_tether(origin: Vector2, target: Vector2, width: float, life: float) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_DRAGON_TETHER, origin, DR_HI, width, life)
+	_pos2[idx] = target
+
+
+func spawn_dragon_disc(pos: Vector2, color: Color, radius: float, life: float) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_DRAGON_DISC, pos, color, radius, life)
+	_vel[idx] = Vector2(0.0, -1480.0)
+	_ang[idx] = rng.randf_range(-0.25, 0.25)
+
+
+func spawn_dragon_meteor(start: Vector2, end: Vector2, color: Color, radius: float, duration: float) -> void:
+	_wake()
+	var dur: float = maxf(0.12, duration)
+	var idx: int = _alloc_slot(K_DRAGON_METEOR, start, color, radius, dur)
+	_pos2[idx] = end
+	_vel[idx] = (end - start) / dur
+	_ang[idx] = _vel[idx].angle()
+
+
+func spawn_dragon_lightning(origin: Vector2, height: float, width: float, life: float, color: Color = Color("#FFB04A")) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_DRAGON_LIGHTNING, origin, color, width, life)
+	_aux[idx] = height
+
+
+func spawn_dragon_claw(pos: Vector2, angle: float, radius: float, style_id: float, color: Color) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_DRAGON_CLAW, pos, color, radius, 0.26)
+	_ang[idx] = angle
+	_style[idx] = style_id
+	_arc[idx] = style_id
+
+
+func spawn_dragon_slash(pos: Vector2, angle: float, radius: float, width: float, life: float, color: Color = Color("#FF7A2E")) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_DRAGON_SLASH, pos, color, radius, life)
+	_ang[idx] = angle
+	_aux[idx] = width
+
+
+func spawn_dragon_star(pos: Vector2, color: Color, radius: float, life: float) -> void:
+	_wake()
+	var ang: float = rng.randf_range(0.0, TAU)
+	var idx: int = _alloc_slot(K_DRAGON_STAR, pos, color, radius, life)
+	_vel[idx] = Vector2(cos(ang), sin(ang)) * rng.randf_range(140.0, 320.0)
+	_ang[idx] = rng.randf_range(0.0, TAU)
+
+
+## Огненный кратер на поверхности (приземление Draconic Soar в East).
+func spawn_dragon_crater(pos: Vector2, radius: float) -> void:
+	_wake()
+	_spawn_crater(pos, DR_HI, radius, 0.48, 0.0, 0.0)
+	spawn_shockwave(pos, DR_BODY, radius * 1.55, 0.44)
+	spawn_ring(pos, DR_CORE, radius * 0.85, 0.32)
+	var k: int = 0
+	while k < 6:
+		var a: float = TAU * float(k) / 6.0 + 0.3
+		var idx: int = _alloc_slot(K_PARTICLE, pos + Vector2(cos(a), sin(a)) * radius * 0.25, DR_CORE if k % 2 == 0 else DR_HI, 4.2, 0.42)
+		_vel[idx] = Vector2(cos(a), sin(a) - 0.55) * rng.randf_range(210.0, 330.0)
+		k += 1
+
+
+func _draw_dragon_crescent(pos: Vector2, ang: float, rad: float, arc: float, thick: float, alpha: float, t: float, col: Color) -> void:
+	var base_r: float = rad * (0.82 + 0.24 * t)
+	var blade_w: float = thick * (1.0 - t * 0.35)
+	var a: float = clampf(alpha, 0.0, 1.0)
+	var n: int = CRESCENT_SEG
+	var start: float = ang - arc * 0.5
+	var extra: float = blade_w * 2.2
+	var k: int = 0
+	while k <= n:
+		var th: float = start + arc * (float(k) / float(n))
+		var cs: float = cos(th)
+		var sn: float = sin(th)
+		var tp: float = _taper[k]
+		var ii: int = n + 1 + (n - k)
+		# Тёмный контур (расширенный силуэт).
+		var r_o: float = base_r + (extra + 3.0) * tp
+		var r_i: float = base_r - (blade_w + 3.0) * tp
+		_dr_a[k] = pos + Vector2(cs * r_o, sn * r_o)
+		_dr_a[ii] = pos + Vector2(cs * r_i, sn * r_i)
+		# Багрово-оранжевое тело.
+		var rb_o: float = base_r + extra * 0.76 * tp
+		var rb_i: float = base_r - blade_w * 0.74 * tp
+		_dr_b[k] = pos + Vector2(cs * rb_o, sn * rb_o)
+		_dr_b[ii] = pos + Vector2(cs * rb_i, sn * rb_i)
+		# Ярко-жёлтое ядро вдоль внешней кромки.
+		var rc_o: float = base_r + extra * 0.34 * tp
+		var rc_i: float = base_r - blade_w * 0.04 * tp
+		_dr_c[k] = pos + Vector2(cs * rc_o, sn * rc_o)
+		_dr_c[ii] = pos + Vector2(cs * rc_i, sn * rc_i)
+		k += 1
+	draw_colored_polygon(_dr_a, Color(0.165, 0.043, 0.047, a * 0.90))
+	draw_colored_polygon(_dr_b, Color(col.r, col.g, col.b, a * 0.94))
+	draw_colored_polygon(_dr_c, Color(1.0, 0.878, 0.4, a * 0.96))
+
+
+func _draw_dragon_flame_cone(from: Vector2, to: Vector2, width: float, alpha: float, _t: float, phase: float) -> void:
+	var diff: Vector2 = to - from
+	var len_v: float = diff.length()
+	if len_v < 1.0:
+		return
+	var d: Vector2 = diff / len_v
+	var perp: Vector2 = Vector2(-d.y, d.x)
+	var a: float = clampf(alpha, 0.0, 1.0)
+	var flick: float = 0.86 + 0.14 * sin(time * 24.0 + phase)
+	var w: float = width * flick
+	var mid: Vector2 = from + d * len_v * 0.58
+	# Три контрастных слоя: тёмный контур, багрово-оранжевое тело, жёлтое ядро.
+	draw_line(from, mid, Color(0.165, 0.043, 0.047, a * 0.55), w * 2.05, false)
+	draw_line(mid, to, Color(0.165, 0.043, 0.047, a * 0.40), w * 1.05, false)
+	draw_line(from, mid, Color(DR_BODY.r, DR_BODY.g, DR_BODY.b, a * 0.92), w * 1.45, false)
+	draw_line(mid, to, Color(DR_HI.r, DR_HI.g, DR_HI.b, a * 0.82), w * 0.78, false)
+	draw_line(from, from + d * len_v * 0.82, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, a * 0.90), w * 0.52, false)
+	# Языки пламени у острия (до 4 треугольников, без аллокаций).
+	var ti: int = 0
+	while ti < 3:
+		var off: float = (float(ti) - 1.0) * w * 0.42
+		var wob: float = sin(time * 19.0 + phase + float(ti) * 2.1) * w * 0.28
+		var tip: Vector2 = to + d * w * (0.75 + 0.25 * sin(time * 22.0 + float(ti))) + perp * (off + wob)
+		_tri_pts[0] = mid + perp * off
+		_tri_pts[1] = to - d * w * 0.35 + perp * (off * 0.55)
+		_tri_pts[2] = tip
+		draw_colored_polygon(_tri_pts, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, a * (0.72 - float(ti) * 0.14)))
+		ti += 1
+	draw_circle(from, w * 0.95, Color(DR_HI.r, DR_HI.g, DR_HI.b, a * 0.55))
+	draw_circle(from, w * 0.48, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, a * 0.88))
+
+
+func _draw_dragon_lightning_shape(pos: Vector2, height: float, width: float, col: Color, alpha: float, t: float, seed_v: float) -> void:
+	var a: float = clampf(alpha, 0.0, 1.0) * (1.0 - t * 0.15)
+	var top_y: float = pos.y - height
+	var n: int = 10
+	var q: int = 0
+	while q <= n:
+		var f: float = float(q) / float(n)
+		var zig: float = 0.0
+		if q > 0 and q < n:
+			zig = (1.0 if q % 2 == 0 else -1.0) * width * (0.75 + 0.35 * sin(seed_v * 3.1 + float(q) * 1.7))
+		var jx: float = zig + sin(seed_v + float(q) * 2.3) * width * 0.35
+		_dr_pts[q] = Vector2(pos.x + jx, top_y + height * f)
+		q += 1
+	# Хвост буфера сворачиваем в последнюю точку, чтобы полилиния не тянулась к старым данным.
+	var pad_q: int = n + 1
+	while pad_q < 16:
+		_dr_pts[pad_q] = _dr_pts[n]
+		pad_q += 1
+	var wv: float = width * (1.0 - t * 0.35)
+	draw_polyline(_dr_pts, Color(0.165, 0.043, 0.047, a * 0.82), wv * 2.35, false)
+	draw_polyline(_dr_pts, Color(col.r * 0.92, col.g * 0.72, col.b * 0.62, a * 0.95), wv * 1.55, false)
+	draw_polyline(_dr_pts, Color(1.0, 0.94, 0.62, a * 0.95), wv * 0.56, false)
+	# Боковая ветвь.
+	var bi: int = 0
+	var from_pt: Vector2 = _dr_pts[4]
+	while bi < 4:
+		var bf: float = float(bi) / 3.0
+		_dr_pts2[bi] = from_pt + Vector2(width * (2.2 + 1.4 * bf) + sin(seed_v + float(bi) * 3.0) * width, height * 0.10 * bf)
+		bi += 1
+	draw_polyline(_dr_pts2, Color(0.165, 0.043, 0.047, a * 0.7), wv * 1.5, false)
+	draw_polyline(_dr_pts2, Color(1.0, 0.84, 0.42, a * 0.85), wv * 0.5, false)
+	# Вспышка у земли.
+	draw_circle(pos, width * 3.4, Color(col.r, col.g, col.b, a * 0.24))
+	draw_arc(pos, width * (2.6 + 2.2 * t), 0.0, TAU, 12, Color(1.0, 0.9, 0.5, a * 0.72), 2.6 * (1.0 - t * 0.45), false)
+
+
 ## Уникальная хореография Z/X/C для каждого из 8 плодов
 ## (Вихрь, Разрез, Пламя, Лёд, Свет, Магма, Гром, Портал).
 func spawn_fruit_vfx(fruit_id: String, slot: int, origin: Vector2, dir: Vector2, radius: float, color: Color) -> void:
@@ -1113,6 +1336,12 @@ func _process(delta: float) -> void:
 			_pos[i] = _pos[i] + v2 * delta
 		elif k == K_OBSIDIAN:
 			_pos[i] = _pos[i] + Vector2(0.0, -12.0 * delta)
+		elif k == K_DRAGON_DISC or k == K_DRAGON_METEOR:
+			_pos[i] = _pos[i] + _vel[i] * delta
+		elif k == K_DRAGON_STAR:
+			var sv: Vector2 = _vel[i].move_toward(Vector2.ZERO, 190.0 * delta)
+			_vel[i] = sv
+			_pos[i] = _pos[i] + sv * delta
 		i += 1
 	var any_num: bool = false
 	if _num_active > 0:
@@ -1256,6 +1485,196 @@ func _draw() -> void:
 				_draw_cross_spark_shape(pos, rad, col, 1.0 - t, t, _ang[i])
 			elif k == K_FRUIT_SHAPE:
 				_draw_fruit_shape(pos, rad, col, 1.0 - t, t, int(round(_style[i])), _aux2[i], _ang[i])
+			elif k == K_DRAGON_JET:
+				var ajet: float = clampf(_life[i] / _lmax[i] * 1.7, 0.0, 1.0)
+				_draw_dragon_flame_cone(pos, _pos2[i], rad, ajet, t, _seed[i])
+			elif k == K_DRAGON_BEAM:
+				var to_b: Vector2 = _pos2[i]
+				var diff_b: Vector2 = to_b - pos
+				var len_b: float = diff_b.length()
+				if len_b > 1.0:
+					var db: Vector2 = diff_b / len_b
+					var perpb: Vector2 = Vector2(-db.y, db.x)
+					var ab: float = clampf(_life[i] / _lmax[i] * 2.0, 0.0, 1.0)
+					var wb: float = rad * (0.80 + 0.20 * ab)
+					draw_line(pos, to_b, Color(0.165, 0.043, 0.047, ab * 0.62), wb * 2.45, false)
+					draw_line(pos, to_b, Color(DR_BODY.r, DR_BODY.g, DR_BODY.b, ab * 0.95), wb * 1.80, false)
+					draw_line(pos, to_b, Color(DR_HI.r, DR_HI.g, DR_HI.b, ab * 0.95), wb * 1.12, false)
+					draw_line(pos, to_b, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, ab * 0.96), wb * 0.54, false)
+					draw_line(pos, to_b, Color(1.0, 1.0, 0.92, ab * 0.80), wb * 0.20, false)
+					draw_circle(to_b, wb * 1.55, Color(DR_HI.r, DR_HI.g, DR_HI.b, ab * 0.42))
+					draw_circle(to_b, wb * 0.76, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, ab * 0.88))
+					draw_circle(pos, wb * 1.95, Color(DR_HI.r, DR_HI.g, DR_HI.b, ab * 0.34))
+					draw_circle(pos, wb * 0.92, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, ab * 0.90))
+					draw_line(pos - perpb * wb * 2.5, pos + perpb * wb * 2.5, Color(0.165, 0.043, 0.047, ab * 0.72), wb * 0.95, false)
+					draw_line(pos - perpb * wb * 2.3, pos + perpb * wb * 2.3, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, ab * 0.92), wb * 0.44, false)
+			elif k == K_DRAGON_RING:
+				var ar: float = clampf(_life[i] / _lmax[i] * 1.25, 0.0, 1.0)
+				var rxr: float = rad * (0.62 + 0.62 * t)
+				var ryr: float = rxr * 0.36
+				var angp: float = _ang[i] + PI * 0.5
+				var car: float = cos(angp)
+				var sar: float = sin(angp)
+				var qr: int = 0
+				while qr < 17:
+					var aar: float = TAU * float(qr % 16) / 16.0 + time * 1.4
+					var lxr: float = cos(aar) * rxr
+					var lyr: float = sin(aar) * ryr
+					_dr_ov[qr] = pos + Vector2(lxr * car - lyr * sar, lxr * sar + lyr * car)
+					qr += 1
+				draw_polyline(_dr_ov, Color(0.165, 0.043, 0.047, ar * 0.86), 11.5 * (1.0 - t * 0.30), false)
+				draw_polyline(_dr_ov, Color(DR_BODY.r, DR_BODY.g, DR_BODY.b, ar * 0.94), 7.4 * (1.0 - t * 0.30), false)
+				draw_polyline(_dr_ov, Color(DR_HI.r, DR_HI.g, DR_HI.b, ar * 0.95), 4.2 * (1.0 - t * 0.30), false)
+				draw_polyline(_dr_ov, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, ar * 0.96), 2.0 * (1.0 - t * 0.25), false)
+			elif k == K_DRAGON_TETHER:
+				var at: float = clampf(_life[i] / _lmax[i] * 1.25, 0.0, 1.0)
+				var dt: Vector2 = _pos2[i] - pos
+				var lt: float = dt.length()
+				if lt > 1.0:
+					var ndt: Vector2 = dt / lt
+					var pt: Vector2 = Vector2(-ndt.y, ndt.x)
+					var ampt: float = (16.0 + rad * 0.45) * minf(1.0, lt / 150.0 + 0.30)
+					var strand: int = 0
+					while strand < 3:
+						var phase_t: float = float(strand) * TAU / 3.0 + time * 7.5
+						var qt: int = 0
+						while qt <= 14:
+							var ft: float = float(qt) / 14.0
+							var envt: float = sin(ft * PI)
+							var wavet: float = sin(ft * PI * 3.2 - time * 8.0 + phase_t) * ampt * envt
+							_dr_pts[qt] = pos + ndt * (lt * ft) + pt * wavet
+							qt += 1
+						_dr_pts[15] = _dr_pts[14]
+						draw_polyline(_dr_pts, Color(0.165, 0.043, 0.047, at * 0.72), rad + 5.5, false)
+						draw_polyline(_dr_pts, Color(DR_BODY.r, DR_BODY.g, DR_BODY.b, at * 0.92), rad + 2.8, false)
+						draw_polyline(_dr_pts, Color(DR_HI.r, DR_HI.g, DR_HI.b, at * 0.95), maxf(1.6, rad * 0.60), false)
+						strand += 1
+					var pulse_t: float = 0.7 + 0.3 * sin(time * 10.0)
+					draw_circle(_pos2[i], 12.0 * pulse_t, Color(0.165, 0.043, 0.047, at * 0.72))
+					draw_circle(_pos2[i], 8.5 * pulse_t, Color(DR_HI.r, DR_HI.g, DR_HI.b, at * 0.88))
+					draw_circle(_pos2[i], 4.0 * pulse_t, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, at * 0.95))
+					draw_arc(_pos2[i], 19.0 + 4.0 * sin(time * 9.0), 0.0, TAU, 12, Color(DR_HI.r, DR_HI.g, DR_HI.b, at * 0.75), 2.6, false)
+			elif k == K_DRAGON_DISC:
+				var ad: float = clampf(_life[i] / _lmax[i] * 1.4, 0.0, 1.0)
+				var tilt: float = _ang[i] + sin(time * 6.0) * 0.16
+				var ctd: float = cos(tilt)
+				var std: float = sin(tilt)
+				var layd: int = 0
+				while layd < 3:
+					var rrd: float = rad * (1.10 if layd == 0 else (0.86 if layd == 1 else 0.48))
+					var ryd: float = rrd * 0.42
+					var qd: int = 0
+					while qd < 16:
+						var aad: float = TAU * float(qd) / 16.0 + (time * 3.4 if layd == 2 else time * 1.2)
+						var lxd: float = cos(aad) * rrd
+						var lyd: float = sin(aad) * ryd
+						_dr_fill[qd] = pos + Vector2(lxd * ctd - lyd * std, lxd * std + lyd * ctd)
+						qd += 1
+					if layd == 0:
+						draw_colored_polygon(_dr_fill, Color(0.165, 0.043, 0.047, ad * 0.90))
+					elif layd == 1:
+						draw_colored_polygon(_dr_fill, Color(col.r, col.g * 0.78, col.b * 0.62, ad * 0.94))
+					else:
+						draw_colored_polygon(_dr_fill, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, ad * 0.96))
+					layd += 1
+				draw_arc(pos, rad * (0.95 + 0.18 * sin(time * 10.0)), time * 2.4, time * 2.4 + PI * 1.25, 12, Color(DR_HI.r, DR_HI.g, DR_HI.b, ad * 0.80), 3.0, false)
+				draw_arc(pos, rad * 0.66, -time * 3.1, -time * 3.1 + PI * 1.05, 12, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, ad * 0.78), 2.2, false)
+			elif k == K_DRAGON_METEOR:
+				var am: float = clampf(_life[i] / _lmax[i] * 1.5, 0.0, 1.0)
+				var dirm: Vector2 = _vel[i].normalized()
+				if dirm.length() < 0.5:
+					dirm = Vector2(0.707, 0.707)
+				var perpm: Vector2 = Vector2(-dirm.y, dirm.x)
+				var tailm: float = rad * 4.6 * (0.55 + 0.45 * am)
+				var tail_pt: Vector2 = pos - dirm * tailm
+				draw_line(tail_pt, pos, Color(0.165, 0.043, 0.047, am * 0.60), rad * 1.62, false)
+				draw_line(tail_pt, pos, Color(DR_BODY.r, DR_BODY.g, DR_BODY.b, am * 0.90), rad * 1.14, false)
+				draw_line(tail_pt + dirm * tailm * 0.25, pos, Color(DR_HI.r, DR_HI.g, DR_HI.b, am * 0.94), rad * 0.70, false)
+				draw_line(tail_pt + dirm * tailm * 0.55, pos, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, am * 0.95), rad * 0.34, false)
+				var ti_m: int = 0
+				while ti_m < 2:
+					var sgn_m: float = 1.0 if ti_m == 0 else -1.0
+					_tri_pts[0] = pos - dirm * rad * 0.2 + perpm * (sgn_m * rad * 0.35)
+					_tri_pts[1] = pos - dirm * rad * (1.85 + 0.5 * float(ti_m)) + perpm * (sgn_m * rad * 1.15)
+					_tri_pts[2] = pos - dirm * rad * 0.2 - perpm * (sgn_m * rad * 0.2)
+					draw_colored_polygon(_tri_pts, Color(DR_HI.r, DR_HI.g, DR_HI.b, am * 0.72))
+					ti_m += 1
+				draw_circle(pos, rad * 1.24, Color(0.165, 0.043, 0.047, am * 0.90))
+				draw_circle(pos, rad, Color(DR_BODY.r, DR_BODY.g, DR_BODY.b, am * 0.96))
+				draw_circle(pos, rad * 0.58, Color(DR_HI.r, DR_HI.g, DR_HI.b, am * 0.96))
+				draw_circle(pos, rad * 0.28, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, am * 0.98))
+			elif k == K_DRAGON_LIGHTNING:
+				_draw_dragon_lightning_shape(pos, _aux[i], rad, col, 1.0 - t, t, _seed[i])
+			elif k == K_DRAGON_CLAW:
+				var ac: float = clampf((1.0 - t) * 1.22, 0.0, 1.0)
+				var sv: int = int(round(_style[i]))
+				var hybrid_c: bool = sv >= 5
+				var idx_c: int = (sv - 5) if hybrid_c else sv
+				var total_c: int = 5 if hybrid_c else 4
+				var is_final_c: bool = idx_c >= total_c - 1
+				var side_v: Vector2 = Vector2(-sin(_ang[i]), cos(_ang[i]))
+				var arc_c: float = (1.36 if is_final_c else 1.02) + float(idx_c) * 0.035
+				var thick_c: float = rad * ((0.105 if hybrid_c else 0.082) * (1.24 if is_final_c else 1.0))
+				var kk: int = 0
+				while kk < 3:
+					var off_c: float = float(kk) - 1.0
+					var cpos: Vector2 = pos + side_v * (off_c * rad * 0.235)
+					var aang_c: float = _ang[i] + off_c * 0.13
+					_draw_dragon_crescent(cpos, aang_c, rad * (1.0 - absf(off_c) * 0.13), arc_c, thick_c, ac, t, col)
+					kk += 1
+				if is_final_c:
+					draw_arc(pos, rad * (0.62 + 0.30 * t), _ang[i] - 0.82, _ang[i] + 0.82, 12, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, ac * 0.72), 3.0, false)
+			elif k == K_DRAGON_SLASH:
+				var asl: float = clampf((1.0 - t) * 1.24, 0.0, 1.0)
+				_draw_dragon_crescent(pos, _ang[i], rad, 1.12, _aux[i], asl, t, col)
+				draw_arc(pos, rad * (0.66 + 0.30 * t), _ang[i] - 0.55, _ang[i] + 0.55, 10, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, asl * 0.78), 2.4, false)
+			elif k == K_DRAGON_STAR:
+				var ast: float = clampf(_life[i] / _lmax[i], 0.0, 1.0)
+				var rr_s: float = rad * (0.55 + 0.75 * ast)
+				var rot_s: float = _ang[i] + time * 3.2
+				var cas: float = cos(rot_s)
+				var sas: float = sin(rot_s)
+				var lays: int = 0
+				while lays < 3:
+					var rmul: float = 1.45 if lays == 0 else (1.0 if lays == 1 else 0.50)
+					var r0: float = rr_s * rmul
+					var r_in_s: float = r0 * 0.30
+					var r1: float = r0 * 0.72
+					var r_in_h: float = r1 * 0.26
+					# Вертикальная ось звезды.
+					_quad_pts[0] = pos + Vector2(0.0, -r0 * 1.35)
+					_quad_pts[1] = pos + Vector2(r_in_s, 0.0)
+					_quad_pts[2] = pos + Vector2(0.0, r0 * 0.65)
+					_quad_pts[3] = pos + Vector2(-r_in_s, 0.0)
+					var qs: int = 0
+					while qs < 4:
+						var pq: Vector2 = _quad_pts[qs] - pos
+						_quad_pts[qs] = pos + Vector2(pq.x * cas - pq.y * sas, pq.x * sas + pq.y * cas)
+						qs += 1
+					if lays == 0:
+						draw_colored_polygon(_quad_pts, Color(0.165, 0.043, 0.047, ast * 0.86))
+					elif lays == 1:
+						draw_colored_polygon(_quad_pts, Color(DR_HI.r, DR_HI.g, DR_HI.b, ast * 0.94))
+					else:
+						draw_colored_polygon(_quad_pts, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, ast * 0.96))
+					# Горизонтальная ось звезды.
+					_quad_pts[0] = pos + Vector2(r1 * 1.25, 0.0)
+					_quad_pts[1] = pos + Vector2(0.0, r_in_h)
+					_quad_pts[2] = pos + Vector2(-r1 * 1.25, 0.0)
+					_quad_pts[3] = pos + Vector2(0.0, -r_in_h)
+					qs = 0
+					while qs < 4:
+						var pq2: Vector2 = _quad_pts[qs] - pos
+						_quad_pts[qs] = pos + Vector2(pq2.x * cas - pq2.y * sas, pq2.x * sas + pq2.y * cas)
+						qs += 1
+					if lays == 0:
+						draw_colored_polygon(_quad_pts, Color(0.165, 0.043, 0.047, ast * 0.82))
+					elif lays == 1:
+						draw_colored_polygon(_quad_pts, Color(DR_HI.r, DR_HI.g, DR_HI.b, ast * 0.92))
+					else:
+						draw_colored_polygon(_quad_pts, Color(1.0, 0.96, 0.68, ast * 0.96))
+					lays += 1
+				draw_circle(pos, rr_s * 0.20, Color(1.0, 0.98, 0.82, ast * 0.92))
 			i += 1
 	if _num_active > 0:
 		var fnt: Font = _font if _font != null else ThemeDB.fallback_font
