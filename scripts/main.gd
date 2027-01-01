@@ -161,6 +161,8 @@ func _ready() -> void:
 	net.setup(self)
 	if saved.get("net", {}) is Dictionary:
 		net.apply_save_dict(saved.get("net", {}) as Dictionary)
+	if _apply_ghastly_grant():
+		save_game()
 	_pal_cache = WorldData.palette()
 	_pickup_sb = StyleBoxFlat.new()
 	_pickup_sb.bg_color = _pal_cache["card"] as Color
@@ -304,6 +306,86 @@ func _restore_extra(data: Dictionary) -> void:
 			player.active_quest = active_quest_island
 
 
+func _is_ghastly_account() -> bool:
+	if accounts == null or not accounts.is_logged_in():
+		return false
+	return AccountManager.clean_username(accounts.active_username()) == "ghastly"
+
+
+## Полный набор для аккаунта ghastly: все плоды, все мечи, все техники и лодки,
+## максимальное мастерство (все навыки открыты). Идемпотентно; обычные аккаунты не трогает.
+func _apply_ghastly_grant() -> bool:
+	if player == null or not _is_ghastly_account():
+		return false
+	var changed: bool = false
+	var fruit_defs: Dictionary = FruitData.fruits()
+	var fruit_ids: Array[String] = []
+	for fk in fruit_defs.keys():
+		fruit_ids.append(String(fk))
+	fruit_ids.sort()
+	# Съеденный плод: сохраняем текущий, а если пусто — сразу Дракон (Восток).
+	if player.eaten_fruit_id == "" or not fruit_defs.has(player.eaten_fruit_id):
+		var pick_fruit: String = Player.DRAGON_ID if fruit_defs.has(Player.DRAGON_ID) else (fruit_ids[0] if not fruit_ids.is_empty() else "")
+		if pick_fruit != "":
+			player.set_current_fruit(pick_fruit)
+			changed = true
+	var possessed: Dictionary = {}
+	if player.eaten_fruit_id != "":
+		possessed[player.eaten_fruit_id] = true
+	if player.held_fruit_id != "":
+		possessed[player.held_fruit_id] = true
+	for inv_fid in player.fruit_inventory:
+		var inv_s: String = String(inv_fid)
+		if inv_s != "":
+			possessed[inv_s] = true
+	for fid in fruit_ids:
+		if possessed.has(fid):
+			continue
+		if player.held_fruit_id == "":
+			player.held_fruit_id = fid
+		else:
+			player.fruit_inventory.append(fid)
+		possessed[fid] = true
+		changed = true
+	# Мастерство всех плодов выше максимального порога (70 у Дракона).
+	for fid in fruit_ids:
+		if player.get_fruit_mastery(fid) < 70.0:
+			player.fruit_mastery[fid] = 70.0
+			changed = true
+	# Все мечи и максимальное мастерство мечей (100).
+	var sword_ids: Array[String] = []
+	for sk in SwordData.swords().keys():
+		sword_ids.append(String(sk))
+	sword_ids.sort()
+	for sid in sword_ids:
+		if not player.owned_swords.has(sid):
+			player.owned_swords.append(sid)
+			changed = true
+	if player.equipped_sword == "" and not sword_ids.is_empty():
+		var eq_pick: String = "spirit_blade" if sword_ids.has("spirit_blade") else String(sword_ids[0])
+		player.equipped_sword = eq_pick
+		changed = true
+	if player.sword_mastery < 100.0:
+		player.sword_mastery = 100.0
+		changed = true
+	# Все техники и все лодки.
+	for tech in ["air_jump", "aura", "instinct"]:
+		if not bool(player.techniques.get(tech, false)):
+			player.techniques[tech] = true
+			changed = true
+	for boat_info in Boat.all_types():
+		var boat_id: String = String(boat_info.get("id", ""))
+		if boat_id != "" and not player.owned_boats.has(boat_id):
+			player.owned_boats.append(boat_id)
+			changed = true
+	if player.weapon_level < 10:
+		player.weapon_level = 10
+		changed = true
+	if player != null and is_instance_valid(player):
+		player.queue_redraw()
+	return changed
+
+
 ## Отложенное сохранение: серия кастов/атак/посадок не пишет диск на каждом действии.
 ## Таймер сбрасывается на каждый запрос — диск пишется один раз после затишья.
 func request_save() -> void:
@@ -422,6 +504,8 @@ func _reset_player_for_account(saved: Dictionary) -> void:
 		fx.spawn_ring(player.global_position, player.hero_accent_color(), 150.0, 0.5)
 	# Игра начинается после выбора фракции; finish_loading() поставит game_started = true.
 	game_started = false
+	if _apply_ghastly_grant():
+		save_game()
 
 
 func on_account_authenticated() -> void:
@@ -1377,6 +1461,10 @@ func dialogue_options() -> Array[Dictionary]:
 				var off0: Dictionary = offers[0]
 				var lvl_txt: String = "Lv.%d" % int(off0.get("level", 1))
 				out.append({"id": "quest", "label": "Квест (%s): %s" % [lvl_txt, String(off0.get("title", "Квест"))]})
+			else:
+				var isl_d: Dictionary = WorldData.island_by_id(dialogue_island)
+				var need_d: int = maxi(1, int(isl_d.get("level_min", 1)))
+				out.append({"id": "quest", "label": "Квесты · откроются на Lv.%d" % need_d})
 	return out
 
 
@@ -1602,6 +1690,11 @@ func quest_offers(island_id: String) -> Array[Dictionary]:
 	var island: Dictionary = WorldData.island_by_id(island_id)
 	if island.is_empty():
 		return out
+	# Доступность квестов привязана к минимальному уровню острова (например, остров
+	# с 30 уровня открывает задания сразу на 30), а не к максимальному уровню врагов.
+	var need_lv: int = maxi(1, int(island.get("level_min", 1)))
+	if player != null and player.level < need_lv:
+		return out
 	var all_offers: Array[Dictionary] = WorldData.quest_offers(island)
 	for off in all_offers:
 		var kinds: Array = off.get("target_kinds", []) as Array
@@ -1613,10 +1706,11 @@ func quest_offers(island_id: String) -> Array[Dictionary]:
 					break
 			if not hostile_any:
 				continue
-			# Квесты подбираются по уровню игрока.
-			if int(off.get("level", 1)) > player.level + 2:
-				continue
 		out.append(off)
+	# Страховка: у квестодателя всегда есть хотя бы одно задание.
+	if out.is_empty():
+		for off2 in all_offers:
+			out.append(off2)
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.get("level", 1)) < int(b.get("level", 1)))
 	return out
 
