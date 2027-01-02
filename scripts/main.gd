@@ -3529,8 +3529,8 @@ func _cast_dragon_skill(kind: String, origin: Vector2, dir: Vector2, caster: Pla
 					fx.spawn_dragon_beam(origin + Vector2(0.0, 44.0), origin + Vector2(0.0, -440.0 if is_east else -310.0), 28.0 if is_east else 18.0, 0.46)
 					fx.spawn_dragon_portal(origin + Vector2(0.0, -282.0), 168.0 if is_east else 96.0, 1.20 if is_east else 0.82)
 					fx.spawn_dragon_wings(origin + Vector2(0.0, -18.0), dir, 102.0 if is_east else 76.0, 0.64 if is_east else 0.46)
-					fx.spawn_dragon_ring(origin, DRAGON_COL_CORE, 152.0 if is_east else 112.0, 0.48)
-					fx.spawn_dragon_ring(origin + Vector2(0.0, -46.0), DRAGON_COL_HI, 118.0, 0.42)
+					fx.spawn_ring(origin, DRAGON_COL_CORE, 152.0 if is_east else 112.0, 0.48)
+					fx.spawn_ring(origin + Vector2(0.0, -46.0), DRAGON_COL_HI, 118.0, 0.42)
 					var ring_n: int = 3 if is_east else 2
 					var ri: int = 0
 					while ri < ring_n:
