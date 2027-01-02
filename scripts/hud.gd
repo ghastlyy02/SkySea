@@ -375,6 +375,12 @@ func is_modal_open() -> bool:
 	return modal_kind != ""
 
 
+## Короткая вспышка на весь экран (финал C East) — рисуется лёгким слоем Overlay.
+func screen_flash(color: Color = Color(1.0, 1.0, 1.0, 1.0), duration: float = 0.3) -> void:
+	if _overlay != null:
+		_overlay.start_flash(color, duration)
+
+
 func toast(text: String) -> void:
 	if text == "":
 		return

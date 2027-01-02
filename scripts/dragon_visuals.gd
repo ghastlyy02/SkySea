@@ -59,6 +59,13 @@ var _tuft_out: PackedVector2Array = PackedVector2Array()
 var _tuft_core: PackedVector2Array = PackedVector2Array()
 var _wing_buf: PackedVector2Array = PackedVector2Array()
 var _wing_core: PackedVector2Array = PackedVector2Array()
+# --- Посегментные квады тела: miter-вершины и буферы без аллокаций ---
+var _seg_up: PackedVector2Array = PackedVector2Array()
+var _miter: PackedVector2Array = PackedVector2Array()
+var _la: PackedVector2Array = PackedVector2Array()
+var _lb: PackedVector2Array = PackedVector2Array()
+var _quad_buf: PackedVector2Array = PackedVector2Array()
+var _tri_buf: PackedVector2Array = PackedVector2Array()
 
 
 func _init() -> void:
@@ -98,6 +105,12 @@ func _init() -> void:
 	_tuft_core.resize(6)
 	_wing_buf.resize(8)
 	_wing_core.resize(6)
+	_seg_up.resize(NODE_COUNT)
+	_miter.resize(NODE_COUNT)
+	_la.resize(NODE_COUNT)
+	_lb.resize(NODE_COUNT)
+	_quad_buf.resize(4)
+	_tri_buf.resize(3)
 
 
 func reset_spine(head_world: Vector2, dir: Vector2, keep_facing: int = 0) -> void:
@@ -169,71 +182,63 @@ func update(delta: float, head_world: Vector2, desired_dir: Vector2, moving: boo
 
 
 ## Отрисовка полного восточного дракона в локальных координатах Player (offset = -global_position).
+## Тело собирается из отдельных выпуклых квадов на каждый сегмент: соседние сегменты
+## делят общие miter-вершины, поэтому при изгибе, петле или перевороте facing
+## длинные самопересекающиеся полигоны не ломают триангуляцию и части тела не пропадают.
 func draw_east(canvas: CanvasItem, offset: Vector2, t: float) -> void:
 	if not initialized:
 		return
-	# 1) Направления и векторы «спины» up = (uy*facing, -ux*facing).
+	# 1) Направления сегментов (к голове) и «спина» up = (uy*facing, -ux*facing).
+	var s: int = 0
+	while s < NODE_COUNT - 1:
+		var da: Vector2 = nodes[s] - nodes[s + 1]
+		if da.length_squared() > 0.0004:
+			da = da.normalized()
+			_seg_up[s] = Vector2(da.y * float(facing), -da.x * float(facing))
+		else:
+			_seg_up[s] = Vector2(0.0, -1.0)
+		s += 1
+	# 2) Сглаженные miter-векторы в узлах (общие для соседних сегментов).
 	var i: int = 0
 	while i < NODE_COUNT:
-		var fx: float = 0.0
-		var fy: float = -1.0
-		if i == 0:
-			var d0: Vector2 = nodes[0] - nodes[1]
-			if d0.length_squared() > 0.0004:
-				d0 = d0.normalized()
-				fx = d0.x
-				fy = d0.y
-		else:
-			var di: Vector2 = nodes[i - 1] - nodes[i]
-			if di.length_squared() > 0.0004:
-				di = di.normalized()
-				fx = di.x
-				fy = di.y
-		var up_i: Vector2 = Vector2(fy * float(facing), -fx * float(facing))
-		node_up[i] = up_i
+		var ref: Vector2 = _seg_up[0]
+		var m: Vector2 = ref
+		if i == NODE_COUNT - 1:
+			ref = _seg_up[NODE_COUNT - 2]
+			m = ref
+		elif i > 0:
+			ref = _seg_up[i - 1]
+			m = _seg_up[i - 1] + _seg_up[i]
+			if m.length_squared() < 0.0004:
+				m = ref
+		if m.length_squared() < 0.0004:
+			m = Vector2(0.0, -1.0)
+		m = m.normalized()
+		node_up[i] = m
+		var dp: float = maxf(0.58, m.dot(ref))
+		_miter[i] = m * minf(1.65, 1.0 / dp)
 		var p: Vector2 = nodes[i] + offset
 		var hw: float = half_width[i]
-		_back_pts[i] = p + up_i * (hw + 2.8)
-		_belly_pts[i] = p - up_i * (hw + 2.8)
-		_belly_line[i] = p - up_i * (hw * 0.62)
-		i += 1
-	# 2) Замкнутые буферы: контур, тело, блик спины и огненная лента брюха.
-	i = 0
-	while i < NODE_COUNT:
-		_body_pts[i] = _back_pts[i] - node_up[i] * 2.8
-		_body_pts[NODE_COUNT + i] = _belly_pts[NODE_COUNT - 1 - i] + node_up[NODE_COUNT - 1 - i] * 2.8
-		_out_pts[i] = _back_pts[i]
-		_out_pts[NODE_COUNT + i] = _belly_pts[NODE_COUNT - 1 - i]
-		i += 1
-	# Блик вдоль спины (от головы к хвосту) и лента брюха (обратно к голове).
-	i = 0
-	while i < NODE_COUNT:
-		var idx_c: int = NODE_COUNT - 1 - i
-		var pi: Vector2 = nodes[i] + offset
-		var up2: Vector2 = node_up[i]
-		_core_pts[i] = pi + up2 * (half_width[i] * 0.90)
-		_belly_band[i] = pi - up2 * (half_width[i] * 0.46)
-		var pj: Vector2 = nodes[idx_c] + offset
-		var up3: Vector2 = node_up[idx_c]
-		_core_pts[NODE_COUNT + i] = pj + up3 * (half_width[idx_c] * 0.56)
-		_belly_band[NODE_COUNT + i] = _body_pts[NODE_COUNT + i]
+		_back_pts[i] = p + _miter[i] * hw
+		_belly_pts[i] = p - _miter[i] * hw
+		_belly_line[i] = p - _miter[i] * (hw * 0.62)
 		i += 1
 	# 3) Дальняя пара лап (под телом).
 	_draw_leg(canvas, offset, 2, 0.55, COL_OUTLINE, COL_BODY_DARK, false)
 	_draw_leg(canvas, offset, 5, 0.50, COL_OUTLINE, COL_BODY_DARK, false)
 	# 4) Слои тела: тёмный контур -> бирюзовое тело -> светлый блик спины -> пламя брюха.
-	canvas.draw_colored_polygon(_out_pts, COL_OUTLINE)
-	canvas.draw_colored_polygon(_body_pts, COL_BODY)
-	canvas.draw_colored_polygon(_core_pts, COL_BODY_HI)
-	canvas.draw_colored_polygon(_belly_band, COL_BELLY)
+	_draw_band(canvas, offset, 1.0, -1.0, 2.8, COL_OUTLINE)
+	_draw_band(canvas, offset, 1.0, -1.0, 0.0, COL_BODY)
+	_draw_band(canvas, offset, 0.90, 0.54, 0.0, COL_BODY_HI)
+	_draw_band(canvas, offset, -0.46, -1.0, 0.0, COL_BELLY)
 	# 5) Раскалённая линия и рёбра брюха.
 	canvas.draw_polyline(_belly_line, COL_CORE, 2.8, false)
 	var rib: int = 2
 	while rib < NODE_COUNT - 1:
 		var pr: Vector2 = nodes[rib] + offset
-		var upr: Vector2 = node_up[rib]
+		var upr: Vector2 = _miter[rib]
 		var hwr: float = half_width[rib]
-		canvas.draw_line(pr - upr * (hwr * 0.34), pr - upr * (hwr * 0.92), COL_BODY_DARK, 1.8, false)
+		canvas.draw_line(pr - upr * (hwr * 0.34), pr - upr * (hwr * 0.95), COL_BODY_DARK, 1.8, false)
 		rib += 2
 	# 6) Фиолетовый плавник-акцент на плече.
 	i = 2
@@ -249,10 +254,8 @@ func draw_east(canvas: CanvasItem, offset: Vector2, t: float) -> void:
 	_fin_pts[2] = pf + pfu * (half_width[i] + 11.0) - pfd * 25.0
 	_fin_pts[3] = pf + pfu * (half_width[i] * 0.70) - pfd * 15.0
 	canvas.draw_colored_polygon(_fin_pts, COL_ACCENT)
-	# 7) Пилообразный тёмно-синий спинной гребень с золотой кромкой.
-	_build_crest(offset)
-	canvas.draw_colored_polygon(_crest_pts, COL_DORSAL)
-	canvas.draw_polyline(_crest_base, COL_CORE, 2.4, false)
+	# 7) Пилообразный тёмно-синий спинной гребень отдельными треугольниками.
+	_build_crest(canvas)
 	# 8) Ближняя пара лап (поверх тела).
 	_draw_leg(canvas, offset, 3, 0.95, COL_OUTLINE, COL_BODY_HI, true)
 	_draw_leg(canvas, offset, 6, 0.90, COL_OUTLINE, COL_BODY_HI, true)
@@ -262,34 +265,55 @@ func draw_east(canvas: CanvasItem, offset: Vector2, t: float) -> void:
 	_draw_head(canvas, offset, t)
 
 
-func _build_crest(offset: Vector2) -> void:
+## Заливка полосы тела по сегментам: top_k/bot_k — доли полуширины вдоль miter
+## (положительные — спина, отрицательные — брюхо), pad — запас контура.
+func _draw_band(canvas: CanvasItem, offset: Vector2, top_k: float, bot_k: float, pad: float, col: Color) -> void:
+	var i: int = 0
+	while i < NODE_COUNT:
+		var p: Vector2 = nodes[i] + offset
+		var m: Vector2 = _miter[i]
+		var hw: float = half_width[i]
+		_la[i] = p + m * (top_k * hw + pad)
+		_lb[i] = p + m * (bot_k * hw - pad)
+		i += 1
+	i = 0
+	while i < NODE_COUNT - 1:
+		_quad_buf[0] = _la[i]
+		_quad_buf[1] = _la[i + 1]
+		_quad_buf[2] = _lb[i + 1]
+		_quad_buf[3] = _lb[i]
+		canvas.draw_colored_polygon(_quad_buf, col)
+		i += 1
+
+
+func _build_crest(canvas: CanvasItem) -> void:
 	# Верхняя кромка гребня: 13 опорных точек спины от шеи к хвосту.
 	var k: int = 0
 	var idx: int = 1
 	while idx <= 13:
-		_crest_base[k] = _body_pts[idx]
+		_crest_base[k] = _back_pts[idx]
 		k += 1
 		idx += 1
-	# Зигзаг: сначала базовая линия вперёд, затем зубья обратно.
-	k = 0
-	while k < 13:
-		_crest_pts[k] = _crest_base[k]
-		k += 1
-	var z: int = 0
+	# Каждый зуб — отдельный треугольник (никаких самопересекающихся «змей»).
 	var segi: int = 11
 	while segi >= 0:
 		var a: int = segi
 		var b: int = segi + 1
-		var midp: Vector2 = (_crest_base[a] + _crest_base[b]) * 0.5
-		var upm: Vector2 = (node_up[a + 1] + node_up[b + 1])
+		var pa: Vector2 = _crest_base[a]
+		var pb: Vector2 = _crest_base[b]
+		var midp: Vector2 = (pa + pb) * 0.5
+		var upm: Vector2 = node_up[a + 1] + node_up[b + 1]
 		if upm.length_squared() > 0.0004:
 			upm = upm.normalized()
 		else:
 			upm = Vector2(0.0, -1.0)
 		var h: float = 11.0 + 5.0 * sin(time * 5.0 + float(segi) * 0.9)
-		_crest_pts[13 + z] = midp + upm * h
+		_tri_buf[0] = pa
+		_tri_buf[1] = pb
+		_tri_buf[2] = midp + upm * h
+		canvas.draw_colored_polygon(_tri_buf, COL_DORSAL)
 		segi -= 1
-		z += 1
+	canvas.draw_polyline(_crest_base, COL_CORE, 2.4, false)
 
 
 func _draw_leg(canvas: CanvasItem, offset: Vector2, idx: int, phase: float, col_dark: Color, col_main: Color, near: bool) -> void:

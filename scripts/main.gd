@@ -5,15 +5,15 @@ extends Node2D
 
 const SAVE_PATH := "user://save.json"
 const AUTOSAVE_INTERVAL := 45.0
-const ENEMY_NEAR_DIST := 1100.0
-const ENEMY_ACTIVE_DIST := 1650.0
-const ENEMY_LOD_INTERVAL := 0.25
-const ISLAND_VISIBLE_DIST := 4600.0
-const ISLAND_FADE_FULL_DIST := 3600.0
-const ISLAND_HIDE_DIST := 4650.0
-const DECOR_ON_DIST := 1560.0
-const DECOR_OFF_DIST := 1600.0
-const SUMMON_SLEEP_DIST := 1600.0
+const ENEMY_NEAR_DIST := 920.0
+const ENEMY_ACTIVE_DIST := 1380.0
+const ENEMY_LOD_INTERVAL := 0.30
+const ISLAND_VISIBLE_DIST := 2400.0
+const ISLAND_FADE_FULL_DIST := 1850.0
+const ISLAND_HIDE_DIST := 2560.0
+const DECOR_ON_DIST := 1180.0
+const DECOR_OFF_DIST := 1260.0
+const SUMMON_SLEEP_DIST := 1260.0
 const ICE_BASE_COL := Color(0.839216, 0.956863, 1.0, 1.0)
 const ICE_CORE_COL := Color(0.956863, 0.988235, 1.0, 1.0)
 const ICE_CRACK_COL := Color(0.498039, 0.796078, 0.913725, 1.0)
@@ -3476,14 +3476,18 @@ func _cast_dragon_skill(kind: String, origin: Vector2, dir: Vector2, caster: Pla
 				shake_camera(0.14, 9.0)
 		"dragon_pincer":
 			if caster.is_dragon_east_form():
-				# East: плавная петля вперёд и довод в точку удара (без телепорта дракона),
-				# затем удар вниз с боковой ударной волной.
-				var slam_pos: Vector2 = _clamp_aim_point(origin, dir, aim_point, 250.0, 0.76)
-				caster.start_dragon_loop(origin, dir, 0.62, slam_pos)
-				dragon_fx.append({"t": 0.60, "type": "pincer_slam", "caster": caster, "pos": slam_pos, "dir": dir, "dmg": base_dmg * 2.35})
+				# East: огненный круговорот вокруг игрока, дракон раскручивается по орбите
+				# и поднимается, затем резко и плавно бьёт вниз огненным столбом.
+				var slam_pos: Vector2 = _clamp_aim_point(origin, dir, aim_point, 275.0, 0.76)
+				var loop_dur: float = 0.90
+				var loop_sign: float = 1.0 if dir.x >= 0.0 else -1.0
+				caster.start_dragon_loop(origin, dir, loop_dur, slam_pos)
+				dragon_fx.append({"t": 0.34, "type": "x_whirl", "pos": origin, "dir": dir, "sign": -loop_sign})
+				dragon_fx.append({"t": loop_dur - 0.02, "type": "pincer_slam", "caster": caster, "pos": slam_pos, "dir": dir, "dmg": base_dmg * 2.40})
 				if fx != null:
-					fx.spawn_ring(origin, fcol, 105.0, 0.36)
-					fx.spawn_dragon_ring(slam_pos, dir.angle(), 92.0, 0.56)
+					fx.spawn_dragon_vortex(origin, 64.0, loop_dur + 0.04, DRAGON_COL_CORE, loop_sign)
+					fx.spawn_ring(origin, fcol, 104.0, 0.34)
+					fx.spawn_dragon_ring(slam_pos, dir.angle(), 92.0, 0.62)
 					fx.spawn_burst(origin, DRAGON_COL_HI, 6, 190.0, 4.0)
 				shake_camera(0.08, 4.0)
 			else:
@@ -3507,22 +3511,42 @@ func _cast_dragon_skill(kind: String, origin: Vector2, dir: Vector2, caster: Pla
 				_ignite_cone(origin, dir, 245.0, 0.92, 3.5, base_dmg * 0.17)
 				shake_camera(0.16, 10.0)
 		"dragon_downfall":
-			# Огненный диск уходит вверх за край, затем диагональные метеоры и финальный взрыв.
-			var dfocus: Vector2 = _clamp_aim_point(origin, dir, aim_point, 520.0, 0.68)
-			if fx != null:
-				fx.spawn_dragon_disc(dfocus + Vector2(0.0, -18.0), DRAGON_COL_HI, 42.0, 0.95)
-				fx.spawn_ring(dfocus, DRAGON_COL_CORE, 122.0, 0.42)
-				# Долгий телеграф зоны падения, пока диск уходит за верхний край.
-				fx.spawn_ring(dfocus, DRAGON_COL_HI, 208.0, 1.48)
-				fx.spawn_burst(dfocus, fcol, 8, 200.0, 4.0)
-			var mi: int = 0
-			while mi < 5:
-				var moff: Vector2 = Vector2((float(mi) - 2.0) * 46.0, (float(mi % 3) - 1.0) * 34.0) + Vector2(cos(float(mi) * 1.7), sin(float(mi) * 2.1)) * 34.0
-				var mside: float = -1.0 if mi % 2 == 0 else 1.0
-				dragon_fx.append({"t": 0.48 + float(mi) * 0.12, "type": "meteor_spawn", "pos": dfocus + moff, "dmg": base_dmg * 0.72, "side": mside})
-				mi += 1
-			dragon_fx.append({"t": 1.58, "type": "downfall_final", "pos": dfocus, "dmg": base_dmg * 1.95})
-			shake_camera(0.10, 4.0)
+			if caster.is_dragon_east_form():
+				# East: дракон тихонько кружит и поднимается вверх, вокруг по кругу
+				# вскипают золотые лучи и фиолетовые молнии; финал — фиолетовый
+				# искрящийся взрыв с экранной вспышкой.
+				var rise_dur: float = 2.35
+				caster.start_dragon_rise(origin, dir, rise_dur)
+				var boil_base: float = rng.randf_range(0.0, TAU)
+				var bi: int = 0
+				while bi < 9:
+					var ba: float = boil_base + TAU * float(bi) / 9.0
+					var bpos: Vector2 = origin + Vector2(cos(ba), sin(ba)) * 96.0
+					dragon_fx.append({"t": 0.22 + float(bi) * 0.155, "type": "c_boil", "pos": bpos, "dmg": base_dmg * 0.42, "idx": bi})
+					bi += 1
+				dragon_fx.append({"t": rise_dur - 0.10, "type": "c_final", "pos": origin, "caster": caster, "dmg": base_dmg * 2.20})
+				if fx != null:
+					fx.spawn_ring(origin, fcol, 112.0, 0.42)
+					fx.spawn_dragon_ring(origin, dir.angle(), 88.0, 0.46)
+					fx.spawn_burst(origin, DRAGON_COL_HI, 6, 180.0, 4.0)
+				shake_camera(0.08, 4.0)
+			else:
+				# Огненный диск уходит вверх за край, затем диагональные метеоры и финальный взрыв.
+				var dfocus: Vector2 = _clamp_aim_point(origin, dir, aim_point, 520.0, 0.68)
+				if fx != null:
+					fx.spawn_dragon_disc(dfocus + Vector2(0.0, -18.0), DRAGON_COL_HI, 42.0, 0.95)
+					fx.spawn_ring(dfocus, DRAGON_COL_CORE, 122.0, 0.42)
+					# Долгий телеграф зоны падения, пока диск уходит за верхний край.
+					fx.spawn_ring(dfocus, DRAGON_COL_HI, 208.0, 1.48)
+					fx.spawn_burst(dfocus, fcol, 8, 200.0, 4.0)
+				var mi: int = 0
+				while mi < 5:
+					var moff: Vector2 = Vector2((float(mi) - 2.0) * 46.0, (float(mi % 3) - 1.0) * 34.0) + Vector2(cos(float(mi) * 1.7), sin(float(mi) * 2.1)) * 34.0
+					var mside: float = -1.0 if mi % 2 == 0 else 1.0
+					dragon_fx.append({"t": 0.48 + float(mi) * 0.12, "type": "meteor_spawn", "pos": dfocus + moff, "dmg": base_dmg * 0.72, "side": mside})
+					mi += 1
+				dragon_fx.append({"t": 1.58, "type": "downfall_final", "pos": dfocus, "dmg": base_dmg * 1.95})
+				shake_camera(0.10, 4.0)
 		"dragon_evolution":
 			# Императивная эволюция V: восходящая трансформация раскрывает небесный портал,
 			# золотой столб и крылья; в East молнии запаздывают и уклонимы. Повторное V
@@ -3712,23 +3736,85 @@ func _fire_dragon_event(ev: Dictionary) -> void:
 	var pos: Vector2 = ev.get("pos", Vector2.ZERO) as Vector2
 	var dmg: float = float(ev.get("dmg", 0.0))
 	match et:
+		"x_whirl":
+			# Второй, более тугой вихрь в середине раскрутки дракона.
+			var wsign: float = float(ev.get("sign", 1.0))
+			if fx != null:
+				fx.spawn_dragon_vortex(pos, 42.0, 0.46, DRAGON_COL_HI, wsign)
+				fx.spawn_ring(pos, DRAGON_COL_CORE, 74.0, 0.30)
+				fx.spawn_burst(pos, DRAGON_COL_HI, 6, 210.0, 4.0)
 		"pincer_slam":
 			var caster: Player = ev.get("caster") as Player
 			if caster == null or not is_instance_valid(caster) or caster.dead:
 				return
-			# Позицию дракон уже плавно занял петлёй — телепорт не нужен.
+			# Позицию дракон уже плавно занял орбитой и сламом — телепорт не нужен.
 			var sdir: Vector2 = ev.get("dir", Vector2.RIGHT) as Vector2
 			if fx != null:
-				fx.spawn_dragon_crater(pos, 150.0)
-				fx.spawn_dragon_slash(pos, 0.0, 265.0, 26.0, 0.42, DRAGON_COL_HI)
-				fx.spawn_dragon_slash(pos, PI, 265.0, 26.0, 0.42, DRAGON_COL_HI)
-				fx.spawn_dragon_ring(pos, 0.0, 156.0, 0.42)
-				fx.spawn_shockwave(pos, DRAGON_COL_HI, 235.0, 0.44)
-				fx.spawn_dragon_claw(pos, sdir.angle(), 210.0, 9.0, DRAGON_COL_HI)
-				fx.spawn_burst(pos, DRAGON_COL_CORE, 8, 300.0, 4.6)
-			_hit_circle(pos, 178.0, dmg, "fire", 340.0, 0.0, 0.65, "fruit", true, false)
-			_ignite_circle(pos, 190.0, 4.0, dmg * 0.12)
-			shake_camera(0.24, 13.0)
+				fx.spawn_dragon_crater(pos, 165.0)
+				# Красно-оранжевый вертикальный столб пламени в точке удара.
+				fx.spawn_dragon_pillar(pos, DRAGON_COL_HI, 310.0, 46.0, 0.44)
+				fx.spawn_dragon_pillar(pos, DRAGON_COL_CORE, 230.0, 20.0, 0.34)
+				fx.spawn_dragon_slash(pos, 0.0, 285.0, 28.0, 0.44, DRAGON_COL_HI)
+				fx.spawn_dragon_slash(pos, PI, 285.0, 28.0, 0.44, DRAGON_COL_HI)
+				fx.spawn_dragon_ring(pos, 0.0, 172.0, 0.44)
+				fx.spawn_shockwave(pos, DRAGON_COL_HI, 255.0, 0.46)
+				fx.spawn_dragon_claw(pos, sdir.angle(), 225.0, 9.0, DRAGON_COL_HI)
+				fx.spawn_burst(pos, DRAGON_COL_CORE, 10, 330.0, 4.8)
+				# Дым и разлетающиеся золотые искры от удара о землю.
+				fx.spawn_burst(pos, Color("#4A3E46"), 6, 150.0, 6.0)
+				var st_i: int = 0
+				while st_i < 4:
+					var st_a: float = TAU * float(st_i) / 4.0 + 0.5
+					fx.spawn_dragon_star(pos + Vector2(cos(st_a), sin(st_a)) * 52.0, DRAGON_COL_CORE if st_i % 2 == 0 else DRAGON_COL_HI, 10.0 + float(st_i % 2) * 4.0, 0.46 + float(st_i) * 0.05)
+					st_i += 1
+			_hit_circle(pos, 188.0, dmg, "fire", 360.0, 0.0, 0.70, "fruit", true, false)
+			_ignite_circle(pos, 198.0, 4.0, dmg * 0.12)
+			shake_camera(0.26, 14.0)
+			hitstop(0.05)
+		"c_boil":
+			# Кипящая вспышка по кругу: золотой луч, фиолетовая молния, оранжевые кольца.
+			var bidx: int = int(ev.get("idx", 0))
+			if fx != null:
+				fx.spawn_dragon_pillar(pos, Color("#FFD86A"), 290.0 + float(bidx % 3) * 44.0, 9.0 + float(bidx % 2) * 4.0, 0.46)
+				fx.spawn_dragon_lightning(pos, 250.0 + float(bidx % 4) * 32.0, 6.0, 0.30, Color("#B78CFF"))
+				fx.spawn_ring(pos, Color("#FF8A32"), 88.0, 0.36)
+				fx.spawn_ring(pos, Color("#FFD86A"), 52.0, 0.30)
+				fx.spawn_spark(pos, Color("#C9A8FF"), 4.0, 0.34)
+				if bidx % 2 == 0:
+					fx.spawn_burst(pos, Color("#FF9E3A"), 5, 260.0, 4.0)
+				else:
+					fx.spawn_burst(pos, Color("#B78CFF"), 5, 240.0, 3.8)
+			_hit_circle(pos, 74.0, dmg, "fire", 160.0, 0.0, 0.25, "fruit", true, false)
+			_ignite_circle(pos, 80.0, 3.0, dmg * 0.16)
+			shake_camera(0.06, 4.5)
+		"c_final":
+			# Финал C East: фиолетово-белая вспышка на весь экран, звезда, осколки,
+			# облако, золотые искры и фиолетовые молнии-дуги.
+			if fx != null:
+				fx.spawn_dragon_purple_burst(pos, 228.0, 0.95)
+				fx.spawn_dragon_crater(pos, 185.0)
+				fx.spawn_ring(pos, Color("#B78CFF"), 248.0, 0.62)
+				fx.spawn_ring(pos, Color("#FFFFFF"), 172.0, 0.48)
+				fx.spawn_shockwave(pos, Color("#8A5CFF"), 292.0, 0.56)
+				var li: int = 0
+				while li < 5:
+					var la: float = TAU * float(li) / 5.0 + rng.randf_range(-0.25, 0.25)
+					var lp: Vector2 = pos + Vector2(cos(la), sin(la) * 0.82) * rng.randf_range(84.0, 152.0)
+					fx.spawn_dragon_lightning(lp, 320.0 + rng.randf_range(0.0, 80.0), 9.0, 0.34, Color("#B78CFF"))
+					li += 1
+				fx.spawn_burst(pos, Color("#FFD86A"), 12, 360.0, 4.8)
+				var fsi: int = 0
+				while fsi < 8:
+					var fsa: float = TAU * float(fsi) / 8.0 + 0.2
+					var fsp: Vector2 = pos + Vector2(cos(fsa), sin(fsa)) * rng.randf_range(40.0, 132.0)
+					fx.spawn_dragon_star(fsp, Color("#FFE27A") if fsi % 2 == 0 else Color("#D0B8FF"), rng.randf_range(10.0, 16.0), rng.randf_range(0.55, 0.90))
+					fsi += 1
+			if hud != null:
+				hud.screen_flash(Color(0.76, 0.58, 1.0, 0.86), 0.34)
+			_hit_circle(pos, 235.0, dmg, "fire", 320.0, 0.0, 0.85, "fruit", true, false)
+			_ignite_circle(pos, 248.0, 5.0, dmg * 0.14)
+			shake_camera(0.36, 17.0)
+			hitstop(0.055)
 		"meteor_spawn":
 			var mside_e: float = float(ev.get("side", -1.0))
 			var mstart: Vector2 = pos + Vector2(mside_e * 540.0, -780.0)

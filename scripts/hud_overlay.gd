@@ -15,6 +15,17 @@ var _q_dist: int = -1
 var _q_isl: String = "~"
 var _q_quest: bool = false
 var _was_visible: bool = false
+var _flash_t: float = 0.0
+var _flash_dur: float = 0.0
+var _flash_col: Color = Color(1.0, 1.0, 1.0, 0.0)
+
+
+## Экранная вспышка (фиолетовый финал C East): плавно гаснет за duration секунд.
+func start_flash(color: Color, duration: float) -> void:
+	_flash_col = color
+	_flash_dur = maxf(0.05, duration)
+	_flash_t = _flash_dur
+	queue_redraw()
 
 
 func _ready() -> void:
@@ -39,6 +50,9 @@ func _ensure_style() -> void:
 func _process(delta: float) -> void:
 	if hud == null:
 		return
+	if _flash_t > 0.0:
+		_flash_t = maxf(0.0, _flash_t - delta)
+		queue_redraw()
 	var g: SkySeaMain = hud.game
 	var vis: bool = g != null and g.game_started and hud.modal_kind == ""
 	if visible != vis:
@@ -122,6 +136,11 @@ func _draw() -> void:
 	_draw_compass(pal, g)
 	_draw_joystick(pal)
 	_draw_aim(g, pal)
+	if _flash_t > 0.0:
+		var fa: float = clampf(_flash_t / maxf(0.01, _flash_dur), 0.0, 1.0)
+		var fc: Color = _flash_col
+		fc.a *= fa * fa
+		draw_rect(Rect2(Vector2.ZERO, size), fc)
 
 
 func _draw_compass(pal: Dictionary, g: SkySeaMain) -> void:

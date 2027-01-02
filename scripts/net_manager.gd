@@ -237,22 +237,14 @@ func _process(delta: float) -> void:
 		var npos: Vector2 = cur.lerp(tgt, clampf(delta * 11.0, 0.0, 1.0))
 		rp["pos"] = npos
 		remote_players[key] = rp
-	# Плавная перерисовка: если рядом есть бодрствующие соперники — каждый кадр,
-	# чтобы интерполяция prev_pos -> pos шла в темпе экрана; иначе 15 Гц.
+	# Перерисовка слоя соперников: рядом с бодрствующими — 30 Гц (интерполяция
+	# prev_pos -> pos остаётся плавной), иначе 15 Гц. Раньше при близких
+	# соперниках слой перерисовывался каждый кадр (60+ Гц) даже без изменений.
 	var smooth_layer: bool = not online and _any_awake_rival_near()
+	var layer_rate: float = 30.0 if smooth_layer else float(SYNC_RATE)
 	_redraw_timer -= delta
-	if smooth_layer:
-		if _redraw_timer <= 0.0:
-			_redraw_timer = 1.0 / SYNC_RATE
-			if not rival_speech.is_empty():
-				for rkey in rival_speech.keys():
-					var spd: Dictionary = rival_speech[rkey] as Dictionary
-					if time >= float(spd.get("until", 0.0)):
-						rival_speech.erase(rkey)
-		if _layer_active():
-			queue_redraw()
-	elif _redraw_timer <= 0.0:
-		_redraw_timer = 1.0 / SYNC_RATE
+	if _redraw_timer <= 0.0:
+		_redraw_timer = 1.0 / layer_rate
 		if not rival_speech.is_empty():
 			for rkey in rival_speech.keys():
 				var spd: Dictionary = rival_speech[rkey] as Dictionary

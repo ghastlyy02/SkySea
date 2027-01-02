@@ -87,6 +87,28 @@ var dragon_loop_end: Vector2 = Vector2.ZERO
 var dragon_loop_time: float = 0.0
 var dragon_loop_duration: float = 0.6
 var dragon_loop_radius: float = 74.0
+# Визуальный подъём дракона над землёй (X-вихрь и C-подъём): тело рисуется выше,
+# тень под ним сжимается и бледнеет. Позиция игрока остаётся в плоскости земли.
+var dragon_lift: float = 0.0
+var dragon_loop_sign: float = 1.0
+var dragon_loop_turns: float = 2.0
+var dragon_loop_lift: float = 78.0
+var dragon_loop_orbit: float = 58.0
+var dragon_loop_exit: Vector2 = Vector2.ZERO
+var dragon_loop_prev: Vector2 = Vector2.ZERO
+var dragon_loop_prev_lift: float = 0.0
+# C East: медленный круговой подъём вокруг origin с плавным расширением радиуса,
+# затем сведение в центр и спуск.
+var dragon_rise_timer: float = 0.0
+var dragon_rise_time: float = 0.0
+var dragon_rise_duration: float = 2.2
+var dragon_rise_angle: float = 0.0
+var dragon_rise_center: Vector2 = Vector2.ZERO
+var dragon_rise_radius: float = 96.0
+var dragon_rise_lift: float = 118.0
+var dragon_rise_sign: float = 1.0
+var dragon_rise_prev: Vector2 = Vector2.ZERO
+var dragon_rise_prev_lift: float = 0.0
 var dragon_soar_timer: float = 0.0
 var dragon_soar_duration: float = 0.34
 var dragon_soar_dir: Vector2 = Vector2.RIGHT
@@ -499,6 +521,8 @@ func _force_dragon_base(with_fx: bool = true) -> void:
 	dragon_form = FORM_BASE
 	dragon_prev_form = FORM_BASE
 	dragon_loop_timer = 0.0
+	dragon_rise_timer = 0.0
+	dragon_lift = 0.0
 	dragon_soar_timer = 0.0
 	dragon_soar_east = false
 	attack_held = false
@@ -552,6 +576,8 @@ func _enter_dragon_form(form: int, from_form: int, origin: Vector2, d: Vector2, 
 	dragon_form = form
 	dragon_prev_form = from_form if spend_cost else FORM_BASE
 	dragon_loop_timer = 0.0
+	dragon_rise_timer = 0.0
+	dragon_lift = 0.0
 	dragon_soar_timer = 0.0
 	dragon_soar_east = false
 	attack_held = false
@@ -588,8 +614,9 @@ func _enter_dragon_form(form: int, from_form: int, origin: Vector2, d: Vector2, 
 	return form
 
 
-## Плавная петля X (East) без телепорта: круг вперёд от текущей позиции,
-## затем короткий довод в точку удара slam_pos.
+## X (East) «огненный вихрь»: дракон раскручивается из центра по орбите вокруг
+## origin (два оборота), одновременно поднимается вверх, затем резко и плавно
+## пикирует в точку удара slam_pos. Движение — 72% орбита, 28% слам.
 func start_dragon_loop(origin: Vector2, dir: Vector2, duration: float, slam_pos: Vector2 = Vector2.INF) -> void:
 	var d: Vector2 = dir
 	if d.length() < 0.05:
@@ -597,19 +624,57 @@ func start_dragon_loop(origin: Vector2, dir: Vector2, duration: float, slam_pos:
 	if d.length() < 0.05:
 		d = Vector2.RIGHT
 	d = d.normalized()
-	dragon_loop_start = global_position
+	dragon_loop_center = origin
+	dragon_loop_start = origin
 	dragon_loop_end = slam_pos if slam_pos != Vector2.INF else origin
-	dragon_loop_radius = 74.0
-	dragon_loop_center = dragon_loop_start + d * dragon_loop_radius
-	dragon_loop_angle = (dragon_loop_start - dragon_loop_center).angle()
+	dragon_loop_orbit = 58.0
+	dragon_loop_radius = dragon_loop_orbit
+	dragon_loop_turns = 2.0
+	dragon_loop_lift = 78.0
+	dragon_loop_sign = 1.0 if d.x >= 0.0 else -1.0
+	dragon_loop_angle = 0.0
+	dragon_loop_exit = dragon_loop_center + Vector2(cos(dragon_loop_angle + dragon_loop_sign * TAU * dragon_loop_turns), sin(dragon_loop_angle + dragon_loop_sign * TAU * dragon_loop_turns)) * dragon_loop_orbit
 	dragon_loop_time = 0.0
 	dragon_loop_duration = maxf(0.2, duration)
 	dragon_loop_timer = dragon_loop_duration
 	dragon_soar_timer = 0.0
 	dragon_soar_east = false
-	# В начале петли дракон уходит вверх по касательной, не меняя позицию скачком.
-	facing = Vector2(-sin(dragon_loop_angle), cos(dragon_loop_angle))
+	dragon_rise_timer = 0.0
+	dragon_lift = 0.0
+	dragon_loop_prev = global_position
+	dragon_loop_prev_lift = 0.0
+	_soar_trail_timer = 0.0
+	facing = d
 	invuln_timer = maxf(invuln_timer, dragon_loop_timer + 0.1)
+
+
+## C (East) «кипящий подъём»: дракон неторопливо кружит и поднимается вокруг
+## origin, расширяя орбиту, затем сходится к центру и опускается. 82% — подъём,
+## 18% — сведение в центр.
+func start_dragon_rise(origin: Vector2, dir: Vector2, duration: float) -> void:
+	var d: Vector2 = dir
+	if d.length() < 0.05:
+		d = facing
+	if d.length() < 0.05:
+		d = Vector2.RIGHT
+	d = d.normalized()
+	dragon_rise_center = origin
+	dragon_rise_duration = maxf(0.4, duration)
+	dragon_rise_timer = dragon_rise_duration
+	dragon_rise_time = 0.0
+	dragon_rise_radius = 96.0
+	dragon_rise_lift = 118.0
+	dragon_rise_sign = 1.0 if d.x >= 0.0 else -1.0
+	dragon_rise_angle = d.angle() + PI * 0.5 * dragon_rise_sign
+	dragon_loop_timer = 0.0
+	dragon_soar_timer = 0.0
+	dragon_soar_east = false
+	dragon_lift = 0.0
+	dragon_rise_prev = global_position
+	dragon_rise_prev_lift = 0.0
+	_soar_trail_timer = 0.0
+	facing = d
+	invuln_timer = maxf(invuln_timer, dragon_rise_duration + 0.15)
 
 
 func start_dragon_soar(start_pos: Vector2, end_pos: Vector2, duration: float, east: bool, dir: Vector2) -> void:
@@ -628,6 +693,8 @@ func start_dragon_soar(start_pos: Vector2, end_pos: Vector2, duration: float, ea
 	dragon_soar_prev = start_pos
 	_soar_trail_timer = 0.0
 	dragon_loop_timer = 0.0
+	dragon_rise_timer = 0.0
+	dragon_lift = 0.0
 	facing = d
 	invuln_timer = maxf(invuln_timer, dragon_soar_duration + 0.12)
 
@@ -640,7 +707,7 @@ func dragon_mouth_world() -> Vector2:
 			f = Vector2.RIGHT
 		f = f.normalized()
 		var head0: Vector2 = _dragon_vis.nodes[0]
-		return head0 + f * 22.0 + Vector2(0.0, 2.0)
+		return head0 + f * 22.0 + Vector2(0.0, 2.0 - dragon_lift)
 	return _dragon_head_base() + Vector2(0.0, -18.0)
 
 
@@ -672,6 +739,8 @@ func set_current_fruit(fruit_id: String) -> void:
 		_force_dragon_base(false)
 		fury = 0.0
 		dragon_loop_timer = 0.0
+		dragon_rise_timer = 0.0
+		dragon_lift = 0.0
 		dragon_soar_timer = 0.0
 	elif dragon_form != FORM_BASE:
 		_force_dragon_base(true)
@@ -843,6 +912,9 @@ func _physics_process(delta: float) -> void:
 	elif dragon_loop_timer > 0.0:
 		dragon_special = true
 		_process_dragon_loop(delta)
+	elif dragon_rise_timer > 0.0:
+		dragon_special = true
+		_process_dragon_rise(delta)
 	if not dragon_special:
 		if dash_timer > 0.0:
 			input_dir = dash_dir
@@ -881,7 +953,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		water_knockback = 0.0
 	# Удержание удара: в East — непрерывная струя пламени из пасти, в базе/гибриде — серия M1.
-	if current_fruit == DRAGON_ID and active_kind() == "fruit_eaten" and not dead and dragon_soar_timer <= 0.0 and dragon_loop_timer <= 0.0:
+	if current_fruit == DRAGON_ID and active_kind() == "fruit_eaten" and not dead and dragon_soar_timer <= 0.0 and dragon_loop_timer <= 0.0 and dragon_rise_timer <= 0.0:
 		if is_dragon_east_form():
 			if _is_attack_held() and not game.is_modal_open() and not game.dialogue_open:
 				game.dragon_jet_tick(self, delta)
@@ -891,10 +963,10 @@ func _physics_process(delta: float) -> void:
 	_handle_water(delta)
 	_update_dragon_visual(delta, input_dir)
 	# Форсированная перерисовка только на боевых анимациях; ходьба — 20 Гц, покой — 10 Гц.
-	var force_fx: bool = attack_anim > 0.0 or hit_flash > 0.0 or dash_timer > 0.0 or flight_timer > 0.0 or dragon_loop_timer > 0.0 or dragon_soar_timer > 0.0
+	var force_fx: bool = attack_anim > 0.0 or hit_flash > 0.0 or dash_timer > 0.0 or flight_timer > 0.0 or dragon_loop_timer > 0.0 or dragon_rise_timer > 0.0 or dragon_soar_timer > 0.0
 	if is_dragon_east_form() and (velocity.length() > 0.1 or _is_attack_held()):
 		force_fx = true
-	var moving: bool = velocity.length() > 0.1 or jump_height > 0.0 or combo_window > 0.0 or dragon_loop_timer > 0.0 or dragon_soar_timer > 0.0 or (is_dragon_east_form() and _is_attack_held())
+	var moving: bool = velocity.length() > 0.1 or jump_height > 0.0 or combo_window > 0.0 or dragon_loop_timer > 0.0 or dragon_rise_timer > 0.0 or dragon_soar_timer > 0.0 or (is_dragon_east_form() and _is_attack_held())
 	_tick_visual(delta, force_fx, moving)
 
 
@@ -938,30 +1010,95 @@ func _process_dragon_loop(delta: float) -> void:
 	dragon_loop_time += delta
 	var dur: float = maxf(0.2, dragon_loop_duration)
 	var tt: float = clampf(dragon_loop_time / dur, 0.0, 1.0)
-	var loop_frac: float = 0.70
+	var loop_frac: float = 0.72
 	var pos: Vector2 = global_position
-	var tangent: Vector2 = facing
+	var lift: float = dragon_lift
 	if dragon_loop_timer > 0.0 and tt < loop_frac:
+		# Орбита-вихрь: радиус раскручивается из центра до orbit, два оборота, подъём.
 		var lt: float = tt / loop_frac
-		var ang: float = dragon_loop_angle + TAU * lt
-		pos = dragon_loop_center + Vector2(cos(ang), sin(ang)) * dragon_loop_radius
-		tangent = Vector2(-sin(ang), cos(ang))
-	else:
-		# Последние 30%: плавный довод из начала петли в точку удара (без скачка).
+		var grow: float = minf(1.0, lt / 0.26)
+		var rad: float = dragon_loop_orbit * sin(grow * PI * 0.5)
+		var ang: float = dragon_loop_angle + dragon_loop_sign * TAU * dragon_loop_turns * lt
+		pos = dragon_loop_center + Vector2(cos(ang), sin(ang)) * rad
+		lift = dragon_loop_lift * (1.0 - (1.0 - lt) * (1.0 - lt))
+	elif tt >= loop_frac:
+		# Последние 28%: ускоренный плавный слам вниз в точку удара.
 		var st: float = clampf((tt - loop_frac) / maxf(0.05, 1.0 - loop_frac), 0.0, 1.0)
 		var ee: float = st * st * (3.0 - 2.0 * st)
-		pos = dragon_loop_start.lerp(dragon_loop_end, ee)
-		var sd: Vector2 = dragon_loop_end - dragon_loop_start
-		if sd.length_squared() > 1.0:
-			tangent = sd.normalized()
-		else:
-			tangent = Vector2(-sin(dragon_loop_angle), cos(dragon_loop_angle))
+		var slam_e: float = st * st * (0.55 + 0.45 * st)
+		pos = dragon_loop_exit.lerp(dragon_loop_end, slam_e)
+		lift = dragon_loop_lift * (1.0 - ee)
 	global_position = pos
-	velocity = tangent * 620.0
-	facing = tangent
+	dragon_lift = lift
+	var moved: Vector2 = pos - dragon_loop_prev
+	if moved.length_squared() > 0.04:
+		facing = moved.normalized()
+	velocity = facing * 620.0
+	if game != null and game.fx != null:
+		_soar_trail_timer -= delta
+		if _soar_trail_timer <= 0.0 and tt > 0.05:
+			_soar_trail_timer = 0.045
+			var cur_v: Vector2 = pos + Vector2(0.0, 12.0 - lift)
+			var prev_v: Vector2 = dragon_loop_prev + Vector2(0.0, 12.0 - dragon_loop_prev_lift)
+			if prev_v.distance_squared_to(cur_v) > 9.0:
+				game.fx.spawn_dragon_jet(prev_v, cur_v, 13.0, 0.22)
+			if int(tt * 26.0) % 4 == 0:
+				game.fx.spawn_spark(cur_v, Color("#FFE066"), 3.0, 0.22)
+	dragon_loop_prev = pos
+	dragon_loop_prev_lift = lift
 	if dragon_loop_timer <= 0.0:
 		dragon_loop_timer = 0.0
 		global_position = dragon_loop_end
+		dragon_lift = 0.0
+		velocity = Vector2.ZERO
+
+
+func _process_dragon_rise(delta: float) -> void:
+	dragon_rise_timer -= delta
+	dragon_rise_time += delta
+	var dur: float = maxf(0.4, dragon_rise_duration)
+	var tt: float = clampf(dragon_rise_time / dur, 0.0, 1.0)
+	var rise_frac: float = 0.82
+	var pos: Vector2 = global_position
+	var lift: float = dragon_lift
+	if dragon_rise_timer > 0.0 and tt < rise_frac:
+		var lt: float = tt / rise_frac
+		var e: float = lt * lt * (3.0 - 2.0 * lt)
+		var grow: float = 0.06 + 0.94 * e
+		var rad: float = dragon_rise_radius * grow
+		var ang: float = dragon_rise_angle + dragon_rise_sign * TAU * 1.35 * lt
+		pos = dragon_rise_center + Vector2(cos(ang), sin(ang)) * rad
+		lift = dragon_rise_lift * e
+	elif tt >= rise_frac:
+		var st: float = clampf((tt - rise_frac) / maxf(0.05, 1.0 - rise_frac), 0.0, 1.0)
+		var ex: float = st * st * (3.0 - 2.0 * st)
+		var end_ang: float = dragon_rise_angle + dragon_rise_sign * TAU * 1.35
+		var orbit_end: Vector2 = dragon_rise_center + Vector2(cos(end_ang), sin(end_ang)) * dragon_rise_radius
+		pos = orbit_end.lerp(dragon_rise_center, ex)
+		lift = dragon_rise_lift * (1.0 - ex)
+	global_position = pos
+	dragon_lift = lift
+	var moved: Vector2 = pos - dragon_rise_prev
+	if moved.length_squared() > 0.04:
+		facing = moved.normalized()
+	velocity = facing * 360.0
+	if game != null and game.fx != null:
+		_soar_trail_timer -= delta
+		if _soar_trail_timer <= 0.0:
+			_soar_trail_timer = 0.05
+			var cur_v2: Vector2 = pos + Vector2(0.0, 12.0 - lift)
+			var prev_v2: Vector2 = dragon_rise_prev + Vector2(0.0, 12.0 - dragon_rise_prev_lift)
+			if prev_v2.distance_squared_to(cur_v2) > 9.0:
+				game.fx.spawn_dragon_jet(prev_v2, cur_v2, 14.0, 0.24)
+			if int(tt * 40.0) % 3 == 0:
+				game.fx.spawn_spark(cur_v2, Color("#FFE066"), 3.2, 0.28)
+				game.fx.spawn_spark(cur_v2 + Vector2(randf_range(-10.0, 10.0), randf_range(-8.0, 8.0)), Color("#C9A8FF"), 2.8, 0.30)
+	dragon_rise_prev = pos
+	dragon_rise_prev_lift = lift
+	if dragon_rise_timer <= 0.0:
+		dragon_rise_timer = 0.0
+		global_position = dragon_rise_center
+		dragon_lift = 0.0
 		velocity = Vector2.ZERO
 
 
@@ -971,6 +1108,8 @@ func _update_dragon_visual(delta: float, input_dir: Vector2) -> void:
 		return
 	var dir_v: Vector2 = facing
 	if dragon_loop_timer > 0.0:
+		dir_v = facing
+	elif dragon_rise_timer > 0.0:
 		dir_v = facing
 	elif dragon_soar_timer > 0.0:
 		dir_v = dragon_soar_dir
@@ -985,7 +1124,7 @@ func _update_dragon_visual(delta: float, input_dir: Vector2) -> void:
 	if not _dragon_vis_active or not _dragon_vis.initialized:
 		_dragon_vis.reset_spine(head_world, dir_v, 1 if dir_v.x >= 0.0 else -1)
 		_dragon_vis_active = true
-	var moving_v: bool = velocity.length() > 20.0 or input_dir.length() > 0.1 or dragon_loop_timer > 0.0 or dragon_soar_timer > 0.0
+	var moving_v: bool = velocity.length() > 20.0 or input_dir.length() > 0.1 or dragon_loop_timer > 0.0 or dragon_rise_timer > 0.0 or dragon_soar_timer > 0.0
 	_dragon_vis.update(delta, head_world, dir_v, moving_v)
 
 
@@ -1019,7 +1158,7 @@ func _try_move(delta: float) -> void:
 
 
 func _handle_water(delta: float) -> void:
-	if is_dragon_east_form() or dragon_soar_timer > 0.0 or dragon_loop_timer > 0.0:
+	if is_dragon_east_form() or dragon_soar_timer > 0.0 or dragon_loop_timer > 0.0 or dragon_rise_timer > 0.0:
 		_water_in = false
 		_water_probe = 0.08
 		water_tick = 0.0
@@ -1269,7 +1408,7 @@ func attack() -> void:
 ## M1 дракона: база — 4-ударное огненное комбо когтями, гибрид — 5 широких разрезов
 ## с поджогом, East — непрерывная струя пламени при удержании (тик из физики/каста).
 func _dragon_attack(source_mode: String) -> void:
-	if game == null or dragon_loop_timer > 0.0 or dragon_soar_timer > 0.0:
+	if game == null or dragon_loop_timer > 0.0 or dragon_rise_timer > 0.0 or dragon_soar_timer > 0.0:
 		return
 	if dragon_form == FORM_EAST:
 		attack_lock = 0.11
@@ -1798,6 +1937,8 @@ func apply_save_dict(data: Dictionary) -> void:
 	dragon_form = FORM_BASE
 	dragon_prev_form = FORM_BASE
 	dragon_loop_timer = 0.0
+	dragon_rise_timer = 0.0
+	dragon_lift = 0.0
 	dragon_soar_timer = 0.0
 	dragon_soar_east = false
 	attack_held = false
@@ -1826,8 +1967,10 @@ func _draw() -> void:
 		return
 	if is_dragon_east_form():
 		# Восточный дракон: длинное 2D-тело-змей, предвыделенные буферы без аллокаций.
-		draw_circle(Vector2(0.0, 34.0), 56.0, Color(0.0, 0.0, 0.0, 0.20))
-		_dragon_vis.draw_east(self, -global_position, bob_time)
+		# В X-вихре и C-подъёме тело поднято над землёй (dragon_lift), тень сжимается.
+		var lf: float = clampf(dragon_lift / 160.0, 0.0, 1.0)
+		draw_circle(Vector2(0.0, 34.0), 56.0 * (1.0 - 0.48 * lf), Color(0.0, 0.0, 0.0, 0.20 * (1.0 - 0.55 * lf)))
+		_dragon_vis.draw_east(self, -global_position - Vector2(0.0, dragon_lift), bob_time)
 		return
 	var pal: Dictionary = WorldData.palette()
 	var shadow_col: Color = pal["shadow"]

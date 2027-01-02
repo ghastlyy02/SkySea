@@ -47,6 +47,9 @@ const K_DRAGON_SLASH := 29
 const K_DRAGON_STAR := 30
 const K_DRAGON_PORTAL := 31
 const K_DRAGON_WINGS := 32
+const K_DRAGON_VORTEX := 33
+const K_DRAGON_PILLAR := 34
+const K_DRAGON_PURPLE_BURST := 35
 
 const CRESCENT_SEG := 10
 
@@ -823,6 +826,10 @@ const DR_OUTLINE := Color(0.165, 0.043, 0.047, 1.0)
 const DR_BODY := Color(0.851, 0.227, 0.118, 1.0)
 const DR_HI := Color(1.0, 0.478, 0.18, 1.0)
 const DR_CORE := Color(1.0, 0.878, 0.4, 1.0)
+const DR_PURPLE := Color(0.52, 0.30, 0.98, 1.0)
+const DR_PURPLE_HI := Color(0.78, 0.66, 1.0, 1.0)
+const DR_PURPLE_DEEP := Color(0.24, 0.10, 0.48, 1.0)
+const DR_GOLD := Color(1.0, 0.82, 0.38, 1.0)
 
 
 func spawn_dragon_jet(origin: Vector2, target: Vector2, width: float, life: float) -> void:
@@ -907,6 +914,29 @@ func spawn_dragon_wings(pos: Vector2, dir: Vector2, size: float, life: float) ->
 	_wake()
 	var idx: int = _alloc_slot(K_DRAGON_WINGS, pos, DR_HI, size, life)
 	_ang[idx] = dir.angle()
+
+
+## X East: огненный круговорот вокруг игрока — вращающиеся кольца-эллипсы
+## и спиральные языки пламени, поднимающиеся вверх (воронка).
+func spawn_dragon_vortex(pos: Vector2, radius: float, life: float, color: Color = DR_GOLD, sign_v: float = 1.0) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_DRAGON_VORTEX, pos, color, radius, life)
+	_style[idx] = sign_v
+
+
+## Вертикальный столб пламени/света (X-слам и C-кипящие вспышки).
+func spawn_dragon_pillar(pos: Vector2, color: Color, height: float, width: float, life: float) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_DRAGON_PILLAR, pos, color, width, life)
+	_aux[idx] = height
+
+
+## C East финал: фиолетовый искрящийся взрыв — вспышка, кольца, облако,
+## 16-лучевая звезда, ромбы-осколки и золотые искры.
+func spawn_dragon_purple_burst(pos: Vector2, radius: float, life: float) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_DRAGON_PURPLE_BURST, pos, DR_PURPLE, radius, life)
+	_style[idx] = 1.0
 
 
 ## Огненный кратер на поверхности (приземление Draconic Soar в East).
@@ -1918,6 +1948,15 @@ func _draw() -> void:
 				_draw_dragon_portal(pos, rad, 1.0 - t, t, _ang[i])
 			elif k == K_DRAGON_WINGS:
 				_draw_dragon_wings(pos, _ang[i], rad, 1.0 - t, t)
+			elif k == K_DRAGON_VORTEX:
+				var avx: float = clampf(_life[i] / _lmax[i] * 1.30, 0.0, 1.0)
+				_draw_dragon_vortex(pos, rad, col, avx, t, _seed[i], _style[i])
+			elif k == K_DRAGON_PILLAR:
+				var apl: float = clampf(_life[i] / _lmax[i] * 1.45, 0.0, 1.0)
+				_draw_dragon_pillar(pos, rad, _aux[i], col, apl, t, _seed[i])
+			elif k == K_DRAGON_PURPLE_BURST:
+				var apb: float = clampf(_life[i] / _lmax[i] * 1.20, 0.0, 1.0)
+				_draw_dragon_purple_burst(pos, rad, apb, t, _seed[i])
 			i += 1
 	if _num_active > 0:
 		var fnt: Font = _font if _font != null else ThemeDB.fallback_font
@@ -2228,3 +2267,170 @@ func _draw_fruit_shape(pos: Vector2, rad: float, col: Color, alpha: float, t: fl
 
 
 
+
+
+## X East: огненный круговорот — вращающиеся эллиптические кольца-воронка,
+## поднимающиеся вверх, и три спиральных языка пламени. Три контрастных слоя.
+func _draw_dragon_vortex(pos: Vector2, rad: float, col: Color, alpha: float, t: float, seed_v: float, sign_v: float) -> void:
+	var a: float = clampf(alpha, 0.0, 1.0)
+	if a <= 0.004:
+		return
+	var pump: float = 0.72 + 0.36 * sin(t * PI)
+	var rise: float = t * 26.0
+	var rings: int = 4
+	var k: int = 0
+	while k < rings:
+		var f: float = float(k) / float(rings - 1)
+		var rr: float = rad * (1.0 - 0.60 * f) * pump
+		var yoff: float = -f * rad * 1.25 - rise * f
+		var spin: float = (t * 5.2 + f * 0.8) * sign_v + seed_v * 0.3
+		var q: int = 0
+		while q < 17:
+			var ang: float = TAU * float(q % 16) / 16.0 + spin
+			_dr_ov[q] = pos + Vector2(cos(ang) * rr, yoff + sin(ang) * rr * 0.34)
+			q += 1
+		draw_polyline(_dr_ov, Color(DR_OUTLINE.r, DR_OUTLINE.g, DR_OUTLINE.b, a * 0.72), 10.0 - 4.0 * f, false)
+		draw_polyline(_dr_ov, Color(col.r, col.g, col.b, a * 0.88), 6.0 - 2.4 * f, false)
+		draw_polyline(_dr_ov, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, a * 0.80), 2.2, false)
+		k += 1
+	var s: int = 0
+	while s < 3:
+		var base_ang: float = seed_v * 0.4 + float(s) * TAU / 3.0 + t * 6.4 * sign_v
+		var q2: int = 0
+		while q2 < 14:
+			var f2: float = float(q2) / 13.0
+			var rr2: float = rad * (1.0 - 0.68 * f2) * pump
+			var y2: float = -f2 * rad * 1.32 - rise * f2
+			var ang2: float = base_ang - f2 * 2.5
+			_dr_pts[q2] = pos + Vector2(cos(ang2) * rr2, y2 + sin(ang2) * rr2 * 0.34)
+			q2 += 1
+		draw_polyline(_dr_pts, Color(DR_OUTLINE.r, DR_OUTLINE.g, DR_OUTLINE.b, a * 0.62), 9.0 * (1.0 - 0.45 * t), false)
+		draw_polyline(_dr_pts, Color(col.r, col.g, col.b, a * 0.90), 5.4 * (1.0 - 0.45 * t), false)
+		draw_polyline(_dr_pts, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, a * 0.85), 2.0 * (1.0 - 0.35 * t), false)
+		s += 1
+	var glow_p: Vector2 = pos + Vector2(0.0, -rise * 0.55 - 6.0)
+	draw_circle(glow_p, rad * 0.42 * pump, Color(col.r, col.g, col.b, a * 0.22))
+	draw_circle(glow_p, rad * 0.20 * pump, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, a * 0.40))
+
+
+## Один слой вертикального столба пламени из выпуклых квадов (сегменты стекаются
+## кверху, слегка извиваются и мерцают). Без самопересекающихся полигонов.
+func _draw_dragon_column_layer(pos: Vector2, w: float, h: float, col: Color, a: float, seed_v: float) -> void:
+	var segs: int = 9
+	var k: int = 0
+	while k < segs:
+		var f0: float = float(k) / float(segs)
+		var f1: float = float(k + 1) / float(segs)
+		var w0: float = w * (1.0 - 0.62 * f0) * (0.86 + 0.20 * sin(time * 17.0 + seed_v + f0 * 6.5))
+		var w1: float = w * (1.0 - 0.62 * f1) * (0.86 + 0.20 * sin(time * 17.0 + seed_v + f1 * 6.5))
+		var y0: float = -h * f0
+		var y1: float = -h * f1
+		var sw0: float = sin(time * 9.0 + seed_v + f0 * 5.0) * w * 0.16 * f0
+		var sw1: float = sin(time * 9.0 + seed_v + f1 * 5.0) * w * 0.16 * f1
+		_quad_pts[0] = pos + Vector2(-w0 + sw0, y0)
+		_quad_pts[1] = pos + Vector2(-w1 + sw1, y1)
+		_quad_pts[2] = pos + Vector2(w1 + sw1, y1)
+		_quad_pts[3] = pos + Vector2(w0 + sw0, y0)
+		draw_colored_polygon(_quad_pts, Color(col.r, col.g, col.b, a))
+		k += 1
+
+
+## Вертикальный столб пламени/света: тёмный контур, цветное тело, жёлтое ядро,
+## свечение у основания и вспышка на вершине.
+func _draw_dragon_pillar(pos: Vector2, width: float, height: float, col: Color, alpha: float, t: float, seed_v: float) -> void:
+	var a: float = clampf(alpha, 0.0, 1.0)
+	if a <= 0.004:
+		return
+	var grow: float = clampf(t * 5.0, 0.0, 1.0)
+	var shrink: float = 1.0 - 0.45 * clampf((t - 0.68) / 0.32, 0.0, 1.0)
+	var w: float = width * (0.75 + 0.25 * grow) * shrink
+	var h: float = height * (0.45 + 0.55 * grow) * (1.0 - 0.25 * clampf((t - 0.75) / 0.25, 0.0, 1.0))
+	draw_circle(pos + Vector2(0.0, -4.0), w * (1.9 + 0.7 * sin(time * 14.0 + seed_v)), Color(col.r, col.g, col.b, a * 0.22))
+	_draw_dragon_column_layer(pos, w * 1.35, h, DR_OUTLINE, a * 0.72, seed_v)
+	_draw_dragon_column_layer(pos, w, h, col, a * 0.90, seed_v)
+	_draw_dragon_column_layer(pos, w * 0.46, h * 0.92, DR_CORE, a * 0.92, seed_v)
+	var top: Vector2 = pos + Vector2(0.0, -h)
+	draw_circle(top, w * 0.85, Color(col.r, col.g, col.b, a * 0.38))
+	draw_circle(top, w * 0.42, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, a * 0.82))
+
+
+## C East финал: фиолетово-белая вспышка, расширяющиеся кольца, облако,
+## 16-лучевая звезда, ромбы-осколки и золотые искры. Всё на предвыделенных буферах.
+func _draw_dragon_purple_burst(pos: Vector2, rad: float, alpha: float, t: float, seed_v: float) -> void:
+	var a: float = clampf(alpha, 0.0, 1.0)
+	if a <= 0.004:
+		return
+	var ease_o: float = 1.0 - (1.0 - t) * (1.0 - t)
+	var expand: float = rad * (0.25 + 0.95 * ease_o)
+	# 1) Яркая вспышка в ядре.
+	var flash_r: float = rad * (0.55 + 0.75 * ease_o)
+	draw_circle(pos, flash_r, Color(DR_PURPLE.r, DR_PURPLE.g, DR_PURPLE.b, a * 0.32 * (1.0 - t * 0.5)))
+	draw_circle(pos, flash_r * 0.62, Color(DR_PURPLE_HI.r, DR_PURPLE_HI.g, DR_PURPLE_HI.b, a * 0.46 * (1.0 - t * 0.4)))
+	if t < 0.42:
+		var fa: float = (1.0 - t / 0.42) * a
+		draw_circle(pos, rad * (0.30 + 0.85 * t / 0.42), Color(1.0, 0.97, 1.0, fa * 0.62))
+	# 2) Расширяющиеся кольца.
+	var ring1: float = expand * 1.05
+	draw_arc(pos, ring1, 0.0, TAU, 20, Color(DR_PURPLE_HI.r, DR_PURPLE_HI.g, DR_PURPLE_HI.b, a * 0.86), 9.0 * (1.0 - t * 0.5), false)
+	draw_arc(pos, ring1, 0.0, TAU, 20, Color(1.0, 0.98, 1.0, a * 0.82), 3.4 * (1.0 - t * 0.5), false)
+	draw_arc(pos, ring1 * 0.66, time * 1.8, time * 1.8 + TAU * 0.86, 16, Color(DR_PURPLE.r, DR_PURPLE.g, DR_PURPLE.b, a * 0.72), 5.0 * (1.0 - t * 0.4), false)
+	# 3) Клубящееся облако из 6 долей.
+	var cl: int = 0
+	while cl < 6:
+		var ca: float = seed_v + float(cl) * TAU / 6.0 + t * 0.5
+		var cd: float = expand * (0.28 + 0.30 * float(cl % 2))
+		var cp: Vector2 = pos + Vector2(cos(ca), sin(ca) * 0.82) * cd
+		var cr: float = rad * (0.30 + 0.22 * t) * (0.85 + 0.16 * float(cl % 3))
+		draw_circle(cp, cr, Color(DR_PURPLE_DEEP.r, DR_PURPLE_DEEP.g, DR_PURPLE_DEEP.b, a * 0.34))
+		draw_circle(cp, cr * 0.68, Color(DR_PURPLE.r, DR_PURPLE.g, DR_PURPLE.b, a * 0.26))
+		cl += 1
+	# 4) Звезда из 16 лучей (8 длинных, 8 коротких).
+	var rays: int = 16
+	var ri: int = 0
+	while ri < rays:
+		var ra: float = seed_v + float(ri) * TAU / float(rays) + t * 0.35
+		var rlen: float = expand * (1.25 if ri % 2 == 0 else 0.86) * (1.0 - 0.20 * t)
+		var dv: Vector2 = Vector2(cos(ra), sin(ra))
+		var inner: Vector2 = pos + dv * (rad * 0.16)
+		var outer: Vector2 = pos + dv * rlen
+		draw_line(inner, outer, Color(DR_PURPLE.r, DR_PURPLE.g, DR_PURPLE.b, a * 0.72), 8.0 * (1.0 - t * 0.55), false)
+		draw_line(inner, outer, Color(DR_PURPLE_HI.r, DR_PURPLE_HI.g, DR_PURPLE_HI.b, a * 0.90), 3.8 * (1.0 - t * 0.55), false)
+		if ri % 2 == 0:
+			draw_line(inner, outer, Color(1.0, 0.98, 1.0, a * 0.88), 1.6, false)
+		ri += 1
+	# 5) Ромбы-осколки, разлетающиеся от центра.
+	var shards: int = 10
+	var si: int = 0
+	while si < shards:
+		var sa: float = seed_v * 1.7 + float(si) * TAU / float(shards) + 0.3
+		var sd: float = rad * (0.30 + 0.95 * ease_o) * (0.82 + 0.14 * float(si % 3))
+		var sp: Vector2 = pos + Vector2(cos(sa), sin(sa) * 0.92) * sd
+		var sz: float = rad * 0.075 * (1.0 - 0.55 * t) * (1.0 + 0.4 * float(si % 2))
+		var rot: float = sa + t * 4.0 + float(si)
+		var dvec: Vector2 = Vector2(cos(rot), sin(rot))
+		var pvec: Vector2 = Vector2(-dvec.y, dvec.x)
+		_quad_pts[0] = sp + dvec * sz
+		_quad_pts[1] = sp + pvec * sz * 0.55
+		_quad_pts[2] = sp - dvec * sz
+		_quad_pts[3] = sp - pvec * sz * 0.55
+		draw_colored_polygon(_quad_pts, Color(DR_PURPLE_DEEP.r, DR_PURPLE_DEEP.g, DR_PURPLE_DEEP.b, a * 0.80))
+		_quad_pts[0] = sp + dvec * sz * 0.72
+		_quad_pts[1] = sp + pvec * sz * 0.38
+		_quad_pts[2] = sp - dvec * sz * 0.72
+		_quad_pts[3] = sp - pvec * sz * 0.38
+		draw_colored_polygon(_quad_pts, Color(DR_PURPLE_HI.r, DR_PURPLE_HI.g, DR_PURPLE_HI.b, a * 0.94))
+		if si % 3 == 0:
+			draw_circle(sp, sz * 0.28, Color(1.0, 0.98, 1.0, a * 0.92))
+		si += 1
+	# 6) Золотые искры по орбитам.
+	var gs: int = 8
+	var gi: int = 0
+	while gi < gs:
+		var ga: float = seed_v * 0.7 + float(gi) * TAU / float(gs) + t * 2.6
+		var gd: float = rad * (0.22 + 0.86 * ease_o)
+		var gp: Vector2 = pos + Vector2(cos(ga), sin(ga) * 0.88) * gd
+		var gsz: float = rad * 0.028 * (1.0 - 0.4 * t) * (0.8 + 0.5 * float(gi % 3))
+		draw_circle(gp, gsz * 2.2, Color(DR_GOLD.r, DR_GOLD.g, DR_GOLD.b, a * 0.25))
+		draw_circle(gp, gsz, Color(1.0, 0.94, 0.72, a * 0.92))
+		gi += 1
+	draw_circle(pos, rad * 0.16 * (1.0 - 0.5 * t), Color(1.0, 0.98, 1.0, a * 0.90))

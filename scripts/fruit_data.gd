@@ -135,8 +135,8 @@ static func fruits() -> Dictionary:
 			"desc": "Двухступенчатый Fury Meter, гибрид Draconic Blood и полная форма Monarch's Scales.",
 			"skills": [
 				{"name": "Heatwave Cannon", "kind": "dragon_heatwave", "cooldown": 7.0, "energy": 40.0, "desc": "Краткое нажатие — луч из пасти. Удержание — три спирали стягивают врагов к фокусу и добивают лучом с огненным кольцом."},
-				{"name": "Infernal Pincer", "kind": "dragon_pincer", "cooldown": 8.5, "energy": 60.0, "desc": "В базе и гибриде — удар когтями и веер из 6 огненно-плазменных разрезов. В East — петля корпусом и удар о землю с боковой ударной волной."},
-				{"name": "Scorching Downfall", "kind": "dragon_downfall", "cooldown": 15.0, "energy": 100.0, "desc": "Огненный диск уходит за верхний край, затем сверху под углом падают метеоры и взрываются звёздными искрами."},
+				{"name": "Infernal Pincer", "kind": "dragon_pincer", "cooldown": 8.5, "energy": 60.0, "desc": "В базе и гибриде — удар когтями и веер из 6 огненно-плазменных разрезов. В East — огненный вихрь: дракон кружит, поднимается и резко бьёт вниз огненным столбом."},
+				{"name": "Scorching Downfall", "kind": "dragon_downfall", "cooldown": 15.0, "energy": 100.0, "desc": "В базе и гибриде — огненный диск и метеоры. В East — дракон кружит, поднимаясь ввысь; вокруг кипят золотые лучи и фиолетовые молнии, финал — фиолетовый искрящийся взрыв."},
 				{"name": "Imperial Evolution", "kind": "dragon_evolution", "cooldown": 2.0, "energy": 10.0, "desc": "V при полном оранжевом Fury — Hybrid, при полном красно-радужном — East Dragon. Повторное нажатие возвращает предыдущую форму без траты Fury Meter."},
 				{"name": "Draconic Soar", "kind": "dragon_soar", "cooldown": 5.0, "energy": 50.0, "desc": "В базе и гибриде — крылатый рывок с захватом цели. В East — волнообразный полёт с огненным кратером при ударе о поверхность."}
 			]

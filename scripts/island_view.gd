@@ -122,8 +122,8 @@ func _draw_island(island: Dictionary, _view_rect: Rect2) -> void:
 				var lp: Vector2 = c + Vector2(cos(la), sin(la)) * lr
 				var lcol: Color = Color("#FF6A2B")
 				lcol.a = 0.55 + 0.25 * sin(world_time * 3.0 + float(k))
-				draw_line(lp, lp + Vector2(cos(la + 1.2), sin(la + 1.2)) * r * 0.16, lcol, 4.0, true)
-				draw_line(lp, lp + Vector2(cos(la - 0.9), sin(la - 0.9)) * r * 0.11, lcol, 3.0, true)
+				draw_line(lp, lp + Vector2(cos(la + 1.2), sin(la + 1.2)) * r * 0.16, lcol, 4.0, false)
+				draw_line(lp, lp + Vector2(cos(la - 0.9), sin(la - 0.9)) * r * 0.11, lcol, 3.0, false)
 		"winter":
 			for k in range(6):
 				var wa: float = float(k) * 1.05 + seed_v
@@ -132,15 +132,15 @@ func _draw_island(island: Dictionary, _view_rect: Rect2) -> void:
 		"city", "fountain":
 			var ring_col: Color = pal["card"] as Color
 			ring_col.a = 0.22
-			draw_arc(c, r * 0.34, 0.0, TAU, 16, ring_col, 16.0, true)
-			draw_arc(c, r * 0.36, 0.0, TAU, 16, ring_col, 3.0, true)
-			draw_arc(c, r * 0.58, 0.0, TAU, 16, ring_col, 12.0, true)
+			draw_arc(c, r * 0.34, 0.0, TAU, 16, ring_col, 16.0, false)
+			draw_arc(c, r * 0.36, 0.0, TAU, 16, ring_col, 3.0, false)
+			draw_arc(c, r * 0.58, 0.0, TAU, 16, ring_col, 12.0, false)
 		"underwater":
 			for k in range(9):
 				var ba: float = float(k) * 0.7 + world_time * 0.2 + seed_v
 				var br: float = r * (0.15 + 0.07 * float(k % 5))
 				var bp: Vector2 = c + Vector2(cos(ba), sin(ba) * 0.6) * br
-				draw_arc(bp, 8.0 + float(k % 3) * 3.0, 0.0, TAU, 12, Color(0.85, 0.97, 1.0, 0.45), 2.0, true)
+				draw_arc(bp, 8.0 + float(k % 3) * 3.0, 0.0, TAU, 12, Color(0.85, 0.97, 1.0, 0.45), 2.0, false)
 		"colosseum":
 			_draw_ellipse_poly(c + Vector2(0.0, 40.0), r * 0.5, r * 0.34, Color("#E7C79B"), 30)
 		_:
@@ -177,7 +177,7 @@ func _draw_island(island: Dictionary, _view_rect: Rect2) -> void:
 		_draw_ellipse_poly(boss_pos, boss_r * 0.86, boss_r * 0.60, sand.darkened(0.18), 34)
 		var arena_ring: Color = pal["accent"] as Color
 		arena_ring.a = 0.55
-		draw_arc(boss_pos, boss_r * 0.62, 0.0, TAU, 16, arena_ring, 6.0, true)
+		draw_arc(boss_pos, boss_r * 0.62, 0.0, TAU, 16, arena_ring, 6.0, false)
 	# Тропинки: хаб -> причал, поляны и арена босса
 	var path_col: Color = ground_light.lightened(0.22)
 	path_col.a = 0.62
@@ -190,8 +190,8 @@ func _draw_island(island: Dictionary, _view_rect: Rect2) -> void:
 		var world_pts: PackedVector2Array = PackedVector2Array()
 		for pt in pts:
 			world_pts.append(c + pt)
-		draw_polyline(world_pts, path_col, 58.0, true)
-		draw_polyline(world_pts, path_core, 28.0, true)
+		draw_polyline(world_pts, path_col, 58.0, false)
+		draw_polyline(world_pts, path_core, 28.0, false)
 	# Постройки
 	var buildings: Array = island.get("buildings", []) as Array
 	for bd in buildings:
@@ -253,11 +253,11 @@ func _draw_dock(island: Dictionary, _pal: Dictionary) -> void:
 	var t: float = 14.0
 	while t < total:
 		var a: Vector2 = start + dir * t
-		draw_line(a + perp * (half_w - inset), a - perp * (half_w - inset), wood_dark, 1.6, true)
+		draw_line(a + perp * (half_w - inset), a - perp * (half_w - inset), wood_dark, 1.6, false)
 		t += 22.0
 	var hl: Color = wood_light
 	hl.a = 0.6
-	draw_line(start + perp * (half_w - 8.0), end + perp * (half_w - 8.0), hl, 2.0, true)
+	draw_line(start + perp * (half_w - 8.0), end + perp * (half_w - 8.0), hl, 2.0, false)
 	for pt in [4.0, total * 0.45, total - 6.0]:
 		var base: Vector2 = start + dir * float(pt)
 		for side in [1.0, -1.0]:
@@ -266,7 +266,7 @@ func _draw_dock(island: Dictionary, _pal: Dictionary) -> void:
 			draw_circle(post_pos + Vector2(-1.2, -1.2), 4.0, wood_light)
 	var rope_a: Vector2 = end + perp * (half_w + 5.0)
 	var rope_b: Vector2 = end + dir * 16.0 - perp * 20.0
-	draw_line(rope_a, rope_b, Color("#EBD9B4"), 2.5, true)
+	draw_line(rope_a, rope_b, Color("#EBD9B4"), 2.5, false)
 	draw_circle(rope_b, 4.0, wood_dark)
 
 
@@ -312,7 +312,7 @@ func _draw_house(origin: Vector2, w: float, h: float, wall: Color, wall_side: Co
 		var wy: float = origin.y + h * 0.10 - wh * 0.5
 		draw_rect(Rect2(wx, wy, ww, wh), glass)
 		draw_rect(Rect2(wx, wy, ww, 3.0), Color("#E8F4FF"))
-		draw_line(Vector2(wx + ww * 0.5, wy), Vector2(wx + ww * 0.5, wy + wh), dark, 1.6, true)
+		draw_line(Vector2(wx + ww * 0.5, wy), Vector2(wx + ww * 0.5, wy + wh), dark, 1.6, false)
 
 
 func _draw_building(origin: Vector2, b: Dictionary, island: Dictionary, pal: Dictionary) -> void:
@@ -347,7 +347,7 @@ func _draw_building(origin: Vector2, b: Dictionary, island: Dictionary, pal: Dic
 			top + Vector2(0.0, -h * 0.42), top + Vector2(w * 0.22, -h * 0.14),
 			top + Vector2(0.0, 0.0), top + Vector2(-w * 0.22, -h * 0.14)
 		]), roof.lightened(0.22))
-		draw_line(top + Vector2(0.0, -h * 0.42), top + Vector2(0.0, h * 0.22), roof.darkened(0.2), 3.0, true)
+		draw_line(top + Vector2(0.0, -h * 0.42), top + Vector2(0.0, h * 0.22), roof.darkened(0.2), 3.0, false)
 		draw_circle(top + Vector2(0.0, -h * 0.48), 8.0, gold)
 	elif type == "fountain":
 		var rw: float = w * 0.48
@@ -358,7 +358,7 @@ func _draw_building(origin: Vector2, b: Dictionary, island: Dictionary, pal: Dic
 		_draw_ellipse_poly(origin + Vector2(0.0, 2.0), rw * 0.62, rh * 0.52, Color("#8CCBFF"), 26)
 		for k in range(2):
 			var rr: float = rw * (0.30 + 0.2 * float(k)) + 5.0 * sin(world_time * 2.0 + float(k))
-			draw_arc(origin + Vector2(0.0, 2.0), rr, 0.0, TAU, 14, Color(1.0, 1.0, 1.0, 0.55), 2.0, true)
+			draw_arc(origin + Vector2(0.0, 2.0), rr, 0.0, TAU, 14, Color(1.0, 1.0, 1.0, 0.55), 2.0, false)
 		draw_circle(origin + Vector2(0.0, -4.0), rw * 0.20, wall_side)
 		draw_circle(origin + Vector2(0.0, -12.0), rw * 0.12, gold)
 		for k in range(4):
@@ -377,7 +377,7 @@ func _draw_building(origin: Vector2, b: Dictionary, island: Dictionary, pal: Dic
 			draw_rect(Rect2(origin.x - tw * 0.10, origin.y - th * 0.30 + float(k) * th * 0.26, tw * 0.20, th * 0.13), glass)
 		draw_rect(Rect2(origin.x - tw * 0.16, origin.y + th * 0.44, tw * 0.32, th * 0.14), Color("#6E4B35"))
 		# флаг
-		draw_line(Vector2(origin.x, origin.y - th * 0.42 - 12.0), Vector2(origin.x, origin.y - th * 0.42 - 38.0), dark, 2.5, true)
+		draw_line(Vector2(origin.x, origin.y - th * 0.42 - 12.0), Vector2(origin.x, origin.y - th * 0.42 - 38.0), dark, 2.5, false)
 		draw_colored_polygon(PackedVector2Array([
 			Vector2(origin.x, origin.y - th * 0.42 - 38.0), Vector2(origin.x + 26.0, origin.y - th * 0.42 - 30.0),
 			Vector2(origin.x, origin.y - th * 0.42 - 22.0)
@@ -422,7 +422,7 @@ func _draw_building(origin: Vector2, b: Dictionary, island: Dictionary, pal: Dic
 		_draw_house(origin + Vector2(0.0, h * 0.10), w, h * 0.72, wall, wall_side, roof)
 		_draw_ellipse_poly(origin + Vector2(0.0, -h * 0.46), w * 0.26, h * 0.30, roof, 26)
 		_draw_ellipse_poly(origin + Vector2(0.0, -h * 0.52), w * 0.17, h * 0.20, roof.lightened(0.25), 22)
-		draw_line(origin + Vector2(0.0, -h * 0.74), origin + Vector2(0.0, -h * 0.94), dark, 3.0, true)
+		draw_line(origin + Vector2(0.0, -h * 0.74), origin + Vector2(0.0, -h * 0.94), dark, 3.0, false)
 		draw_colored_polygon(PackedVector2Array([
 			origin + Vector2(0.0, -h * 0.94), origin + Vector2(30.0, -h * 0.86), origin + Vector2(0.0, -h * 0.78)
 		]), gold)
@@ -488,7 +488,7 @@ func _draw_building(origin: Vector2, b: Dictionary, island: Dictionary, pal: Dic
 			var da: float = PI + PI * float(k) / 14.0
 			dome_pts.append(origin + Vector2(cos(da) * w * 0.38, -h * 0.06 + sin(da) * h * 0.40))
 		draw_colored_polygon(dome_pts, roof)
-		draw_arc(origin + Vector2(0.0, -h * 0.06), w * 0.30, PI + 0.3, TAU - 0.3, 14, roof.lightened(0.25), 6.0, true)
+		draw_arc(origin + Vector2(0.0, -h * 0.06), w * 0.30, PI + 0.3, TAU - 0.3, 14, roof.lightened(0.25), 6.0, false)
 		for k in range(3):
 			draw_circle(origin + Vector2(-w * 0.20 + w * 0.20 * float(k), origin.y + h * 0.12), 8.0, glass)
 		draw_rect(Rect2(origin.x - w * 0.07, origin.y + h * 0.14, w * 0.14, h * 0.24), Color("#28435C"))
@@ -532,7 +532,7 @@ func _draw_building(origin: Vector2, b: Dictionary, island: Dictionary, pal: Dic
 				_draw_ellipse_poly(origin + Vector2(float(side) * w * 0.42, -h * 0.42 + 6.0 * sin(world_time * 2.0 + float(side))), 34.0, 12.0, Color(1.0, 1.0, 1.0, 0.55), 16)
 	elif type == "barracks":
 		_draw_house(origin, w, h, Color("#E3E0D6"), Color("#C6C3B8"), roof)
-		draw_line(Vector2(origin.x - w * 0.36, origin.y - h * 0.18), Vector2(origin.x - w * 0.36, origin.y - h * 0.52), dark, 3.0, true)
+		draw_line(Vector2(origin.x - w * 0.36, origin.y - h * 0.18), Vector2(origin.x - w * 0.36, origin.y - h * 0.52), dark, 3.0, false)
 		draw_colored_polygon(PackedVector2Array([
 			Vector2(origin.x - w * 0.36, origin.y - h * 0.52), Vector2(origin.x - w * 0.36 + 30.0, origin.y - h * 0.44),
 			Vector2(origin.x - w * 0.36, origin.y - h * 0.36)
@@ -546,12 +546,12 @@ func _draw_building(origin: Vector2, b: Dictionary, island: Dictionary, pal: Dic
 				Vector2(ix - 12.0, origin.y - h * 0.30), Vector2(ix + 12.0, origin.y - h * 0.30),
 				Vector2(ix, origin.y - h * 0.30 - ih)
 			]), Color("#F6FCFF"))
-			draw_line(Vector2(ix, origin.y - h * 0.30 - ih), Vector2(ix, origin.y - h * 0.30), Color("#B8DDF2"), 2.0, true)
+			draw_line(Vector2(ix, origin.y - h * 0.30 - ih), Vector2(ix, origin.y - h * 0.30), Color("#B8DDF2"), 2.0, false)
 	elif type == "tavern":
 		_draw_house(origin, w, h, Color("#F4E7D3"), Color("#D9C7AC"), roof)
 		draw_rect(Rect2(origin.x + w * 0.24, origin.y - h * 0.62, 24.0, h * 0.34), wall_side)
 		draw_rect(Rect2(origin.x + w * 0.24 - 3.0, origin.y - h * 0.66, 30.0, 8.0), roof.darkened(0.2))
-		draw_line(Vector2(origin.x + w * 0.44, origin.y - h * 0.08), Vector2(origin.x + w * 0.56, origin.y - h * 0.08), dark, 3.0, true)
+		draw_line(Vector2(origin.x + w * 0.44, origin.y - h * 0.08), Vector2(origin.x + w * 0.56, origin.y - h * 0.08), dark, 3.0, false)
 		draw_circle(origin + Vector2(w * 0.56, origin.y - h * 0.02), 11.0, gold)
 		draw_circle(origin + Vector2(w * 0.56, origin.y - h * 0.02), 5.0, roof)
 	else:
@@ -564,11 +564,11 @@ func _prop_palm(origin: Vector2, sc: float, shadow_col: Color) -> void:
 	var p0: Vector2 = origin
 	var p1: Vector2 = origin + Vector2(-6.0 * sc, -40.0 * sc)
 	var p2: Vector2 = origin + Vector2(4.0 * sc + sway, -78.0 * sc)
-	draw_line(p0, p1, Color("#8B6B45"), 9.0 * sc, true)
-	draw_line(p1, p2, Color("#9A7850"), 7.0 * sc, true)
+	draw_line(p0, p1, Color("#8B6B45"), 9.0 * sc, false)
+	draw_line(p1, p2, Color("#9A7850"), 7.0 * sc, false)
 	for k in range(2):
 		var ly: float = float(k + 1) * 9.0 * sc
-		draw_line(p0 + Vector2(-5.0 * sc, -ly), p0 + Vector2(5.0 * sc, -ly - 2.0 * sc), Color("#70532F"), 2.0 * sc, true)
+		draw_line(p0 + Vector2(-5.0 * sc, -ly), p0 + Vector2(5.0 * sc, -ly - 2.0 * sc), Color("#70532F"), 2.0 * sc, false)
 	var leaf_dark: Color = Color("#2F8C58")
 	var leaf_light: Color = Color("#52B36E")
 	for k in range(6):
@@ -576,7 +576,7 @@ func _prop_palm(origin: Vector2, sc: float, shadow_col: Color) -> void:
 		var tip: Vector2 = p2 + Vector2(cos(la) * 40.0 * sc, sin(la) * 22.0 * sc + 8.0 * sc)
 		var mid: Vector2 = p2 + Vector2(cos(la) * 22.0 * sc, sin(la) * 12.0 * sc - 12.0 * sc)
 		_draw_ellipse_poly(mid, 14.0 * sc, 6.0 * sc, leaf_dark if k % 2 == 0 else leaf_light, 10)
-		draw_line(p2, tip, leaf_dark, 2.5 * sc, true)
+		draw_line(p2, tip, leaf_dark, 2.5 * sc, false)
 	_draw_ellipse_poly(p2, 11.0 * sc, 9.0 * sc, leaf_light, 12)
 	draw_circle(p2 + Vector2(-6.0 * sc, 9.0 * sc), 4.0 * sc, Color("#7A5533"))
 	draw_circle(p2 + Vector2(5.0 * sc, 10.0 * sc), 4.0 * sc, Color("#8A6240"))
@@ -626,13 +626,13 @@ func _prop_column(origin: Vector2, sc: float, shadow_col: Color) -> void:
 	draw_rect(Rect2(origin.x - 17.0 * sc, origin.y - 2.0 * sc, 34.0 * sc, 10.0 * sc), stone_d)
 	draw_rect(Rect2(origin.x - 11.0 * sc, origin.y - 70.0 * sc, 22.0 * sc, 70.0 * sc), stone)
 	draw_rect(Rect2(origin.x + 3.0 * sc, origin.y - 70.0 * sc, 8.0 * sc, 70.0 * sc), stone_d)
-	draw_line(Vector2(origin.x - 4.0 * sc, origin.y - 66.0 * sc), Vector2(origin.x - 4.0 * sc, origin.y - 6.0 * sc), stone_d, 2.0, true)
-	draw_line(Vector2(origin.x - 8.0 * sc, origin.y - 66.0 * sc), Vector2(origin.x - 8.0 * sc, origin.y - 6.0 * sc), stone_d, 1.5, true)
+	draw_line(Vector2(origin.x - 4.0 * sc, origin.y - 66.0 * sc), Vector2(origin.x - 4.0 * sc, origin.y - 6.0 * sc), stone_d, 2.0, false)
+	draw_line(Vector2(origin.x - 8.0 * sc, origin.y - 66.0 * sc), Vector2(origin.x - 8.0 * sc, origin.y - 6.0 * sc), stone_d, 1.5, false)
 	draw_rect(Rect2(origin.x - 16.0 * sc, origin.y - 80.0 * sc, 32.0 * sc, 12.0 * sc), stone)
 	draw_rect(Rect2(origin.x - 18.0 * sc, origin.y - 84.0 * sc, 36.0 * sc, 6.0 * sc), stone_d)
 	if sc > 1.0:
-		draw_line(Vector2(origin.x - 14.0 * sc, origin.y - 84.0 * sc), Vector2(origin.x - 20.0 * sc, origin.y - 84.0 * sc), Color("#7BB5A0"), 6.0, true)
-		draw_line(Vector2(origin.x + 14.0 * sc, origin.y - 84.0 * sc), Vector2(origin.x + 20.0 * sc, origin.y - 84.0 * sc), Color("#7BB5A0"), 6.0, true)
+		draw_line(Vector2(origin.x - 14.0 * sc, origin.y - 84.0 * sc), Vector2(origin.x - 20.0 * sc, origin.y - 84.0 * sc), Color("#7BB5A0"), 6.0, false)
+		draw_line(Vector2(origin.x + 14.0 * sc, origin.y - 84.0 * sc), Vector2(origin.x + 20.0 * sc, origin.y - 84.0 * sc), Color("#7BB5A0"), 6.0, false)
 
 
 func _prop_volcano(origin: Vector2, sc: float, shadow_col: Color) -> void:
@@ -658,7 +658,7 @@ func _prop_volcano(origin: Vector2, sc: float, shadow_col: Color) -> void:
 			origin + Vector2(lx, ly), origin + Vector2(lx + (float(k) - 1.0) * 14.0 * sc, ly + 30.0 * sc),
 			origin + Vector2(lx + (float(k) - 1.0) * 26.0 * sc, ly + 62.0 * sc)
 		])
-		draw_polyline(pts, Color(1.0, 0.45, 0.15, 0.85), 4.0 * sc, true)
+		draw_polyline(pts, Color(1.0, 0.45, 0.15, 0.85), 4.0 * sc, false)
 	for k in range(3):
 		var t2: float = fposmod(world_time * 0.35 + float(k) / 3.0, 1.0)
 		var smoke: Color = Color(0.65, 0.62, 0.62, (1.0 - t2) * 0.4)
@@ -672,12 +672,12 @@ func _prop_coral(origin: Vector2, sc: float, shadow_col: Color) -> void:
 		var cc: Color = cols[k]
 		var base: Vector2 = origin + Vector2((float(k) - 1.0) * 10.0 * sc, 0.0)
 		var tip: Vector2 = base + Vector2((float(k) - 1.0) * 12.0 * sc, (-34.0 - float(k % 2) * 12.0) * sc)
-		draw_line(base, tip, cc, 6.0 * sc, true)
+		draw_line(base, tip, cc, 6.0 * sc, false)
 		draw_circle(tip, 6.0 * sc, cc.lightened(0.2))
 		for j in range(2):
 			var sb: Vector2 = base.lerp(tip, 0.5 + float(j) * 0.25)
 			var st: Vector2 = sb + Vector2((float(j) * 2.0 - 0.6) * 14.0 * sc * (1.0 if k != 1 else -1.0), -14.0 * sc)
-			draw_line(sb, st, cc, 4.5 * sc, true)
+			draw_line(sb, st, cc, 4.5 * sc, false)
 			draw_circle(st, 4.5 * sc, cc.lightened(0.25))
 
 
@@ -708,10 +708,10 @@ func _prop_lava_crack(origin: Vector2, sc: float, _shadow_col: Color) -> void:
 		origin + Vector2(56.0, 3.0) * sc
 	]
 	for i in range(pts.size() - 1):
-		draw_line(pts[i], pts[i + 1], hot, 5.0 * sc, true)
+		draw_line(pts[i], pts[i + 1], hot, 5.0 * sc, false)
 	for i in range(pts.size() - 1):
-		draw_line(pts[i], pts[i + 1], core, 1.8 * sc, true)
-	draw_line(origin + Vector2(2.0, 4.0) * sc, origin + Vector2(14.0, 18.0) * sc, hot, 3.0 * sc, true)
+		draw_line(pts[i], pts[i + 1], core, 1.8 * sc, false)
+	draw_line(origin + Vector2(2.0, 4.0) * sc, origin + Vector2(14.0, 18.0) * sc, hot, 3.0 * sc, false)
 
 
 func _draw_prop(origin: Vector2, pr: Dictionary, island: Dictionary, pal: Dictionary) -> void:
