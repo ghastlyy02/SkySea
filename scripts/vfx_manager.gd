@@ -10,6 +10,8 @@ extends Node2D
 const MAX_VFX := 40
 const MAX_NUMBERS := 12
 const MAX_SPRITES := 16
+## Ограничение перерисовки слоя VFX: 30 Гц вместо каждого кадра (экономия GPU/CPU на телефоне).
+const VFX_REDRAW_INTERVAL := 0.033
 const SPRITE_DIR := "res://assets/vfx/"
 const SPRITE_FRAME_COUNTS: Array[int] = [8, 6, 5, 4, 3, 2, 1, 12, 16]
 
@@ -52,6 +54,7 @@ var game: SkySeaMain = null
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var time: float = 0.0
 var was_active: bool = false
+var _redraw_accum: float = 0.0
 var _font: Font = null
 
 var _kind: PackedInt32Array = PackedInt32Array()
@@ -394,7 +397,8 @@ func _wake() -> void:
 		set_process(true)
 	if not visible:
 		visible = true
-	queue_redraw()
+		_redraw_accum = 1.0
+		queue_redraw()
 
 
 func wake() -> void:
@@ -869,7 +873,7 @@ func spawn_dragon_lightning(origin: Vector2, height: float, width: float, life: 
 
 func spawn_dragon_claw(pos: Vector2, angle: float, radius: float, style_id: float, color: Color) -> void:
 	_wake()
-	var idx: int = _alloc_slot(K_DRAGON_CLAW, pos, color, radius, 0.26)
+	var idx: int = _alloc_slot(K_DRAGON_CLAW, pos, color, radius, 0.30)
 	_ang[idx] = angle
 	_style[idx] = style_id
 	_arc[idx] = style_id
@@ -952,6 +956,43 @@ func _draw_dragon_crescent(pos: Vector2, ang: float, rad: float, arc: float, thi
 	draw_colored_polygon(_dr_a, Color(0.165, 0.043, 0.047, a * 0.90))
 	draw_colored_polygon(_dr_b, Color(col.r, col.g, col.b, a * 0.94))
 	draw_colored_polygon(_dr_c, Color(1.0, 0.878, 0.4, a * 0.96))
+
+
+## Коготь M1 дракона как в референсе: широкое почти чёрное лезвие с огненной
+## кромкой (оранжевый кант + жёлто-белая раскалённая линия) по внешней дуге.
+## Три слоя за один проход тригонометрии, буферы _dr_a/_dr_b/_dr_c общие.
+func _draw_dragon_claw_mark(pos: Vector2, ang: float, rad: float, arc: float, thick: float, alpha: float, t: float, col: Color) -> void:
+	var a: float = clampf(alpha, 0.0, 1.0)
+	if a <= 0.004:
+		return
+	var base_r: float = rad * (0.78 + 0.24 * t)
+	var blade_w: float = thick * (1.0 - t * 0.25)
+	var n: int = CRESCENT_SEG
+	var start: float = ang - arc * 0.5
+	var extra: float = blade_w * 1.45
+	var k: int = 0
+	while k <= n:
+		var th: float = start + arc * (float(k) / float(n))
+		var cs: float = cos(th)
+		var sn: float = sin(th)
+		var tp: float = _taper[k]
+		var ii: int = n + 1 + (n - k)
+		var o_r: float = base_r + extra * tp
+		# Тёмное тело когтя (почти чёрное, с багровым подтоном).
+		_dr_a[k] = pos + Vector2(cs * o_r, sn * o_r)
+		_dr_a[ii] = pos + Vector2(cs * (base_r - blade_w * 0.42 * tp), sn * (base_r - blade_w * 0.42 * tp))
+		# Оранжево-красный кант по внешней кромке.
+		_dr_b[k] = pos + Vector2(cs * o_r, sn * o_r)
+		var m_r: float = base_r + extra * 0.30 * tp
+		_dr_b[ii] = pos + Vector2(cs * m_r, sn * m_r)
+		# Раскалённая жёлто-белая линия на самом краю.
+		_dr_c[k] = pos + Vector2(cs * o_r, sn * o_r)
+		var c_r: float = base_r + extra * 0.66 * tp
+		_dr_c[ii] = pos + Vector2(cs * c_r, sn * c_r)
+		k += 1
+	draw_colored_polygon(_dr_a, Color(0.070, 0.034, 0.040, a * 0.95))
+	draw_colored_polygon(_dr_b, Color(col.r * 1.0, col.g * 0.72, col.b * 0.46, a * 0.96))
+	draw_colored_polygon(_dr_c, Color(1.0, 0.93, 0.56, a * 0.98))
 
 
 func _draw_dragon_flame_cone(from: Vector2, to: Vector2, width: float, alpha: float, _t: float, phase: float) -> void:
@@ -1535,7 +1576,13 @@ func _process(delta: float) -> void:
 			_num_active = 0
 	var has_proj: bool = game != null and is_instance_valid(game) and not game.projectiles.is_empty()
 	var active: bool = any_vfx or any_num or has_proj or any_spr
-	if active or was_active:
+	if active:
+		_redraw_accum += delta
+		if _redraw_accum >= VFX_REDRAW_INTERVAL:
+			_redraw_accum = 0.0
+			queue_redraw()
+	elif was_active:
+		_redraw_accum = 0.0
 		queue_redraw()
 	was_active = active
 	if not active:
@@ -1782,24 +1829,40 @@ func _draw() -> void:
 			elif k == K_DRAGON_LIGHTNING:
 				_draw_dragon_lightning_shape(pos, _aux[i], rad, col, 1.0 - t, t, _seed[i])
 			elif k == K_DRAGON_CLAW:
-				var ac: float = clampf((1.0 - t) * 1.22, 0.0, 1.0)
+				var ac: float = clampf((1.0 - t) * 1.30, 0.0, 1.0)
 				var sv: int = int(round(_style[i]))
 				var hybrid_c: bool = sv >= 5
 				var idx_c: int = (sv - 5) if hybrid_c else sv
 				var total_c: int = 5 if hybrid_c else 4
 				var is_final_c: bool = idx_c >= total_c - 1
-				var side_v: Vector2 = Vector2(-sin(_ang[i]), cos(_ang[i]))
-				var arc_c: float = (1.36 if is_final_c else 1.02) + float(idx_c) * 0.035
-				var thick_c: float = rad * ((0.105 if hybrid_c else 0.082) * (1.24 if is_final_c else 1.0))
-				var kk: int = 0
-				while kk < 3:
-					var off_c: float = float(kk) - 1.0
-					var cpos: Vector2 = pos + side_v * (off_c * rad * 0.235)
-					var aang_c: float = _ang[i] + off_c * 0.13
-					_draw_dragon_crescent(cpos, aang_c, rad * (1.0 - absf(off_c) * 0.13), arc_c, thick_c, ac, t, col)
-					kk += 1
+				var ang0: float = _ang[i]
+				var fwd_c: Vector2 = Vector2(cos(ang0), sin(ang0))
+				var side_v: Vector2 = Vector2(-sin(ang0), cos(ang0))
+				var thick_c: float = rad * (0.094 if hybrid_c else 0.082)
+				if idx_c <= 0:
+					# 1-й удар: два длинных косых когтя крест-накрест.
+					_draw_dragon_claw_mark(pos + side_v * (rad * 0.05), ang0 + 0.16, rad * 1.00, 1.06, thick_c, ac, t, col)
+					_draw_dragon_claw_mark(pos - side_v * (rad * 0.11) + fwd_c * (rad * 0.03), ang0 - 0.12, rad * 0.88, 0.98, thick_c * 0.88, ac, t, col)
+				elif idx_c == 1:
+					# 2-й удар: перекрестный веер из трёх разрезов.
+					_draw_dragon_claw_mark(pos, ang0 + 0.44, rad * 0.94, 1.00, thick_c, ac, t, col)
+					_draw_dragon_claw_mark(pos, ang0 - 0.38, rad * 0.98, 1.02, thick_c, ac, t, col)
+					_draw_dragon_claw_mark(pos + fwd_c * (rad * 0.08), ang0 + 0.02, rad * 0.78, 0.86, thick_c * 0.84, ac, t, col)
+				elif idx_c == 2:
+					# 3-й удар: широкий веер из 4 (гибрид — 5) параллельных когтей.
+					var cnt_c: int = 5 if hybrid_c else 4
+					var ci: int = 0
+					while ci < cnt_c:
+						var cf: float = float(ci) - float(cnt_c - 1) * 0.5
+						_draw_dragon_claw_mark(pos + side_v * (cf * rad * 0.13) - fwd_c * (absf(cf) * rad * 0.04), ang0 + cf * 0.15, rad * (0.88 + 0.05 * absf(cf)), 0.96, thick_c * 0.88, ac, t, col)
+						ci += 1
+				else:
+					# Финальный удар: огромный крестовой разрез (X) с росчерком в центре.
+					_draw_dragon_claw_mark(pos, ang0 + 0.68, rad * 1.06, 1.20, thick_c * 1.28, ac, t, col)
+					_draw_dragon_claw_mark(pos, ang0 - 0.68, rad * 1.06, 1.20, thick_c * 1.28, ac, t, col)
+					_draw_dragon_claw_mark(pos + fwd_c * (rad * 0.10), ang0, rad * 0.74, 0.82, thick_c * 0.84, ac * 0.9, t, col)
 				if is_final_c:
-					draw_arc(pos, rad * (0.62 + 0.30 * t), _ang[i] - 0.82, _ang[i] + 0.82, 12, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, ac * 0.72), 3.0, false)
+					draw_arc(pos, rad * (0.54 + 0.26 * t), ang0 - 1.0, ang0 + 1.0, 12, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, ac * 0.78), 3.2, false)
 			elif k == K_DRAGON_SLASH:
 				var asl: float = clampf((1.0 - t) * 1.24, 0.0, 1.0)
 				_draw_dragon_crescent(pos, _ang[i], rad, 1.12, _aux[i], asl, t, col)

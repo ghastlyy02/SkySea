@@ -3349,6 +3349,8 @@ func cast_fruit_skill(fruit_id: String, slot: int, origin: Vector2, dir: Vector2
 # ---------------------------------------------------------------------------
 
 func _dragon_mouth(caster: Player) -> Vector2:
+	if caster.is_dragon_east_form():
+		return caster.dragon_mouth_world()
 	var f: Vector2 = caster.facing
 	if f.length() < 0.1:
 		f = Vector2.RIGHT
@@ -3424,18 +3426,18 @@ func dragon_jet_tick(caster: Player, delta: float) -> void:
 	dir = dir.normalized()
 	var mouth: Vector2 = _dragon_mouth(caster)
 	var end: Vector2 = mouth + dir * 360.0
-	if _dragon_jet_fx_accum >= 0.055 and fx != null:
+	if _dragon_jet_fx_accum >= 0.065 and fx != null:
 		_dragon_jet_fx_accum = 0.0
 		var perp: Vector2 = Vector2(-dir.y, dir.x)
-		var wob: float = sin(world_time * 18.0) * 10.0
-		fx.spawn_dragon_jet(mouth, end + perp * wob, 16.0, 0.16)
-		if rng.randf() < 0.5:
+		var wob: float = sin(world_time * 18.0) * 12.0
+		fx.spawn_dragon_jet(mouth, end + perp * wob, 20.0, 0.18)
+		if rng.randf() < 0.35:
 			fx.spawn_spark(end + perp * wob, DRAGON_COL_CORE, 3.4, 0.22)
-	if _dragon_jet_accum >= 0.115:
+	if _dragon_jet_accum >= 0.12:
 		_dragon_jet_accum = 0.0
 		var tick_dmg: float = _dragon_m1_dmg(caster) * 0.40
-		_hit_segment(mouth, end, 26.0, tick_dmg, "fire", 60.0, 0.0, 0.0, "fruit", false, false)
-		_ignite_segment(mouth, end, 34.0, 2.2, tick_dmg * 0.30)
+		_hit_segment(mouth, end, 28.0, tick_dmg, "fire", 60.0, 0.0, 0.0, "fruit", false, false)
+		_ignite_segment(mouth, end, 36.0, 2.2, tick_dmg * 0.30)
 
 
 func _cast_dragon_skill(kind: String, origin: Vector2, dir: Vector2, caster: Player, aim_point: Vector2, hold: bool, base_dmg: float, fcol: Color) -> void:
@@ -3451,6 +3453,7 @@ func _cast_dragon_skill(kind: String, origin: Vector2, dir: Vector2, caster: Pla
 					"focus": focus,
 					"dir": dir,
 					"t": 0.86,
+					"dur": 0.86,
 					"tick": 0.24,
 					"dmg": base_dmg * 1.75
 				}
@@ -3473,12 +3476,14 @@ func _cast_dragon_skill(kind: String, origin: Vector2, dir: Vector2, caster: Pla
 				shake_camera(0.14, 9.0)
 		"dragon_pincer":
 			if caster.is_dragon_east_form():
-				# East: петля корпусом и резкий удар вниз с боковой ударной волной.
+				# East: плавная петля вперёд и довод в точку удара (без телепорта дракона),
+				# затем удар вниз с боковой ударной волной.
 				var slam_pos: Vector2 = _clamp_aim_point(origin, dir, aim_point, 250.0, 0.76)
-				caster.start_dragon_loop(origin, dir, 0.60)
-				dragon_fx.append({"t": 0.66, "type": "pincer_slam", "caster": caster, "pos": slam_pos, "dir": dir, "dmg": base_dmg * 2.35})
+				caster.start_dragon_loop(origin, dir, 0.62, slam_pos)
+				dragon_fx.append({"t": 0.60, "type": "pincer_slam", "caster": caster, "pos": slam_pos, "dir": dir, "dmg": base_dmg * 2.35})
 				if fx != null:
 					fx.spawn_ring(origin, fcol, 105.0, 0.36)
+					fx.spawn_dragon_ring(slam_pos, dir.angle(), 92.0, 0.56)
 					fx.spawn_burst(origin, DRAGON_COL_HI, 6, 190.0, 4.0)
 				shake_camera(0.08, 4.0)
 			else:
@@ -3507,6 +3512,8 @@ func _cast_dragon_skill(kind: String, origin: Vector2, dir: Vector2, caster: Pla
 			if fx != null:
 				fx.spawn_dragon_disc(dfocus + Vector2(0.0, -18.0), DRAGON_COL_HI, 42.0, 0.95)
 				fx.spawn_ring(dfocus, DRAGON_COL_CORE, 122.0, 0.42)
+				# Долгий телеграф зоны падения, пока диск уходит за верхний край.
+				fx.spawn_ring(dfocus, DRAGON_COL_HI, 208.0, 1.48)
 				fx.spawn_burst(dfocus, fcol, 8, 200.0, 4.0)
 			var mi: int = 0
 			while mi < 5:
@@ -3573,17 +3580,13 @@ func _cast_dragon_skill(kind: String, origin: Vector2, dir: Vector2, caster: Pla
 			# Draconic Soar: база/гибрид — крылатый рывок с захватом; East — волновой полёт с кратером.
 			if caster.is_dragon_east_form():
 				var end_e: Vector2 = _clamp_aim_point(origin, dir, aim_point, 460.0, 0.78)
-				caster.start_dragon_soar(origin, end_e, 0.30, true, dir)
+				# Шлейф и послеобразы теперь рождаются по мере полёта (в _process_dragon_soar),
+				# а не статично в момент каста.
+				caster.start_dragon_soar(origin, end_e, 0.36, true, dir)
 				if fx != null:
 					fx.spawn_ring(origin, fcol, 112.0, 0.30)
+					fx.spawn_dragon_ring(origin, dir.angle(), 86.0, 0.34)
 					fx.spawn_burst(origin, DRAGON_COL_HI, 6, 220.0, 4.0)
-					var perp_e: Vector2 = Vector2(-dir.y, dir.x)
-					var ai_e: int = 1
-					while ai_e <= 4:
-						var fe: float = float(ai_e) / 5.0
-						var woff: Vector2 = perp_e * (sin(fe * PI * 2.2) * 32.0 * (1.0 - fe * 0.35))
-						fx.spawn_afterimage(origin.lerp(end_e, fe) + woff, dir, DRAGON_COL_HI, 0.26)
-						ai_e += 1
 			else:
 				var end_b: Vector2 = _clamp_aim_point(origin, dir, aim_point, 460.0, 0.78)
 				var grab_target: Enemy = _nearest_enemy(end_b, 135.0)
@@ -3677,7 +3680,10 @@ func _update_dragon_channel(delta: float) -> void:
 		_hit_circle(focus, 175.0, tick_dmg, "fire", 0.0, 0.0, 0.0, "fruit", true, false)
 		_ignite_circle(focus, 185.0, 1.2, tick_dmg * 0.4)
 		if fx != null:
-			fx.spawn_ring(focus, DRAGON_COL_HI, 88.0, 0.26)
+			var dur_ch: float = maxf(0.1, float(dragon_channel.get("dur", 0.86)))
+			var prog_ch: float = clampf(1.0 - float(dragon_channel.get("t", 0.86)) / dur_ch, 0.0, 1.0)
+			fx.spawn_dragon_ring(focus, dir.angle(), 62.0 + 84.0 * prog_ch, 0.30)
+			fx.spawn_spark(focus, DRAGON_COL_CORE, 3.8, 0.26)
 	dragon_channel["tick"] = tick_t
 	var t_left: float = float(dragon_channel.get("t", 0.0)) - delta
 	dragon_channel["t"] = t_left
@@ -3710,8 +3716,7 @@ func _fire_dragon_event(ev: Dictionary) -> void:
 			var caster: Player = ev.get("caster") as Player
 			if caster == null or not is_instance_valid(caster) or caster.dead:
 				return
-			if caster.is_dragon_east_form():
-				caster.global_position = pos
+			# Позицию дракон уже плавно занял петлёй — телепорт не нужен.
 			var sdir: Vector2 = ev.get("dir", Vector2.RIGHT) as Vector2
 			if fx != null:
 				fx.spawn_dragon_crater(pos, 150.0)

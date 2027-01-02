@@ -82,12 +82,19 @@ var _fury_toast_cd: float = 0.0
 var dragon_loop_timer: float = 0.0
 var dragon_loop_angle: float = 0.0
 var dragon_loop_center: Vector2 = Vector2.ZERO
+var dragon_loop_start: Vector2 = Vector2.ZERO
+var dragon_loop_end: Vector2 = Vector2.ZERO
+var dragon_loop_time: float = 0.0
+var dragon_loop_duration: float = 0.6
+var dragon_loop_radius: float = 74.0
 var dragon_soar_timer: float = 0.0
 var dragon_soar_duration: float = 0.34
 var dragon_soar_dir: Vector2 = Vector2.RIGHT
 var dragon_soar_start: Vector2 = Vector2.ZERO
 var dragon_soar_end: Vector2 = Vector2.ZERO
+var dragon_soar_prev: Vector2 = Vector2.ZERO
 var dragon_soar_east: bool = false
+var _soar_trail_timer: float = 0.0
 var water_tick: float = 0.0
 var water_knockback: float = 0.0
 var ice_trail_timer: float = 0.0
@@ -581,19 +588,27 @@ func _enter_dragon_form(form: int, from_form: int, origin: Vector2, d: Vector2, 
 	return form
 
 
-func start_dragon_loop(center: Vector2, dir: Vector2, duration: float) -> void:
+## Плавная петля X (East) без телепорта: круг вперёд от текущей позиции,
+## затем короткий довод в точку удара slam_pos.
+func start_dragon_loop(origin: Vector2, dir: Vector2, duration: float, slam_pos: Vector2 = Vector2.INF) -> void:
 	var d: Vector2 = dir
 	if d.length() < 0.05:
 		d = facing
 	if d.length() < 0.05:
 		d = Vector2.RIGHT
 	d = d.normalized()
-	dragon_loop_center = center
-	dragon_loop_angle = d.angle()
-	dragon_loop_timer = maxf(0.1, duration)
+	dragon_loop_start = global_position
+	dragon_loop_end = slam_pos if slam_pos != Vector2.INF else origin
+	dragon_loop_radius = 74.0
+	dragon_loop_center = dragon_loop_start + d * dragon_loop_radius
+	dragon_loop_angle = (dragon_loop_start - dragon_loop_center).angle()
+	dragon_loop_time = 0.0
+	dragon_loop_duration = maxf(0.2, duration)
+	dragon_loop_timer = dragon_loop_duration
 	dragon_soar_timer = 0.0
 	dragon_soar_east = false
-	facing = d
+	# В начале петли дракон уходит вверх по касательной, не меняя позицию скачком.
+	facing = Vector2(-sin(dragon_loop_angle), cos(dragon_loop_angle))
 	invuln_timer = maxf(invuln_timer, dragon_loop_timer + 0.1)
 
 
@@ -610,9 +625,31 @@ func start_dragon_soar(start_pos: Vector2, end_pos: Vector2, duration: float, ea
 	dragon_soar_timer = dragon_soar_duration
 	dragon_soar_dir = d
 	dragon_soar_east = east
+	dragon_soar_prev = start_pos
+	_soar_trail_timer = 0.0
 	dragon_loop_timer = 0.0
 	facing = d
 	invuln_timer = maxf(invuln_timer, dragon_soar_duration + 0.12)
+
+
+## Точка пасти дракона для VFX/лучей: у East — фактическая позиция головы позвоночника.
+func dragon_mouth_world() -> Vector2:
+	if dragon_form == FORM_EAST and _dragon_vis_active and _dragon_vis.initialized:
+		var f: Vector2 = facing
+		if f.length() < 0.1:
+			f = Vector2.RIGHT
+		f = f.normalized()
+		var head0: Vector2 = _dragon_vis.nodes[0]
+		return head0 + f * 22.0 + Vector2(0.0, 2.0)
+	return _dragon_head_base() + Vector2(0.0, -18.0)
+
+
+func _dragon_head_base() -> Vector2:
+	var f: Vector2 = facing
+	if f.length() < 0.1:
+		f = Vector2.RIGHT
+	f = f.normalized()
+	return global_position + f * 26.0
 
 
 func _is_attack_held() -> bool:
@@ -869,10 +906,20 @@ func _process_dragon_soar(delta: float) -> void:
 	var pos: Vector2 = dragon_soar_start.lerp(dragon_soar_end, e)
 	var perp: Vector2 = Vector2(-dragon_soar_dir.y, dragon_soar_dir.x)
 	if dragon_soar_east:
-		pos += perp * (sin(t * PI * 2.2) * 34.0 * (1.0 - t * 0.35))
+		pos += perp * (sin(t * PI * 2.2) * 38.0 * (1.0 - t * 0.30))
 	# Ускорение вниз во время пикирования.
-	pos += Vector2(0.0, 92.0 * t * t)
+	if not dragon_soar_east:
+		pos += Vector2(0.0, 92.0 * t * t)
 	global_position = pos
+	# Огненный шлейф вдоль волны полёта East (прогрессивно, а не заранее).
+	if dragon_soar_east and game != null and game.fx != null:
+		_soar_trail_timer -= delta
+		if _soar_trail_timer <= 0.0:
+			_soar_trail_timer = 0.04
+			game.fx.spawn_dragon_jet(dragon_soar_prev + Vector2(0.0, 16.0), pos + Vector2(0.0, 16.0), 15.0, 0.24)
+			if int(t * 20.0) % 3 == 0:
+				game.fx.spawn_spark(pos + Vector2(0.0, 14.0), Color("#FFE066"), 3.2, 0.24)
+	dragon_soar_prev = pos
 	velocity = dragon_soar_dir * (560.0 if dragon_soar_east else 620.0)
 	facing = dragon_soar_dir
 	if dragon_soar_timer <= 0.0:
@@ -888,15 +935,33 @@ func _process_dragon_soar(delta: float) -> void:
 
 func _process_dragon_loop(delta: float) -> void:
 	dragon_loop_timer -= delta
-	dragon_loop_angle += delta * 15.2
-	var radius: float = 74.0
-	var offset: Vector2 = Vector2(cos(dragon_loop_angle), sin(dragon_loop_angle)) * radius
-	global_position = dragon_loop_center + offset
-	var tangent: Vector2 = Vector2(-sin(dragon_loop_angle), cos(dragon_loop_angle))
+	dragon_loop_time += delta
+	var dur: float = maxf(0.2, dragon_loop_duration)
+	var tt: float = clampf(dragon_loop_time / dur, 0.0, 1.0)
+	var loop_frac: float = 0.70
+	var pos: Vector2 = global_position
+	var tangent: Vector2 = facing
+	if dragon_loop_timer > 0.0 and tt < loop_frac:
+		var lt: float = tt / loop_frac
+		var ang: float = dragon_loop_angle + TAU * lt
+		pos = dragon_loop_center + Vector2(cos(ang), sin(ang)) * dragon_loop_radius
+		tangent = Vector2(-sin(ang), cos(ang))
+	else:
+		# Последние 30%: плавный довод из начала петли в точку удара (без скачка).
+		var st: float = clampf((tt - loop_frac) / maxf(0.05, 1.0 - loop_frac), 0.0, 1.0)
+		var ee: float = st * st * (3.0 - 2.0 * st)
+		pos = dragon_loop_start.lerp(dragon_loop_end, ee)
+		var sd: Vector2 = dragon_loop_end - dragon_loop_start
+		if sd.length_squared() > 1.0:
+			tangent = sd.normalized()
+		else:
+			tangent = Vector2(-sin(dragon_loop_angle), cos(dragon_loop_angle))
+	global_position = pos
 	velocity = tangent * 620.0
 	facing = tangent
 	if dragon_loop_timer <= 0.0:
 		dragon_loop_timer = 0.0
+		global_position = dragon_loop_end
 		velocity = Vector2.ZERO
 
 
@@ -1214,6 +1279,30 @@ func _dragon_attack(source_mode: String) -> void:
 		return
 	var hybrid: bool = dragon_form == FORM_HYBRID
 	var combo_len: int = 5 if hybrid else 4
+	var atk_range: float = 178.0 if hybrid else 138.0
+	# Мягкая доводка на ближайшую цель в конусе удара: клики не «промахиваются» мимо визуала.
+	var aim_best: Enemy = null
+	var aim_best_d2: float = 1000000000.0
+	var aim_reach: float = atk_range * 1.22
+	var ei0: int = game.enemies.size() - 1
+	while ei0 >= 0:
+		var en: Enemy = game.enemies[ei0]
+		ei0 -= 1
+		if not is_instance_valid(en) or en.dead:
+			continue
+		var te0: Vector2 = en.global_position - global_position
+		var d0: float = te0.length_squared()
+		if d0 > (aim_reach + en.body_radius) * (aim_reach + en.body_radius):
+			continue
+		if d0 > 72.0 * 72.0 and facing.dot(te0.normalized()) < 0.30:
+			continue
+		if d0 < aim_best_d2:
+			aim_best_d2 = d0
+			aim_best = en
+	if aim_best != null and is_instance_valid(aim_best):
+		var td0: Vector2 = aim_best.global_position - global_position
+		if td0.length_squared() > 0.01:
+			facing = td0.normalized()
 	if combo_window > 0.0:
 		combo_index = (combo_index + 1) % combo_len
 	else:
@@ -1223,40 +1312,39 @@ func _dragon_attack(source_mode: String) -> void:
 	if aura_active:
 		base_dmg *= 1.30
 	var dmg_mult: float = 1.0
-	var atk_range: float = 156.0 if hybrid else 112.0
-	var lock_time: float = 0.17
-	var half_ang: float = 0.98 if hybrid else 0.78
+	var lock_time: float = 0.16
+	var half_ang: float = 0.98 if hybrid else 0.82
 	if hybrid:
 		match combo_index:
 			1:
 				dmg_mult = 1.06
-				lock_time = 0.18
+				lock_time = 0.17
 			2:
 				dmg_mult = 1.12
-				lock_time = 0.19
+				lock_time = 0.18
 			3:
 				dmg_mult = 1.22
 				atk_range *= 1.05
-				lock_time = 0.21
+				lock_time = 0.20
 			4:
 				dmg_mult = 1.66
 				atk_range *= 1.14
-				half_ang = 1.12
-				lock_time = 0.28
+				half_ang = 1.15
+				lock_time = 0.27
 	else:
 		match combo_index:
 			1:
 				dmg_mult = 1.08
-				lock_time = 0.18
+				lock_time = 0.17
 			2:
 				dmg_mult = 1.22
 				atk_range *= 1.06
-				lock_time = 0.20
+				lock_time = 0.19
 			3:
 				dmg_mult = 1.62
 				atk_range *= 1.16
-				half_ang = 0.96
-				lock_time = 0.26
+				half_ang = 1.0
+				lock_time = 0.25
 	var final_hit: bool = combo_index == combo_len - 1
 	var dmg: float = base_dmg * dmg_mult
 	if game.fx != null:
@@ -1268,16 +1356,17 @@ func _dragon_attack(source_mode: String) -> void:
 	var hit_any: bool = false
 	var hit_pos: Vector2 = global_position + facing * atk_range * 0.62
 	var got_hit_pos: bool = false
+	var hit_origin: Vector2 = global_position + facing * 12.0
 	var ei: int = game.enemies.size() - 1
 	while ei >= 0:
 		var enemy: Enemy = game.enemies[ei]
 		ei -= 1
 		if not is_instance_valid(enemy) or enemy.dead:
 			continue
-		var to_e: Vector2 = enemy.global_position - global_position
+		var to_e: Vector2 = enemy.global_position - hit_origin
 		var reach: float = atk_range + enemy.body_radius
 		if to_e.length_squared() <= reach * reach:
-			if to_e.length_squared() < 54.0 * 54.0 or facing.dot(to_e.normalized()) > 0.12:
+			if to_e.length_squared() < 54.0 * 54.0 or facing.dot(to_e.normalized()) > 0.02:
 				var kb: Vector2 = to_e.normalized() * (190.0 if final_hit else 86.0)
 				enemy.take_damage(dmg, "fire", kb, 0.0, 0.16 if final_hit else 0.0, source_mode, false, false)
 				if hybrid:
@@ -1291,11 +1380,13 @@ func _dragon_attack(source_mode: String) -> void:
 			hit_any = true
 		game.net.hit_remote_players_cone(global_position, facing, atk_range, half_ang, dmg)
 	if game.fx != null:
-		var claw_col: Color = Color("#FF7A2E") if not hybrid else Color("#FF9438")
-		game.fx.spawn_dragon_claw(global_position + facing * atk_range * 0.52, facing.angle(), atk_range * 0.82, float(combo_index) + (5.0 if hybrid else 0.0), claw_col)
+		var claw_col: Color = Color("#FF7A2E") if not hybrid else Color("#FF8A32")
+		var vis_rad: float = atk_range * (0.92 if hybrid else 0.86)
+		game.fx.spawn_dragon_claw(global_position + facing * atk_range * 0.46, facing.angle(), vis_rad, float(combo_index) + (5.0 if hybrid else 0.0), claw_col)
 		if final_hit:
 			game.fx.spawn_shockwave(hit_pos, Color("#FF7A2E"), atk_range * 1.05, 0.36)
-			game.fx.spawn_ring(global_position + facing * 28.0, Color("#FFE066"), atk_range * 0.72, 0.26)
+			game.fx.spawn_ring(global_position + facing * 28.0, Color("#FFE066"), atk_range * 0.78, 0.28)
+			game.fx.spawn_burst(global_position + facing * atk_range * 0.72, Color("#FFE066"), 6, 260.0, 4.2)
 			game.shake_camera(0.06, 6.5)
 		if hit_any:
 			game.fx.spawn_burst(hit_pos, Color("#FF9438"), 5, 165.0, 3.8)
@@ -1735,9 +1826,7 @@ func _draw() -> void:
 		return
 	if is_dragon_east_form():
 		# Восточный дракон: длинное 2D-тело-змей, предвыделенные буферы без аллокаций.
-		var pal_e: Dictionary = WorldData.palette()
-		var sh_e: Color = pal_e["shadow"]
-		draw_circle(Vector2(0.0, 34.0), 56.0, Color(sh_e.r, sh_e.g, sh_e.b, sh_e.a * 0.36))
+		draw_circle(Vector2(0.0, 34.0), 56.0, Color(0.0, 0.0, 0.0, 0.20))
 		_dragon_vis.draw_east(self, -global_position, bob_time)
 		return
 	var pal: Dictionary = WorldData.palette()
@@ -1834,7 +1923,7 @@ func _draw() -> void:
 	# Руки чубрика рисует ChubrikVisuals: ровно две (левая и правая) только на слоте «Борьба»,
 	# на слотах меча и плода руки полностью скрыты. Процедурные руки здесь не дублируются.
 	# Визуал удара: без следов клинка в «Борьбе» (там работают сферы давления VFX).
-	if attack_anim > 0.0 and (mode == "sword" or mode == "fruit_eaten"):
+	if attack_anim > 0.0 and (mode == "sword" or mode == "fruit_eaten") and not (mode == "fruit_eaten" and current_fruit == DRAGON_ID):
 		var progress: float = 1.0 - clampf(attack_anim / atk_total, 0.0, 1.0)
 		var col: Color = accent_col.lightened(0.45)
 		if mode == "fruit_eaten" and current_fruit == "ice":
