@@ -43,6 +43,8 @@ const K_DRAGON_LIGHTNING := 27
 const K_DRAGON_CLAW := 28
 const K_DRAGON_SLASH := 29
 const K_DRAGON_STAR := 30
+const K_DRAGON_PORTAL := 31
+const K_DRAGON_WINGS := 32
 
 const CRESCENT_SEG := 10
 
@@ -98,6 +100,10 @@ var _dr_pts: PackedVector2Array = PackedVector2Array()
 var _dr_pts2: PackedVector2Array = PackedVector2Array()
 var _dr_ov: PackedVector2Array = PackedVector2Array()
 var _dr_fill: PackedVector2Array = PackedVector2Array()
+var _dr_portal: PackedVector2Array = PackedVector2Array()
+var _dr_portal2: PackedVector2Array = PackedVector2Array()
+var _dr_wing: PackedVector2Array = PackedVector2Array()
+var _dr_wing2: PackedVector2Array = PackedVector2Array()
 
 # --- Спрайтшиты VFX: пул из 16 Sprite2D, зелёный хромакей, двухслойные эффекты ---
 var _sprites: Array[Sprite2D] = []
@@ -147,6 +153,10 @@ func _alloc_draw_buffers() -> void:
 	_dr_pts2.resize(4)
 	_dr_ov.resize(17)
 	_dr_fill.resize(16)
+	_dr_portal.resize(32)
+	_dr_portal2.resize(17)
+	_dr_wing.resize(8)
+	_dr_wing2.resize(8)
 
 
 func setup(main_ref: SkySeaMain) -> void:
@@ -880,6 +890,21 @@ func spawn_dragon_star(pos: Vector2, color: Color, radius: float, life: float) -
 	_ang[idx] = rng.randf_range(0.0, TAU)
 
 
+## Небесный огненный портал трансформации Imperial Evolution (V): тёмный разлом
+## в багрово-золотом кольце, раскрывается и закрывается за время жизни.
+func spawn_dragon_portal(pos: Vector2, radius: float, life: float) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_DRAGON_PORTAL, pos, DR_HI, radius, life)
+	_ang[idx] = rng.randf_range(-0.10, 0.10)
+
+
+## Силуэт огненных крыльев, вспыхивающих за спиной в момент трансформации.
+func spawn_dragon_wings(pos: Vector2, dir: Vector2, size: float, life: float) -> void:
+	_wake()
+	var idx: int = _alloc_slot(K_DRAGON_WINGS, pos, DR_HI, size, life)
+	_ang[idx] = dir.angle()
+
+
 ## Огненный кратер на поверхности (приземление Draconic Soar в East).
 func spawn_dragon_crater(pos: Vector2, radius: float) -> void:
 	_wake()
@@ -995,6 +1020,157 @@ func _draw_dragon_lightning_shape(pos: Vector2, height: float, width: float, col
 	# Вспышка у земли.
 	draw_circle(pos, width * 3.4, Color(col.r, col.g, col.b, a * 0.24))
 	draw_arc(pos, width * (2.6 + 2.2 * t), 0.0, TAU, 12, Color(1.0, 0.9, 0.5, a * 0.72), 2.6 * (1.0 - t * 0.45), false)
+
+
+func _draw_dragon_portal(pos: Vector2, rad: float, _life_ratio: float, t: float, tilt: float) -> void:
+	var open: float = clampf(t / 0.22, 0.0, 1.0)
+	var close: float = clampf((1.0 - t) / 0.24, 0.0, 1.0)
+	var env: float = minf(open, close)
+	if env <= 0.001:
+		return
+	var rx: float = rad * (0.55 + 0.45 * open)
+	var ry: float = rx * 0.44
+	var ct: float = cos(tilt)
+	var st: float = sin(tilt)
+	# Нисходящие лучи света из разлома.
+	var ray_a: float = env * 0.20
+	var rays: int = 0
+	while rays < 3:
+		var rf: float = float(rays) - 1.0
+		var r0: Vector2 = pos + Vector2(rf * rx * 0.38, ry * 0.55)
+		var r1: Vector2 = r0 + Vector2(rf * rx * 0.22, 250.0 + float(rays % 2) * 60.0)
+		draw_line(r0, r1, Color(DR_HI.r, DR_HI.g, DR_HI.b, ray_a), 10.0, false)
+		draw_line(r0, r1, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, ray_a * 0.85), 4.0, false)
+		rays += 1
+	# Три слоя рваной огненной короны (расширение -> тело -> ядро).
+	var layer: int = 0
+	while layer < 3:
+		var rmul: float = 1.34 if layer == 0 else (1.0 if layer == 1 else 0.74)
+		var spike: float = 0.20 if layer == 0 else (0.15 if layer == 1 else 0.09)
+		var rot: float = (0.9 if layer == 0 else (1.15 if layer == 1 else -0.8)) * time
+		var k: int = 0
+		while k < 32:
+			var a: float = TAU * float(k) / 32.0 + rot
+			var jag: float = 1.0 + (spike if k % 2 == 0 else -spike * 0.35) * (0.72 + 0.28 * sin(time * 7.0 + float(k) * 1.3))
+			var lx: float = cos(a) * rx * rmul * jag
+			var ly: float = sin(a) * ry * rmul * jag
+			_dr_portal[k] = pos + Vector2(lx * ct - ly * st, lx * st + ly * ct)
+			k += 1
+		if layer == 0:
+			draw_colored_polygon(_dr_portal, Color(DR_OUTLINE.r, DR_OUTLINE.g, DR_OUTLINE.b, env * 0.80))
+		elif layer == 1:
+			draw_colored_polygon(_dr_portal, Color(DR_BODY.r, DR_BODY.g, DR_BODY.b, env * 0.96))
+		else:
+			draw_colored_polygon(_dr_portal, Color(DR_HI.r, DR_HI.g, DR_HI.b, env * 0.96))
+		layer += 1
+	# Тёмный зев разлома и вращающиеся золотые кольца.
+	var q: int = 0
+	while q < 16:
+		var va: float = TAU * float(q) / 16.0 + time * 1.5
+		var vx: float = cos(va) * rx * 0.60
+		var vy: float = sin(va) * ry * 0.60
+		_dr_fill[q] = pos + Vector2(vx * ct - vy * st, vx * st + vy * ct)
+		_dr_portal2[q] = _dr_fill[q]
+		q += 1
+	_dr_portal2[16] = _dr_portal2[0]
+	draw_colored_polygon(_dr_fill, Color(0.035, 0.020, 0.030, env * 0.92))
+	draw_polyline(_dr_portal2, Color(1.0, 0.62, 0.22, env * 0.92), 7.0, false)
+	draw_polyline(_dr_portal2, Color(1.0, 0.90, 0.48, env * 0.96), 3.2, false)
+	# Внешнее кольцо.
+	q = 0
+	while q < 16:
+		var oa: float = -TAU * float(q) / 16.0 - time * 0.9
+		var ox: float = cos(oa) * rx * 0.86
+		var oy: float = sin(oa) * ry * 0.86
+		_dr_portal2[q] = pos + Vector2(ox * ct - oy * st, ox * st + oy * ct)
+		q += 1
+	_dr_portal2[16] = _dr_portal2[0]
+	draw_polyline(_dr_portal2, Color(DR_OUTLINE.r, DR_OUTLINE.g, DR_OUTLINE.b, env * 0.85), 10.0, false)
+	draw_polyline(_dr_portal2, Color(DR_HI.r, DR_HI.g, DR_HI.b, env * 0.95), 5.6, false)
+	draw_polyline(_dr_portal2, Color(1.0, 0.95, 0.72, env * 0.95), 2.2, false)
+	# Пульс в центре.
+	var pc: float = 0.5 + 0.5 * sin(time * 9.0)
+	draw_circle(pos, rx * (0.10 + 0.03 * pc), Color(1.0, 0.90, 0.55, env * 0.85))
+
+
+func _draw_dragon_wings(pos: Vector2, ang: float, size: float, _life_ratio: float, t: float) -> void:
+	var env: float = clampf(t / 0.14, 0.0, 1.0) * clampf((1.0 - t) / 0.45, 0.0, 1.0)
+	if env <= 0.001:
+		return
+	var spread: float = 0.42 + 0.58 * clampf(t / 0.28, 0.0, 1.0)
+	var s: float = size * spread
+	var tilt: float = sin(ang) * 0.16
+	var ct: float = cos(tilt)
+	var st: float = sin(tilt)
+	var wing: int = -1
+	while wing <= 1:
+		var sg: float = float(wing)
+		var p1x: float = sg * 0.34 * s
+		var p1y: float = -0.32 * s
+		var p2x: float = sg * 0.88 * s
+		var p2y: float = -0.62 * s
+		var p3x: float = sg * 0.70 * s
+		var p3y: float = -0.26 * s
+		var p4x: float = sg * 1.02 * s
+		var p4y: float = -0.10 * s
+		var p5x: float = sg * 0.70 * s
+		var p5y: float = 0.06 * s
+		var p6x: float = sg * 0.86 * s
+		var p6y: float = 0.30 * s
+		var p7x: float = sg * 0.30 * s
+		var p7y: float = 0.20 * s
+		_dr_wing[0] = pos + Vector2(-6.0 * st, 6.0 * ct)
+		_dr_wing[1] = pos + Vector2(p1x * ct - p1y * st, p1x * st + p1y * ct)
+		_dr_wing[2] = pos + Vector2(p2x * ct - p2y * st, p2x * st + p2y * ct)
+		_dr_wing[3] = pos + Vector2(p3x * ct - p3y * st, p3x * st + p3y * ct)
+		_dr_wing[4] = pos + Vector2(p4x * ct - p4y * st, p4x * st + p4y * ct)
+		_dr_wing[5] = pos + Vector2(p5x * ct - p5y * st, p5x * st + p5y * ct)
+		_dr_wing[6] = pos + Vector2(p6x * ct - p6y * st, p6x * st + p6y * ct)
+		_dr_wing[7] = pos + Vector2(p7x * ct - p7y * st, p7x * st + p7y * ct)
+		var wi: int = 0
+		while wi < 8:
+			_dr_wing[wi] = pos + (_dr_wing[wi] - pos) * 1.12
+			wi += 1
+		draw_colored_polygon(_dr_wing, Color(DR_OUTLINE.r, DR_OUTLINE.g, DR_OUTLINE.b, env * 0.86))
+		wi = 0
+		while wi < 8:
+			_dr_wing[wi] = pos + (_dr_wing[wi] - pos) * (1.0 / 1.12)
+			wi += 1
+		draw_colored_polygon(_dr_wing, Color(DR_BODY.r, DR_BODY.g, DR_BODY.b, env * 0.95))
+		# Внутреннее пламенное свечение крыла.
+		var g1x: float = sg * 0.24 * s
+		var g1y: float = -0.16 * s
+		var g2x: float = sg * 0.62 * s
+		var g2y: float = -0.40 * s
+		var g3x: float = sg * 0.48 * s
+		var g3y: float = -0.14 * s
+		var g4x: float = sg * 0.68 * s
+		var g4y: float = -0.03 * s
+		var g5x: float = sg * 0.44 * s
+		var g5y: float = 0.02 * s
+		var g6x: float = sg * 0.54 * s
+		var g6y: float = 0.17 * s
+		var g7x: float = sg * 0.18 * s
+		var g7y: float = 0.08 * s
+		_dr_wing2[0] = pos + Vector2(0.0, 2.0)
+		_dr_wing2[1] = pos + Vector2(g1x * ct - g1y * st, g1x * st + g1y * ct)
+		_dr_wing2[2] = pos + Vector2(g2x * ct - g2y * st, g2x * st + g2y * ct)
+		_dr_wing2[3] = pos + Vector2(g3x * ct - g3y * st, g3x * st + g3y * ct)
+		_dr_wing2[4] = pos + Vector2(g4x * ct - g4y * st, g4x * st + g4y * ct)
+		_dr_wing2[5] = pos + Vector2(g5x * ct - g5y * st, g5x * st + g5y * ct)
+		_dr_wing2[6] = pos + Vector2(g6x * ct - g6y * st, g6x * st + g6y * ct)
+		_dr_wing2[7] = pos + Vector2(g7x * ct - g7y * st, g7x * st + g7y * ct)
+		draw_colored_polygon(_dr_wing2, Color(DR_HI.r, DR_HI.g, DR_HI.b, env * 0.78))
+		# Костные спицы крыла.
+		var tips: int = 0
+		while tips < 3:
+			var tx: float = p2x if tips == 0 else (p4x if tips == 1 else p6x)
+			var ty: float = p2y if tips == 0 else (p4y if tips == 1 else p6y)
+			var tp: Vector2 = pos + Vector2(tx * ct - ty * st, tx * st + ty * ct)
+			draw_line(pos, tp, Color(DR_OUTLINE.r, DR_OUTLINE.g, DR_OUTLINE.b, env * 0.80), 4.4, false)
+			draw_line(pos, tp, Color(DR_CORE.r, DR_CORE.g, DR_CORE.b, env * 0.94), 1.8, false)
+			tips += 1
+		wing += 2
 
 
 ## Уникальная хореография Z/X/C для каждого из 8 плодов
@@ -1675,6 +1851,10 @@ func _draw() -> void:
 						draw_colored_polygon(_quad_pts, Color(1.0, 0.96, 0.68, ast * 0.96))
 					lays += 1
 				draw_circle(pos, rr_s * 0.20, Color(1.0, 0.98, 0.82, ast * 0.92))
+			elif k == K_DRAGON_PORTAL:
+				_draw_dragon_portal(pos, rad, 1.0 - t, t, _ang[i])
+			elif k == K_DRAGON_WINGS:
+				_draw_dragon_wings(pos, _ang[i], rad, 1.0 - t, t)
 			i += 1
 	if _num_active > 0:
 		var fnt: Font = _font if _font != null else ThemeDB.fallback_font

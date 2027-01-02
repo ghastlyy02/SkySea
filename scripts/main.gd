@@ -3428,7 +3428,7 @@ func dragon_jet_tick(caster: Player, delta: float) -> void:
 		_dragon_jet_fx_accum = 0.0
 		var perp: Vector2 = Vector2(-dir.y, dir.x)
 		var wob: float = sin(world_time * 18.0) * 10.0
-		fx.spawn_dragon_jet(mouth, end + perp * wob, 13.0, 0.15)
+		fx.spawn_dragon_jet(mouth, end + perp * wob, 16.0, 0.16)
 		if rng.randf() < 0.5:
 			fx.spawn_spark(end + perp * wob, DRAGON_COL_CORE, 3.4, 0.22)
 	if _dragon_jet_accum >= 0.115:
@@ -3461,10 +3461,10 @@ func _cast_dragon_skill(kind: String, origin: Vector2, dir: Vector2, caster: Pla
 				shake_camera(0.1, 4.5)
 			else:
 				# Короткое нажатие: прямой луч пламени из пасти.
-				var end_z: Vector2 = mouth_z + dir * 480.0
+				var end_z: Vector2 = mouth_z + dir * 550.0
 				if fx != null:
-					fx.spawn_dragon_beam(mouth_z, end_z, 22.0, 0.34)
-					fx.spawn_dragon_ring(mouth_z, dir.angle(), 72.0, 0.32)
+					fx.spawn_dragon_beam(mouth_z, end_z, 26.0, 0.36)
+					fx.spawn_dragon_ring(mouth_z, dir.angle(), 78.0, 0.34)
 					fx.spawn_shockwave(end_z, fcol, 112.0, 0.34)
 					fx.spawn_ring(end_z, DRAGON_COL_CORE, 70.0, 0.30)
 					fx.spawn_burst(end_z, DRAGON_COL_HI, 6, 210.0, 4.0)
@@ -3511,37 +3511,64 @@ func _cast_dragon_skill(kind: String, origin: Vector2, dir: Vector2, caster: Pla
 			var mi: int = 0
 			while mi < 5:
 				var moff: Vector2 = Vector2((float(mi) - 2.0) * 46.0, (float(mi % 3) - 1.0) * 34.0) + Vector2(cos(float(mi) * 1.7), sin(float(mi) * 2.1)) * 34.0
-				dragon_fx.append({"t": 0.52 + float(mi) * 0.13, "type": "meteor_spawn", "pos": dfocus + moff, "dmg": base_dmg * 0.72})
+				var mside: float = -1.0 if mi % 2 == 0 else 1.0
+				dragon_fx.append({"t": 0.48 + float(mi) * 0.12, "type": "meteor_spawn", "pos": dfocus + moff, "dmg": base_dmg * 0.72, "side": mside})
 				mi += 1
-			dragon_fx.append({"t": 1.42, "type": "downfall_final", "pos": dfocus, "dmg": base_dmg * 1.95})
+			dragon_fx.append({"t": 1.58, "type": "downfall_final", "pos": dfocus, "dmg": base_dmg * 1.95})
 			shake_camera(0.10, 4.0)
 		"dragon_evolution":
-			# Императивная эволюция V: молнии вокруг; в East они запаздывают и уклонимы.
+			# Императивная эволюция V: восходящая трансформация раскрывает небесный портал,
+			# золотой столб и крылья; в East молнии запаздывают и уклонимы. Повторное V
+			# возвращает предыдущую форму без молний и урона.
 			var before_form: int = caster.dragon_form
 			var new_form: int = caster.perform_dragon_evolution(origin, dir)
-			var bolt_count: int = 7
-			var base_ang: float = rng.randf_range(0.0, TAU)
-			var bi: int = 0
-			while bi < bolt_count:
-				var ba: float = base_ang + TAU * float(bi) / float(bolt_count) + rng.randf_range(-0.12, 0.12)
-				var brad: float = 108.0 + rng.randf_range(0.0, 95.0)
-				var bp: Vector2 = origin + Vector2(cos(ba), sin(ba) * 0.72) * brad
-				if new_form == Player.FORM_EAST and before_form != Player.FORM_EAST:
-					dragon_fx.append({"t": 0.54 + float(bi % 3) * 0.12 + float(bi) * 0.04, "type": "evo_strike", "pos": bp, "dmg": base_dmg * 1.05})
-					if fx != null:
-						fx.spawn_ring(bp, DRAGON_COL_CORE, 62.0, 0.66)
-						fx.spawn_ring(bp, DRAGON_COL_HI, 40.0, 0.66)
-				else:
-					if fx != null:
-						fx.spawn_dragon_lightning(bp, 340.0 + rng.randf_range(0.0, 90.0), 8.0, 0.30, DRAGON_COL_HI)
-					if new_form != Player.FORM_BASE:
+			var rising: bool = new_form > before_form
+			if rising:
+				var is_east: bool = new_form == Player.FORM_EAST
+				if fx != null:
+					fx.spawn_dragon_beam(origin + Vector2(0.0, 44.0), origin + Vector2(0.0, -440.0 if is_east else -310.0), 28.0 if is_east else 18.0, 0.46)
+					fx.spawn_dragon_portal(origin + Vector2(0.0, -282.0), 168.0 if is_east else 96.0, 1.20 if is_east else 0.82)
+					fx.spawn_dragon_wings(origin + Vector2(0.0, -18.0), dir, 102.0 if is_east else 76.0, 0.64 if is_east else 0.46)
+					fx.spawn_dragon_ring(origin, DRAGON_COL_CORE, 152.0 if is_east else 112.0, 0.48)
+					fx.spawn_dragon_ring(origin + Vector2(0.0, -46.0), DRAGON_COL_HI, 118.0, 0.42)
+					var ring_n: int = 3 if is_east else 2
+					var ri: int = 0
+					while ri < ring_n:
+						fx.spawn_dragon_ring(origin + Vector2(0.0, -24.0 - 34.0 * float(ri)), 0.0, 96.0 + float(ri) * 18.0, 0.34 + float(ri) * 0.05)
+						ri += 1
+					fx.spawn_burst(origin + Vector2(0.0, -12.0), DRAGON_COL_CORE, 8, 280.0, 4.4)
+				var bolt_count: int = 7 if is_east else 5
+				var base_ang: float = rng.randf_range(0.0, TAU)
+				var bi: int = 0
+				while bi < bolt_count:
+					var ba: float = base_ang + TAU * float(bi) / float(bolt_count) + rng.randf_range(-0.12, 0.12)
+					var brad: float = 108.0 + rng.randf_range(0.0, 95.0)
+					var bp: Vector2 = origin + Vector2(cos(ba), sin(ba) * 0.72) * brad
+					if is_east:
+						dragon_fx.append({"t": 0.54 + float(bi % 3) * 0.12 + float(bi) * 0.04, "type": "evo_strike", "pos": bp, "dmg": base_dmg * 1.05})
+						if fx != null:
+							fx.spawn_ring(bp, DRAGON_COL_CORE, 62.0, 0.66)
+							fx.spawn_ring(bp, DRAGON_COL_HI, 40.0, 0.66)
+					else:
+						if fx != null:
+							fx.spawn_dragon_lightning(bp, 340.0 + rng.randf_range(0.0, 90.0), 8.0, 0.30, DRAGON_COL_HI)
 						_hit_circle(bp, 56.0, base_dmg * 0.85, "fire", 180.0, 0.0, 0.30, "fruit", true, false)
-				bi += 1
-			if fx != null:
-				fx.spawn_ring(origin, DRAGON_COL_HI, 124.0, 0.40)
-				fx.spawn_ring(origin, DRAGON_COL_CORE, 82.0, 0.34)
-				fx.spawn_burst(origin, DRAGON_COL_CORE, 6, 220.0, 4.2)
-			shake_camera(0.18, 9.0)
+					bi += 1
+				if fx != null:
+					fx.spawn_ring(origin, DRAGON_COL_HI, 124.0, 0.40)
+					fx.spawn_ring(origin, DRAGON_COL_CORE, 82.0, 0.34)
+					fx.spawn_burst(origin, DRAGON_COL_CORE, 6, 220.0, 4.2)
+				shake_camera(0.18, 9.0)
+			elif before_form != new_form:
+				# Возврат к предыдущей форме: только гаснущее кольцо, без урона и траты Fury.
+				if fx != null:
+					fx.spawn_ring(origin, DRAGON_COL_HI, 92.0, 0.34)
+					fx.spawn_burst(origin + Vector2(0.0, -16.0), DRAGON_COL_CORE, 5, 170.0, 3.8)
+				shake_camera(0.06, 4.0)
+			else:
+				if fx != null:
+					fx.spawn_ring(origin, DRAGON_COL_HI, 70.0, 0.28)
+				shake_camera(0.04, 3.0)
 		"dragon_soar":
 			# Draconic Soar: база/гибрид — крылатый рывок с захватом; East — волновой полёт с кратером.
 			if caster.is_dragon_east_form():
@@ -3550,9 +3577,12 @@ func _cast_dragon_skill(kind: String, origin: Vector2, dir: Vector2, caster: Pla
 				if fx != null:
 					fx.spawn_ring(origin, fcol, 112.0, 0.30)
 					fx.spawn_burst(origin, DRAGON_COL_HI, 6, 220.0, 4.0)
+					var perp_e: Vector2 = Vector2(-dir.y, dir.x)
 					var ai_e: int = 1
-					while ai_e <= 3:
-						fx.spawn_afterimage(origin.lerp(end_e, float(ai_e) / 4.0), dir, DRAGON_COL_HI, 0.24)
+					while ai_e <= 4:
+						var fe: float = float(ai_e) / 5.0
+						var woff: Vector2 = perp_e * (sin(fe * PI * 2.2) * 32.0 * (1.0 - fe * 0.35))
+						fx.spawn_afterimage(origin.lerp(end_e, fe) + woff, dir, DRAGON_COL_HI, 0.26)
 						ai_e += 1
 			else:
 				var end_b: Vector2 = _clamp_aim_point(origin, dir, aim_point, 460.0, 0.78)
@@ -3687,6 +3717,7 @@ func _fire_dragon_event(ev: Dictionary) -> void:
 				fx.spawn_dragon_crater(pos, 150.0)
 				fx.spawn_dragon_slash(pos, 0.0, 265.0, 26.0, 0.42, DRAGON_COL_HI)
 				fx.spawn_dragon_slash(pos, PI, 265.0, 26.0, 0.42, DRAGON_COL_HI)
+				fx.spawn_dragon_ring(pos, 0.0, 156.0, 0.42)
 				fx.spawn_shockwave(pos, DRAGON_COL_HI, 235.0, 0.44)
 				fx.spawn_dragon_claw(pos, sdir.angle(), 210.0, 9.0, DRAGON_COL_HI)
 				fx.spawn_burst(pos, DRAGON_COL_CORE, 8, 300.0, 4.6)
@@ -3694,7 +3725,8 @@ func _fire_dragon_event(ev: Dictionary) -> void:
 			_ignite_circle(pos, 190.0, 4.0, dmg * 0.12)
 			shake_camera(0.24, 13.0)
 		"meteor_spawn":
-			var mstart: Vector2 = pos + Vector2(-520.0, -760.0)
+			var mside_e: float = float(ev.get("side", -1.0))
+			var mstart: Vector2 = pos + Vector2(mside_e * 540.0, -780.0)
 			if fx != null:
 				fx.spawn_dragon_meteor(mstart, pos, DRAGON_COL_HI, 16.0, 0.44)
 			dragon_fx.append({"t": 0.44, "type": "meteor_hit", "pos": pos, "dmg": dmg})

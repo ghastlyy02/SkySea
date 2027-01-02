@@ -70,6 +70,7 @@ const ENERGY_REGEN := 8.5
 var energy: float = ENERGY_MAX
 var max_energy: float = ENERGY_MAX
 var dragon_form: int = FORM_BASE
+var dragon_prev_form: int = FORM_BASE
 var fury: float = 0.0
 var attack_held: bool = false
 var _dragon_vis: DragonVisuals = DragonVisuals.new()
@@ -489,6 +490,7 @@ func on_damage_dealt(amount: float, is_skill: bool = false) -> void:
 func _force_dragon_base(with_fx: bool = true) -> void:
 	var was_transformed: bool = dragon_form != FORM_BASE
 	dragon_form = FORM_BASE
+	dragon_prev_form = FORM_BASE
 	dragon_loop_timer = 0.0
 	dragon_soar_timer = 0.0
 	dragon_soar_east = false
@@ -509,6 +511,7 @@ func _force_dragon_base(with_fx: bool = true) -> void:
 
 
 ## Императивная эволюция V: возвращает новую форму (0 — база, 1 — гибрид, 2 — восток).
+## Повторное нажатие возвращает предыдущую форму без дополнительной траты Fury Meter.
 func perform_dragon_evolution(origin: Vector2, dir: Vector2) -> int:
 	if current_fruit != DRAGON_ID:
 		return FORM_BASE
@@ -519,48 +522,63 @@ func perform_dragon_evolution(origin: Vector2, dir: Vector2) -> int:
 		d = Vector2.RIGHT
 	d = d.normalized()
 	if dragon_form != FORM_BASE:
-		_force_dragon_base(false)
-		if game != null:
-			if game.fx != null:
-				game.fx.spawn_ring(global_position, Color("#FFB04A"), 88.0, 0.34)
-				game.fx.spawn_burst(global_position, Color("#FFE066"), 6, 170.0)
-			if game.hud != null:
-				game.hud.toast("Возврат к базовой форме")
-		queue_redraw()
-		return FORM_BASE
+		# Из Hybrid при полной шкале V усиливает форму до East (запоминаем Hybrid как предыдущую).
+		if dragon_form == FORM_HYBRID and fury >= FURY_MAX:
+			return _enter_dragon_form(FORM_EAST, FORM_HYBRID, origin, d, true)
+		var target: int = dragon_prev_form
+		if target == FORM_EAST or target == dragon_form:
+			target = FORM_BASE
+		return _enter_dragon_form(target, dragon_form, origin, d, false)
 	if fury >= FURY_MAX:
-		dragon_form = FORM_EAST
-		fury = maxf(0.0, fury - FURY_EAST_COST)
-		dragon_loop_timer = 0.0
-		dragon_soar_timer = 0.0
-		attack_held = false
+		return _enter_dragon_form(FORM_EAST, FORM_BASE, origin, d, true)
+	if fury >= FURY_ORANGE:
+		return _enter_dragon_form(FORM_HYBRID, FORM_BASE, origin, d, true)
+	return FORM_BASE
+
+
+func _enter_dragon_form(form: int, from_form: int, origin: Vector2, d: Vector2, spend_cost: bool) -> int:
+	if spend_cost:
+		if form == FORM_EAST:
+			fury = maxf(0.0, fury - FURY_EAST_COST)
+		elif form == FORM_HYBRID:
+			fury = maxf(0.0, fury - FURY_HYBRID_COST)
+	dragon_form = form
+	dragon_prev_form = from_form if spend_cost else FORM_BASE
+	dragon_loop_timer = 0.0
+	dragon_soar_timer = 0.0
+	dragon_soar_east = false
+	attack_held = false
+	combo_index = 0
+	combo_window = 0.0
+	attack_lock = 0.0
+	if form == FORM_EAST:
 		active_slot = find_slot("fruit_eaten", DRAGON_ID)
-		combo_index = 0
-		combo_window = 0.0
-		attack_lock = 0.0
 		invuln_timer = maxf(invuln_timer, 0.5)
 		_dragon_vis.reset_spine(global_position + d * 24.0, d, 1 if d.x >= 0.0 else -1)
 		_dragon_vis_active = true
 		if game != null and game.hud != null:
 			game.hud.toast("Monarch's Scales: форма восточного дракона")
-		queue_redraw()
-		return FORM_EAST
-	if fury >= FURY_ORANGE:
-		dragon_form = FORM_HYBRID
-		fury = maxf(0.0, fury - FURY_HYBRID_COST)
-		dragon_loop_timer = 0.0
-		dragon_soar_timer = 0.0
-		attack_held = false
-		combo_index = 0
-		combo_window = 0.0
-		attack_lock = 0.0
+	elif form == FORM_HYBRID:
 		invuln_timer = maxf(invuln_timer, 0.4)
 		_dragon_vis_active = false
 		if game != null and game.hud != null:
-			game.hud.toast("Draconic Blood: гибридная форма")
-		queue_redraw()
-		return FORM_HYBRID
-	return FORM_BASE
+			if from_form == FORM_EAST:
+				game.hud.toast("Возврат к гибридной форме")
+			else:
+				game.hud.toast("Draconic Blood: гибридная форма")
+	else:
+		_dragon_vis_active = false
+		if active_slot != SLOT_NONE and active_kind() != "fruit_eaten":
+			active_slot = find_slot("fruit_eaten", DRAGON_ID)
+		invuln_timer = maxf(invuln_timer, 0.25)
+		if game != null:
+			if game.hud != null:
+				game.hud.toast("Возврат к базовой форме")
+	if game != null and game.fx != null:
+		game.fx.spawn_ring(global_position, Color("#FFB04A"), 88.0 if form != FORM_EAST else 128.0, 0.34)
+		game.fx.spawn_burst(global_position, Color("#FFE066"), 6, 170.0)
+	queue_redraw()
+	return form
 
 
 func start_dragon_loop(center: Vector2, dir: Vector2, duration: float) -> void:
@@ -870,12 +888,12 @@ func _process_dragon_soar(delta: float) -> void:
 
 func _process_dragon_loop(delta: float) -> void:
 	dragon_loop_timer -= delta
-	dragon_loop_angle += delta * 17.5
-	var radius: float = 42.0
+	dragon_loop_angle += delta * 15.2
+	var radius: float = 74.0
 	var offset: Vector2 = Vector2(cos(dragon_loop_angle), sin(dragon_loop_angle)) * radius
 	global_position = dragon_loop_center + offset
 	var tangent: Vector2 = Vector2(-sin(dragon_loop_angle), cos(dragon_loop_angle))
-	velocity = tangent * 540.0
+	velocity = tangent * 620.0
 	facing = tangent
 	if dragon_loop_timer <= 0.0:
 		dragon_loop_timer = 0.0
@@ -1687,6 +1705,7 @@ func apply_save_dict(data: Dictionary) -> void:
 	sword_skill_cd = [0.0, 0.0]
 	sword_skill_max_cd = [1.0, 1.0]
 	dragon_form = FORM_BASE
+	dragon_prev_form = FORM_BASE
 	dragon_loop_timer = 0.0
 	dragon_soar_timer = 0.0
 	dragon_soar_east = false

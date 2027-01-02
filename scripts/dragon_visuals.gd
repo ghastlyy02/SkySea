@@ -412,36 +412,36 @@ func draw_hybrid_wings(canvas: CanvasItem, base: Vector2, fdir: Vector2, t: floa
 	var side: Vector2 = Vector2(-f.y, f.x)
 	if side.y > 0.0:
 		side = -side
-	var center: Vector2 = base + Vector2(0.0, -52.0)
+	var center: Vector2 = base + Vector2(0.0, -54.0)
 	var flap: float = 0.5 + 0.5 * sin(t * 5.2)
-	var span: float = (48.0 + flap * 5.0) * spread
+	var span: float = (62.0 + flap * 7.0) * spread
 	var col_dark: Color = COL_OUTLINE
-	var col_mid: Color = Color(COL_BODY.r, COL_BODY.g, COL_BODY.b, 0.96 * alpha)
+	var col_mid: Color = Color(COL_BODY_DARK.r, COL_BODY_DARK.g, COL_BODY_DARK.b, 0.97 * alpha)
 	var col_edge: Color = Color(COL_BODY_HI.r, COL_BODY_HI.g, COL_BODY_HI.b, alpha)
 	# Левое крыло.
 	_wing_buf[0] = center
-	_wing_buf[1] = center + Vector2(-span * 0.62, -22.0 - flap * 6.0)
-	_wing_buf[2] = center + Vector2(-span, -34.0 - flap * 9.0)
-	_wing_buf[3] = center + Vector2(-span * 0.88, -8.0)
-	_wing_buf[4] = center + Vector2(-span * 0.98, 12.0)
-	_wing_buf[5] = center + Vector2(-span * 0.58, 4.0)
-	_wing_buf[6] = center + Vector2(-span * 0.52, 22.0)
-	_wing_buf[7] = center + Vector2(-12.0, 8.0)
-	_draw_wing_poly(canvas, col_dark, col_mid, col_edge, alpha, center, side, -1.0)
+	_wing_buf[1] = center + Vector2(-span * 0.60, -26.0 - flap * 6.0)
+	_wing_buf[2] = center + Vector2(-span, -46.0 - flap * 10.0)
+	_wing_buf[3] = center + Vector2(-span * 0.80, -16.0)
+	_wing_buf[4] = center + Vector2(-span * 0.98, 6.0)
+	_wing_buf[5] = center + Vector2(-span * 0.64, 2.0)
+	_wing_buf[6] = center + Vector2(-span * 0.54, 26.0)
+	_wing_buf[7] = center + Vector2(-13.0, 10.0)
+	_draw_wing_poly(canvas, col_dark, col_mid, col_edge, alpha, center, side, -1.0, span, flap)
 	# Правое крыло (зеркально относительно вертикальной оси тела).
 	_wing_buf[0] = center
-	_wing_buf[1] = center + Vector2(span * 0.62, -22.0 - flap * 6.0)
-	_wing_buf[2] = center + Vector2(span, -34.0 - flap * 9.0)
-	_wing_buf[3] = center + Vector2(span * 0.88, -8.0)
-	_wing_buf[4] = center + Vector2(span * 0.98, 12.0)
-	_wing_buf[5] = center + Vector2(span * 0.58, 4.0)
-	_wing_buf[6] = center + Vector2(span * 0.52, 22.0)
-	_wing_buf[7] = center + Vector2(12.0, 8.0)
-	_draw_wing_poly(canvas, col_dark, col_mid, col_edge, alpha, center, side, 1.0)
+	_wing_buf[1] = center + Vector2(span * 0.60, -26.0 - flap * 6.0)
+	_wing_buf[2] = center + Vector2(span, -46.0 - flap * 10.0)
+	_wing_buf[3] = center + Vector2(span * 0.80, -16.0)
+	_wing_buf[4] = center + Vector2(span * 0.98, 6.0)
+	_wing_buf[5] = center + Vector2(span * 0.64, 2.0)
+	_wing_buf[6] = center + Vector2(span * 0.54, 26.0)
+	_wing_buf[7] = center + Vector2(13.0, 10.0)
+	_draw_wing_poly(canvas, col_dark, col_mid, col_edge, alpha, center, side, 1.0, span, flap)
 
 
-func _draw_wing_poly(canvas: CanvasItem, col_dark: Color, col_mid: Color, col_edge: Color, alpha: float, center: Vector2, side: Vector2, sgn: float) -> void:
-	# Контур (слегка расширенный) + тело крыла + светлые прожилки.
+func _draw_wing_poly(canvas: CanvasItem, col_dark: Color, col_mid: Color, col_edge: Color, alpha: float, center: Vector2, side: Vector2, sgn: float, span: float, flap: float) -> void:
+	# Контур (слегка расширенный) + тёмная мембрана + огненные прожилки и кромка.
 	var i: int = 0
 	while i < 8:
 		_wing_buf[i] = center + (_wing_buf[i] - center) * 1.10
@@ -453,14 +453,25 @@ func _draw_wing_poly(canvas: CanvasItem, col_dark: Color, col_mid: Color, col_ed
 		i += 1
 	canvas.draw_colored_polygon(_wing_buf, col_mid)
 	_wing_core[0] = center
-	_wing_core[1] = center + Vector2(sgn * 20.0, -20.0)
-	_wing_core[2] = center + Vector2(sgn * 38.0, -20.0)
-	_wing_core[3] = center + Vector2(sgn * 30.0, -2.0)
-	_wing_core[4] = center + Vector2(sgn * 34.0, 8.0)
-	_wing_core[5] = center + Vector2(sgn * 10.0, 2.0)
-	canvas.draw_colored_polygon(_wing_core, Color(COL_BODY_HI.r, COL_BODY_HI.g, COL_BODY_HI.b, 0.55 * alpha))
-	canvas.draw_line(center, center + Vector2(sgn * 44.0, -26.0), col_edge, 2.0, false)
-	canvas.draw_line(center, center + Vector2(sgn * 42.0, -6.0), col_edge, 1.8, false)
+	_wing_core[1] = center + Vector2(sgn * span * 0.34, -22.0 - flap * 3.0)
+	_wing_core[2] = center + Vector2(sgn * span * 0.64, -32.0 - flap * 5.0)
+	_wing_core[3] = center + Vector2(sgn * span * 0.48, -8.0)
+	_wing_core[4] = center + Vector2(sgn * span * 0.56, 8.0)
+	_wing_core[5] = center + Vector2(sgn * 12.0, 3.0)
+	canvas.draw_colored_polygon(_wing_core, Color(COL_BODY.r, COL_BODY.g, COL_BODY.b, 0.78 * alpha))
+	# Огненная кромка верхней дуги крыла.
+	_wing_core[0] = _wing_buf[1]
+	_wing_core[1] = _wing_buf[2]
+	_wing_core[2] = _wing_buf[3]
+	_wing_core[3] = _wing_buf[4]
+	_wing_core[4] = _wing_buf[5]
+	_wing_core[5] = _wing_buf[6]
+	canvas.draw_polyline(_wing_core, Color(col_edge.r, col_edge.g, col_edge.b, 0.88 * alpha), 2.4, false)
+	# Костные спицы.
+	canvas.draw_line(center, _wing_buf[2], col_edge, 2.6, false)
+	canvas.draw_line(center, center + Vector2(sgn * span * 0.94, 2.0), Color(COL_CORE.r, COL_CORE.g, COL_CORE.b, 0.82 * alpha), 1.8, false)
+	canvas.draw_line(center, center + Vector2(sgn * span * 0.52, 22.0), col_edge, 1.8, false)
+	canvas.draw_line(center, center + Vector2(sgn * span * 0.30, -20.0), Color(COL_CORE.r, COL_CORE.g, COL_CORE.b, 0.7 * alpha), 1.5, false)
 
 
 ## Рога и огненный венец гибрида поверх головы чубрика.
